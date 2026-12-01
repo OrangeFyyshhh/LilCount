@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>风格模板库 · 8 套</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#050505}
+  .grid{display:grid;grid-template-columns:repeat(4,390px);gap:32px;padding:40px;width:max-content}
+  .dev{width:390px;height:844px;overflow:hidden;position:relative}
+  .scr{height:100%;padding:0 18px;display:flex;flex-direction:column;font-family:var(--f);background:var(--bg);color:var(--fg)}
+  .st{display:flex;justify-content:space-between;font-size:11px;font-weight:600;padding:16px 4px 0;color:var(--fg2)}
+  .nv{display:flex;justify-content:space-between;align-items:center;padding:14px 2px 2px}
+  .nv b{font-size:17px;font-weight:700;letter-spacing:var(--tight)}
+  .av{width:28px;height:28px;border-radius:50%;background:var(--av)}
+  .h1{font-family:var(--fh);font-size:var(--h1s,30px);font-weight:var(--h1w,800);letter-spacing:var(--tight);padding:2px 2px 10px}
+  .card{background:var(--cd);border-radius:var(--r1);padding:16px 16px 14px;border:var(--cbd);box-shadow:var(--cs)}
+  .row1{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .seg{display:flex;gap:2px;background:var(--seg);border-radius:var(--rs);padding:3px}
+  .seg i{font-style:normal;font-size:12px;font-weight:600;padding:5px 12px;border-radius:var(--rs);color:var(--fg2)}
+  .seg i.on{background:var(--segon);color:var(--segonfg)}
+  .dt{font-size:11px;color:var(--fg3);white-space:nowrap}
+  .lab{font-size:11px;letter-spacing:var(--ls,.04em);color:var(--fg3);font-weight:600}
+  .amt{font-family:var(--fn);font-size:var(--ams,46px);font-weight:var(--amw,800);letter-spacing:var(--tight);line-height:1.12;margin-top:2px}
+  .amt small{font-size:.5em;font-weight:600;color:var(--fg2);margin-right:1px}
+  .sub{font-size:11px;color:var(--fg2);margin-top:4px}
+  .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  .trio div{background:var(--cd2);border-radius:var(--r2);padding:8px 10px;border:var(--cbd2)}
+  .trio span{display:block;font-size:10px;color:var(--fg3);letter-spacing:.03em}
+  .trio b{display:block;font-family:var(--fn);font-size:14px;margin-top:3px;letter-spacing:var(--tight)}
+  .wkh{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.1em;color:var(--fg3);margin:16px 2px 6px;text-transform:uppercase}
+  .bars{display:flex;align-items:flex-end;gap:0;height:104px;border-bottom:var(--bh,1px solid var(--line));padding-bottom:0}
+  .c{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;height:100%}
+  .c .b{width:var(--bw,7px);border-radius:var(--br,3px);background:var(--bar);min-height:2px}
+  .c.on .b{background:var(--acc)}
+  .c .d{font-size:9px;color:var(--fg3);line-height:12px;height:12px}
+  .c .n{font-size:8px;color:var(--fg3);opacity:.7;line-height:10px;height:10px;margin-top:2px}
+  .c.on .d{color:var(--fg)}
+  .c.on .n{color:var(--fg2);opacity:1}
+  .lg{display:flex;gap:12px;font-size:9px;color:var(--fg3);margin:6px 2px 0;letter-spacing:.04em}
+  .lg span::before{content:"";display:inline-block;width:6px;height:6px;border-radius:1px;margin-right:4px;vertical-align:middle;background:var(--acc)}
+  .lg span:nth-child(2)::before{background:var(--acc2)}
+  .lg span:nth-child(3)::before{background:var(--acc3)}
+  .lst{margin-top:12px;background:var(--cd);border-radius:var(--r1);border:var(--cbd);box-shadow:var(--cs);overflow:hidden}
+  .act{display:flex;align-items:center;gap:10px;background:var(--cd);border:var(--cbd);border-radius:var(--r1);box-shadow:var(--cs);padding:11px 14px;margin-top:10px;font-size:14px;font-weight:600}
+  .act .plus{width:26px;height:26px;border-radius:var(--ri,8px);background:var(--acc);color:var(--onacc,#fff);display:grid;place-items:center;font-size:15px;font-weight:700;flex:none}
+  .act .go{margin-left:auto;color:var(--fg3);font-size:16px}
+  .sh{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--fg3);margin:14px 2px 7px}
+  .sh + .lst{margin-top:0}
+  .it{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .it:last-child{border-bottom:0}
+  .ic{width:26px;height:26px;border-radius:var(--ri,8px);background:var(--cd2);color:var(--acc);display:grid;place-items:center;font-size:11px;flex:none;border:var(--cbd2)}
+  .it .tx b{display:block;font-size:13px;font-weight:600}
+  .it .tx span{display:block;font-size:10px;color:var(--fg3);margin-top:1px}
+  .it em{margin-left:auto;font-style:normal;font-family:var(--fn);font-size:13px;font-weight:700;letter-spacing:var(--tight)}
+  .tb{margin-top:auto;display:flex;justify-content:space-around;padding:9px 0 18px;border-top:1px solid var(--line);font-size:10px;color:var(--fg3)}
+  .tb i{font-style:normal;letter-spacing:.06em}
+  .tb i.on{color:var(--acc);font-weight:700}
+
+  /* 1 iOS HIG */
+  .t-ios{--f:-apple-system,"SF Pro Text","PingFang SC",system-ui,sans-serif;--fh:var(--f);--fn:"SF Pro Display",var(--f);
+    --bg:#000;--fg:#fff;--fg2:rgba(235,235,245,.62);--fg3:rgba(235,235,245,.34);--line:rgba(84,84,88,.5);
+    --cd:#1C1C1E;--cd2:#2C2C2E;--cbd:0;--cbd2:0;--cs:none;--r1:22px;--r2:14px;--rs:999px;--ri:9px;
+    --seg:#2C2C2E;--segon:#636366;--segonfg:#fff;--bar:#3A3A3C;--acc:#0A84FF;--acc2:#30D158;--acc3:#64D2FF;
+    --av:linear-gradient(140deg,#3A3A3C,#1C1C1E);--tight:-.02em;--bw:8px;--br:4px}
+  /* 2 Material 3 */
+  .t-m3{--f:"Noto Sans SC","Roboto","PingFang SC",system-ui,sans-serif;--fh:var(--f);--fn:"Roboto",var(--f);
+    --bg:#141218;--fg:#E6E0E9;--fg2:#CAC4D0;--fg3:#938F99;--line:rgba(147,143,153,.24);
+    --cd:#211F26;--cd2:#2B2930;--cbd:0;--cbd2:0;--cs:none;--r1:28px;--r2:16px;--rs:999px;--ri:12px;
+    --seg:#2B2930;--segon:#D0BCFF;--segonfg:#381E72;--bar:#4A4458;--acc:#D0BCFF;--acc2:#B8E6C1;--acc3:#F2B8B5;
+    --av:linear-gradient(140deg,#D0BCFF,#7D5260);--tight:0;--h1w:700;--h1s:28px;--amw:500;--ams:44px;
+    --bw:10px;--br:5px;--ls:.02em}
+  /* 3 Fluent 2 */
+  .t-fluent{--f:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;--fh:var(--f);--fn:"Segoe UI",var(--f);
+    --bg:#1B1B1F;--fg:#F5F5F5;--fg2:#C8C6C4;--fg3:#9A9895;--line:rgba(255,255,255,.09);
+    --cd:#252529;--cd2:#2D2D33;--cbd:1px solid rgba(255,255,255,.07);--cbd2:1px solid rgba(255,255,255,.06);--cs:0 2px 6px rgba(0,0,0,.32);
+    --r1:8px;--r2:6px;--rs:6px;--ri:4px;--seg:#2D2D33;--segon:#3B3B44;--segonfg:#fff;
+    --bar:#4B4B55;--acc:#4CC2FF;--acc2:#6CCB5F;--acc3:#C9A6FF;--av:linear-gradient(140deg,#4CC2FF,#2A6FA8);
+    --tight:-.01em;--h1w:600;--h1s:26px;--amw:600;--ams:42px;--bw:9px;--br:2px;--ls:.02em}
+  /* 4 Swiss */
+  .t-swiss{--f:"Helvetica Neue",Inter,"PingFang SC",system-ui,sans-serif;--fh:var(--f);--fn:var(--f);
+    --bg:#FFF;--fg:#111;--fg2:#555;--fg3:#8A8A8A;--line:#111;
+    --cd:transparent;--cd2:transparent;--cbd:0;--cbd2:1px solid #111;--cs:none;--r1:0;--r2:0;--rs:0;--ri:0;
+    --seg:#EFEFEF;--segon:#111;--segonfg:#fff;--bar:#111;--acc:#E10600;--acc2:#111;--acc3:#999;
+    --av:repeating-linear-gradient(45deg,#111 0 3px,#fff 3px 6px);--tight:-.03em;--h1w:700;--h1s:34px;
+    --amw:700;--ams:58px;--bw:12px;--br:0;--ls:.14em}
+  .t-swiss .card{border-top:3px solid #111;padding:12px 2px 8px;border-radius:0}
+  .t-swiss .lst{border-top:1px solid #111;border-bottom:1px solid #111}
+  .t-swiss .trio div{padding:8px 0}
+  .t-swiss .it{padding:9px 2px}
+  /* 5 Editorial */
+  .t-edit{--f:"Source Han Serif SC","Songti SC",Georgia,serif;--fh:var(--f);--fn:"Georgia","Times New Roman",serif;
+    --bg:#F8F5EE;--fg:#1B1B18;--fg2:#5A564C;--fg3:#8E8878;--line:#DCD5C4;
+    --cd:transparent;--cd2:transparent;--cbd:0;--cbd2:0;--cs:none;--r1:0;--r2:0;--rs:0;--ri:0;
+    --seg:transparent;--segon:#1B1B18;--segonfg:#F8F5EE;--bar:#1B1B18;--acc:#2F5D50;--acc2:#8C6A3F;--acc3:#B9AF98;
+    --av:radial-gradient(circle at 30% 30%,#2F5D50,#1B1B18);--tight:-.01em;--h1w:400;--h1s:34px;
+    --amw:400;--ams:60px;--bw:3px;--br:0;--ls:.08em;--bh:1px solid #1B1B18}
+  .t-edit .card{border-top:2px solid #1B1B18;border-bottom:1px solid #DCD5C4;padding:12px 2px 10px}
+  .t-edit .trio div{border-left:1px solid #DCD5C4;padding:0 0 0 10px}
+  .t-edit .trio div:first-child{border-left:0;padding-left:0}
+  .t-edit .lst{border-top:1px solid #1B1B18}
+  .t-edit .it{padding:9px 2px}.t-edit .ic{font-family:var(--f)}
+  /* 6 Neo-brutalist */
+  .t-brut{--f:"Archivo","Inter","PingFang SC",system-ui,sans-serif;--fh:var(--f);--fn:"Space Mono",ui-monospace,monospace;
+    --bg:#F2F1EA;--fg:#000;--fg2:#222;--fg3:#555;--line:#000;
+    --cd:#fff;--cd2:#F2F1EA;--cbd:3px solid #000;--cbd2:2px solid #000;--cs:6px 6px 0 #000;--r1:0;--r2:0;--rs:0;--ri:0;
+    --seg:#fff;--segon:#D7FF3E;--segonfg:#000;--bar:#000;--acc:#D7FF3E;--acc2:#FF5CA8;--acc3:#7BD8FF;
+    --av:#D7FF3E;--tight:-.02em;--h1w:800;--h1s:34px;--amw:800;--ams:50px;--bw:14px;--br:0;--ls:.06em}
+  .t-brut .seg{border:2px solid #000}.t-brut .seg i.on{box-shadow:2px 2px 0 #000}
+  .t-brut .c.on .d,.t-brut .c.on .n{background:#000;color:#D7FF3E;padding:0 3px}
+  /* 7 Glass */
+  .t-glass{--f:-apple-system,"PingFang SC",system-ui,sans-serif;--fh:var(--f);--fn:"SF Pro Display",var(--f);
+    --bg:#0B0B14;--fg:#F2F2F7;--fg2:rgba(235,235,245,.68);--fg3:rgba(235,235,245,.4);--line:rgba(255,255,255,.14);
+    --cd:rgba(255,255,255,.085);--cd2:rgba(255,255,255,.1);--cbd:1px solid rgba(255,255,255,.16);
+    --cbd2:1px solid rgba(255,255,255,.12);--cs:0 16px 40px -20px rgba(0,0,0,.9);--r1:26px;--r2:16px;--rs:999px;--ri:10px;
+    --seg:rgba(255,255,255,.1);--segon:rgba(255,255,255,.22);--segonfg:#fff;--bar:rgba(255,255,255,.3);
+    --acc:#7DF9D0;--acc2:#9FB4FF;--acc3:#E5A0FF;--av:linear-gradient(140deg,#7DF9D0,#9FB4FF);
+    --tight:-.02em;--bw:9px;--br:5px}
+  .t-glass .scr{background:
+    radial-gradient(520px 420px at 84% 6%,rgba(125,249,208,.34),transparent 62%),
+    radial-gradient(460px 420px at 6% 46%,rgba(159,180,255,.32),transparent 60%),
+    radial-gradient(520px 420px at 70% 96%,rgba(229,160,255,.26),transparent 62%),var(--bg)}
+  .t-glass .card,.t-glass .lst,.t-glass .trio div{backdrop-filter:blur(18px) saturate(160%)}
+  /* 8 Terminal */
+  .t-term{--f:ui-monospace,"SF Mono","Cascadia Mono","Consolas",monospace;--fh:var(--f);--fn:var(--f);
+    --bg:#050807;--fg:#C9F5DF;--fg2:#7E9C90;--fg3:#4E6B60;--line:rgba(51,255,153,.16);
+    --cd:transparent;--cd2:rgba(51,255,153,.05);--cbd:1px solid rgba(51,255,153,.18);--cbd2:1px solid rgba(51,255,153,.12);
+    --cs:none;--r1:2px;--r2:2px;--rs:2px;--ri:2px;--seg:rgba(51,255,153,.08);--segon:rgba(51,255,153,.2);--segonfg:#33FF99;
+    --bar:#2A5C46;--acc:#33FF99;--acc2:#7BD8FF;--acc3:#FFD166;--av:repeating-linear-gradient(0deg,#33FF99 0 1px,transparent 1px 3px);
+    --tight:0;--h1w:700;--h1s:26px;--amw:700;--ams:46px;--bw:10px;--br:0;--ls:.16em}
+  .t-term .h1::before{content:"> ";color:var(--acc)}
+  .t-term .wkh,.t-term .lab,.t-term .tb i{text-transform:uppercase}
+  .t-term .amt{text-shadow:0 0 18px rgba(51,255,153,.45)}
+  /* act 行在各主题下的微调 */
+  .t-m3{--onacc:#381E72}
+  .t-fluent{--onacc:#10161C}
+  .t-swiss{--onacc:#fff}
+  .t-swiss .act{border:1px solid #111;border-radius:0}
+  .t-swiss .plus{border-radius:0}
+  .t-edit{--onacc:#F8F5EE}
+  .t-edit .act{border:0;border-top:1px solid #1B1B18;border-bottom:1px solid #DCD5C4;border-radius:0;padding:10px 2px}
+  .t-edit .plus{width:24px;height:24px;border-radius:50%}
+  .t-brut{--onacc:#000}
+  .t-brut .plus{border:2px solid #000;box-shadow:2px 2px 0 #000}
+  .t-glass{--onacc:#0B0B14}
+  .t-term{--onacc:#050807}
+</style>
+</head>
+<body>
+<template id="tpl">
+  <div class="scr">
+    <div class="st"><span>9:41</span><span>82%</span></div>
+    <div class="nv"><b>LilCount</b><span class="av"></span></div>
+    <div class="h1">账本</div>
+    <div class="card">
+      <div class="row1"><span class="seg"><i class="on">今日</i><i>本月</i></span><span class="dt">11月30日 · 周一</span></div>
+      <div class="lab">今日支出</div>
+      <div class="amt"><small>¥</small>128.00</div>
+      <div class="sub">3 笔 · 比昨天少 ¥12.00</div>
+      <div class="trio">
+        <div><span>收入</span><b>0.00</b></div>
+        <div><span>存钱</span><b>300.00</b></div>
+        <div><span>结余</span><b>12,000.00</b></div>
+      </div>
+    </div>
+    <div class="wkh"><span>本周</span><span>11/24 – 11/30</span></div>
+    <div class="bars">
+      <div class="c"><i class="b" style="height:4px"></i><span class="d">一</span><span class="n">11/24</span></div>
+      <div class="c"><i class="b" style="height:22px"></i><span class="d">二</span><span class="n">11/25</span></div>
+      <div class="c"><i class="b" style="height:4px"></i><span class="d">三</span><span class="n">11/26</span></div>
+      <div class="c"><i class="b" style="height:13px"></i><span class="d">四</span><span class="n">11/27</span></div>
+      <div class="c"><i class="b" style="height:46px"></i><span class="d">五</span><span class="n">11/28</span></div>
+      <div class="c"><i class="b" style="height:24px"></i><span class="d">六</span><span class="n">11/29</span></div>
+      <div class="c on"><i class="b" style="height:34px"></i><span class="d">今天</span><span class="n">11/30</span></div>
+    </div>
+    <div class="lg"><span>支出</span><span>收入</span><span>存钱</span></div>
+    <div class="act"><span class="plus">+</span><span>记一笔</span><span class="go">›</span></div>
+    <div class="sh"><span>最近</span><span>今日 3 笔</span></div>
+    <div class="lst">
+      <div class="it"><span class="ic">餐</span><div class="tx"><b>午餐 · 示例</b><span>12:30 · 餐饮</span></div><em>−52.00</em></div>
+      <div class="it"><span class="ic">交</span><div class="tx"><b>公交</b><span>09:20 · 交通</span></div><em>−8.00</em></div>
+      <div class="it"><span class="ic">餐</span><div class="tx"><b>咖啡</b><span>08:10 · 餐饮</span></div><em>−36.00</em></div>
+    </div>
+    <div class="tb"><i class="on">账本</i><i>统计</i><i>查询</i><i>我的</i></div>
+  </div>
+</template>
+<div class="grid" id="grid"></div>
+<script>
+  var T = ["t-ios","t-m3","t-fluent","t-swiss","t-edit","t-brut","t-glass","t-term"];
+  var tpl = document.getElementById("tpl"), grid = document.getElementById("grid");
+  T.forEach(function (k) {
+    var d = document.createElement("div");
+    d.className = "dev " + k;
+    d.appendChild(tpl.content.cloneNode(true));
+    grid.appendChild(d);
+  });
+  document.documentElement.setAttribute("data-ready", "1");
+</script>
+</body>
+</html>

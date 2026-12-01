@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A · 素纸 — LilCount 视觉方向</title>
+<style>
+  :root{
+    --paper:#F7F4EE; --paper-2:#EFEBE3; --ink:#1C1B18; --ink-2:#5C574E; --ink-3:#9A9488;
+    --line:rgba(28,27,24,.14); --line-strong:rgba(28,27,24,.28);
+  --green:#2F5D50; --red:#A8492F; --amber:#B07A2A;
+  /* 分类五色：低饱和印刷色，纸面上互相可辨 */
+  --c1:#A8492F; --c2:#2F5D50; --c3:#3A5B7D; --c4:#A1741F; --c5:#6A4F70;
+    --serif:"Songti SC","Noto Serif SC","Source Han Serif SC","SimSun",serif;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  }
+  /* 深色「墨夜」：同一套印色，压到深炭纸上 */
+  body.dark{
+    --paper:#15140F; --paper-2:#1E1C16; --ink:#F2EDE1; --ink-2:#BDB6A6; --ink-3:#847D6F;
+    --line:rgba(242,237,225,.15); --line-strong:rgba(242,237,225,.3);
+    --green:#7FB59C; --red:#C8714F; --amber:#C79A45;
+    --c1:#C8714F; --c2:#6FA890; --c3:#7C9FC4; --c4:#C39A45; --c5:#9C82A6;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;padding:56px 28px 80px;
+  }
+  .masthead{max-width:1180px;margin:0 auto 34px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
+  .masthead h1{font-family:var(--serif);font-weight:600;font-size:30px;letter-spacing:.01em;margin:0}
+  .masthead p{margin:8px 0 0;color:var(--ink-2);font-size:13px;line-height:1.7;max-width:620px}
+  .tag{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3)}
+  .stage{max-width:1180px;margin:0 auto;display:flex;gap:52px;flex-wrap:wrap;align-items:flex-start}
+  .device{width:390px;height:844px;border:1px solid var(--line-strong);border-radius:34px;overflow:hidden;
+    background:var(--paper);position:relative;flex:none;box-shadow:0 24px 60px -28px rgba(28,27,24,.45)}
+  .device::after{content:"";position:absolute;left:50%;bottom:9px;width:120px;height:4px;border-radius:2px;background:var(--line-strong);transform:translateX(-50%)}
+  .screen{height:100%;padding:0 26px 0;display:flex;flex-direction:column}
+  .status{display:flex;justify-content:space-between;font-size:11px;letter-spacing:.06em;color:var(--ink-3);padding:16px 2px 0}
+  .top{display:flex;justify-content:space-between;align-items:baseline;padding:20px 0 14px;border-bottom:1px solid var(--line-strong)}
+  .brand{font-family:var(--serif);font-size:17px;letter-spacing:.04em}
+  .today{font-size:11px;letter-spacing:.08em;color:var(--ink-3)}
+  .hero{padding:18px 0 14px}
+  .amount{font-family:var(--serif);font-size:58px;line-height:.98;letter-spacing:-.02em;display:flex;align-items:flex-start;gap:6px}
+  .amount .cur{font-size:22px;line-height:1.7;color:var(--ink-3);font-family:var(--sans)}
+  .amount .dec{font-size:38px;color:var(--ink-2)}
+  .caption{margin-top:12px;font-size:12px;color:var(--ink-3);letter-spacing:.02em}
+  .modes{display:flex;gap:22px;margin-top:14px}
+  .modes span{font-size:13px;color:var(--ink-3);padding-bottom:6px;border-bottom:1px solid transparent}
+  .modes .on{color:var(--ink);border-color:var(--ink)}
+  .trio{display:flex;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:6px 0 0}
+  .trio div{flex:1;padding:11px 0 10px}
+  .trio div+div{border-left:1px solid var(--line);padding-left:16px}
+  .trio dt{font-size:11px;color:var(--ink-3);letter-spacing:.06em}
+  .trio dd{margin:6px 0 0;font-family:var(--serif);font-size:19px}
+  .weekhead{display:flex;justify-content:space-between;align-items:center;margin:16px 0 4px}
+  .weekhead span{font-size:11px;letter-spacing:.1em;color:var(--ink-3)}
+  .chart{display:flex;align-items:flex-end;gap:0;height:104px;margin-top:8px;position:relative}
+  .chart::after{content:"";position:absolute;left:0;right:0;border-top:1px dashed var(--line);pointer-events:none;bottom:30px}
+  .col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;height:100%;position:relative;z-index:1}
+  .col .v{font-family:var(--serif);font-size:11px;color:var(--ink-2);height:14px;opacity:0}
+  .col .bar{width:2px;background:var(--ink-3);border-radius:0}
+  .col .d{font-size:10px;color:var(--ink-3);height:12px}
+  .col .n{font-size:9px;color:var(--ink-3);opacity:.7;height:11px}
+  .col.on .bar{width:3px;background:var(--green)}
+  .col.on .v{opacity:1;color:var(--green)}
+  .col.on .d,.col.on .n{color:var(--ink)}
+  .legend{display:flex;gap:16px;font-size:10px;color:var(--ink-3);margin-top:12px;letter-spacing:.04em}
+  .legend i{display:inline-block;width:14px;height:1px;background:var(--ink-3);vertical-align:middle;margin-right:6px}
+  .listhead{display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 2px}
+  .listhead h2{font-size:11px;letter-spacing:.12em;color:var(--ink-3);font-weight:500;margin:0}
+  .listhead em{font-style:normal;font-size:11px;color:var(--ink-3)}
+  .rows{margin-top:6px}
+  .row{display:flex;align-items:baseline;gap:14px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .row time{font-size:10px;color:var(--ink-3);width:38px;flex:none;font-variant-numeric:tabular-nums}
+  .row .what{flex:1;font-size:14px}
+  .row .what small{display:block;font-size:10px;color:var(--ink-3);margin-top:3px}
+  .row .what small::before{content:"";display:inline-block;width:5px;height:5px;background:var(--dot,var(--ink-3));margin-right:5px;vertical-align:1px}
+  .row .what .d1{--dot:var(--c1)}.row .what .d2{--dot:var(--c2)}.row .what .d3{--dot:var(--c3)}
+  .row .val{font-family:var(--serif);font-size:15px}
+  .row .val.inc{color:var(--green)}
+  .tabs{margin-top:auto;border-top:1px solid var(--line-strong);display:flex;padding:10px 0 18px}
+  .tabs span{flex:1;text-align:center;font-size:12px;color:var(--ink-3);letter-spacing:.04em}
+  .tabs .on{color:var(--ink);font-weight:600}
+  .tabs .on::after{content:"";display:block;width:4px;height:4px;border-radius:50%;background:var(--green);margin:6px auto 0}
+  /* stats */
+  .stitle{font-family:var(--serif);font-size:34px;line-height:1.1;margin:16px 0 2px;letter-spacing:-.01em}
+  .ssub{font-size:12px;color:var(--ink-3);letter-spacing:.04em}
+  .seg{display:flex;gap:18px;margin:13px 0 4px;border-bottom:1px solid var(--line)}
+  .seg span{font-size:12px;color:var(--ink-3);padding-bottom:8px;border-bottom:1px solid transparent}
+  .seg .on{color:var(--ink);border-color:var(--ink)}
+  .bigavg{font-family:var(--serif);font-size:42px;letter-spacing:-.02em;margin:12px 0 0}
+  .bigavg small{font-family:var(--sans);font-size:11px;color:var(--ink-3);letter-spacing:.06em;display:block;margin-top:8px}
+  .spark{width:100%;height:92px;margin-top:12px;display:block;overflow:visible}
+  .spark .grid{stroke:var(--line);stroke-dasharray:2 4}
+  .spark .line{fill:none;stroke:var(--green);stroke-width:1.6}
+  .spark .area{fill:var(--green);opacity:.07}
+  .spark circle{fill:var(--green)}
+  .axis{display:flex;justify-content:space-between;font-size:9px;color:var(--ink-3);letter-spacing:.08em;margin-top:2px}
+  .kpis{display:flex;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:14px}
+  .kpis div{flex:1;padding:10px 0 9px}
+  .kpis div+div{border-left:1px solid var(--line);padding-left:14px}
+  .kpis b{display:block;font-family:var(--serif);font-size:24px;font-weight:500}
+  .kpis span{font-size:10px;color:var(--ink-3);letter-spacing:.06em;display:block;margin-top:5px}
+  .cat{display:flex;align-items:center;gap:12px;padding:8.5px 0;border-bottom:1px solid var(--line);font-size:13px}
+  .cat .nm{width:44px;flex:none;color:var(--ink-2)}
+  .cat .nm::before{content:"";display:inline-block;width:6px;height:6px;background:var(--dot,var(--ink-3));margin-right:7px;vertical-align:1px}
+  .cat.k1{--dot:var(--c1)}.cat.k2{--dot:var(--c2)}.cat.k3{--dot:var(--c3)}.cat.k4{--dot:var(--c4)}.cat.k5{--dot:var(--c5)}
+  .cat .track{flex:1;height:2px;background:var(--line);position:relative}
+  .cat .track i{position:absolute;left:0;top:0;height:2px;background:var(--dot,var(--ink))}
+  .mix{display:flex;gap:2px;height:6px;margin:0 0 8px}
+  .mix i{display:block;height:100%}
+  .mix .m1{background:var(--c1)}.mix .m2{background:var(--c2)}.mix .m3{background:var(--c3)}.mix .m4{background:var(--c4)}.mix .m5{background:var(--c5)}
+  .cat .pc{width:38px;text-align:right;font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .cat .amt{width:74px;text-align:right;font-family:var(--serif);font-size:14px}
+  .toggle{position:fixed;right:22px;top:18px;z-index:9;border:1px solid var(--line-strong);background:transparent;color:var(--ink);
+    font:inherit;font-size:11px;letter-spacing:.08em;padding:8px 12px;border-radius:999px;cursor:pointer}
+  .note{max-width:1180px;margin:40px auto 0;font-size:11px;line-height:1.8;color:var(--ink-3);letter-spacing:.02em}
+  @media (max-width:900px){.stage{gap:32px}.device{transform-origin:top left}}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="document.body.classList.toggle('dark')">浅色 / 深色</button>
+
+<div class="masthead">
+  <div>
+    <div class="tag">Direction A · Quiet Paper</div>
+    <h1>素纸</h1>
+    <p>像一本随手翻的记账册：米白纸面、宋体数字、细线分隔。没有卡片堆叠，靠留白和字阶建立层次；绿色只用于「今天」和收入。</p>
+  </div>
+  <div class="tag">390 × 844</div>
+</div>
+
+<div class="stage">
+  <!-- LEDGER -->
+  <div class="device">
+    <div class="screen">
+      <div class="status"><span>9:41</span><span>LTE · 82%</span></div>
+      <div class="top"><span class="brand">LilCount</span><span class="today">11月30日 · 周一</span></div>
+      <div class="hero">
+        <div class="amount"><span class="cur">¥</span>86<span class="dec">.50</span></div>
+        <div class="caption">今日支出 · 3 笔</div>
+        <div class="modes"><span class="on">今日</span><span>本月</span><span>11 月</span></div>
+      </div>
+      <dl class="trio">
+        <div><dt>收入</dt><dd>0.00</dd></div>
+        <div><dt>存钱</dt><dd>300.00</dd></div>
+        <div><dt>结余</dt><dd>12,000.00</dd></div>
+      </dl>
+      <div class="weekhead"><span>11/24 — 11/30</span><span>‹&nbsp;&nbsp;›</span></div>
+      <div class="chart">
+        <div class="col"><span class="v">—</span><i class="bar" style="height:2px"></i><span class="d">一</span><span class="n">11/24</span></div>
+        <div class="col"><span class="v">¥32</span><i class="bar" style="height:20px"></i><span class="d">二</span><span class="n">11/25</span></div>
+        <div class="col"><span class="v">—</span><i class="bar" style="height:2px"></i><span class="d">三</span><span class="n">11/26</span></div>
+        <div class="col"><span class="v">¥18</span><i class="bar" style="height:12px"></i><span class="d">四</span><span class="n">11/27</span></div>
+        <div class="col"><span class="v">¥124</span><i class="bar" style="height:48px"></i><span class="d">五</span><span class="n">11/28</span></div>
+        <div class="col"><span class="v">¥46</span><i class="bar" style="height:23px"></i><span class="d">六</span><span class="n">11/29</span></div>
+        <div class="col on"><span class="v">¥128.0</span><i class="bar" style="height:37px"></i><span class="d">今天</span><span class="n">11/30</span></div>
+      </div>
+      <div class="legend"><span><i></i>支出</span><span><i style="background:var(--green)"></i>收入</span></div>
+      <div class="listhead"><h2>最近</h2><em>今日 3 笔</em></div>
+      <div class="rows">
+        <div class="row"><time>12:30</time><div class="what">午餐 · 示例<small class="d1">餐饮</small></div><span class="val">−52.00</span></div>
+        <div class="row"><time>09:20</time><div class="what">公交<small class="d3">交通</small></div><span class="val">−8.00</span></div>
+        <div class="row"><time>08:10</time><div class="what">咖啡<small class="d1">餐饮</small></div><span class="val">−36.00</span></div>
+      </div>
+      <div class="tabs"><span class="on">账本</span><span>统计</span><span>查询</span><span>我的</span></div>
+    </div>
+  </div>
+
+  <!-- STATS -->
+  <div class="device">
+    <div class="screen">
+      <div class="status"><span>9:41</span><span>LTE · 82%</span></div>
+      <div class="top"><span class="brand">LilCount</span><span class="today">统计</span></div>
+      <div class="stitle">三十天</div>
+      <div class="ssub">11月1日 — 11月30日 · 支出</div>
+      <div class="seg"><span>7 天</span><span class="on">30 天</span><span>今年</span></div>
+      <div class="bigavg">96.00<small>日均支出 · 共 ¥2,880.00</small></div>
+      <svg class="spark" viewBox="0 0 320 120" preserveAspectRatio="none">
+        <path class="grid" d="M0 30H320M0 60H320M0 90H320"/>
+        <path class="area" d="M0 88 L26 82 L52 90 L78 70 L104 76 L130 58 L156 64 L182 40 L208 52 L234 34 L260 46 L286 24 L320 30 V120 H0 Z"/>
+        <path class="line" d="M0 88 L26 82 L52 90 L78 70 L104 76 L130 58 L156 64 L182 40 L208 52 L234 34 L260 46 L286 24 L320 30"/>
+        <circle cx="286" cy="24" r="2.6"/>
+      </svg>
+      <div class="axis"><span>11/01</span><span>11/15</span><span>11/30</span></div>
+      <div class="kpis">
+        <div><b>48</b><span>笔数</span></div>
+        <div><b>¥380</b><span>单笔最高</span></div>
+        <div><b>9 天</b><span>连续记账</span></div>
+      </div>
+      <div class="listhead"><h2>花在哪</h2><em>占比</em></div>
+      <div class="mix"><i class="m1" style="width:38%"></i><i class="m2" style="width:22%"></i><i class="m3" style="width:17%"></i><i class="m4" style="width:15%"></i><i class="m5" style="width:8%"></i></div>
+      <div>
+        <div class="cat k1"><span class="nm">餐饮</span><span class="track"><i style="width:38%"></i></span><span class="amt">¥920</span><span class="pc">38%</span></div>
+        <div class="cat k2"><span class="nm">日用</span><span class="track"><i style="width:22%"></i></span><span class="amt">¥560</span><span class="pc">22%</span></div>
+        <div class="cat k3"><span class="nm">交通</span><span class="track"><i style="width:17%"></i></span><span class="amt">¥410</span><span class="pc">17%</span></div>
+        <div class="cat k4"><span class="nm">房租</span><span class="track"><i style="width:15%"></i></span><span class="amt">¥300</span><span class="pc">15%</span></div>
+        <div class="cat k5"><span class="nm">其他</span><span class="track"><i style="width:8%"></i></span><span class="amt">¥150</span><span class="pc">8%</span></div>
+      </div>
+      <div class="tabs"><span>账本</span><span class="on">统计</span><span>查询</span><span>我的</span></div>
+    </div>
+  </div>
+</div>
+
+<p class="note">A · 素纸：新增 token 提案 —— 纸面 #F7F4EE / 墨 #1C1B18 / 墨绿 #2F5D50；分类五色 砖红 #A8492F · 松绿 #2F5D50 · 靛青 #3D5A73 · 赭黄 #9C7A2E · 灰紫 #6F6472。数字用宋体，正文用系统中文字体。若选中，正式 spec 会单列「新增 token」并请你确认。</p>
+</body>
+</html>

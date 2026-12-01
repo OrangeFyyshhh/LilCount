@@ -1,0 +1,27 @@
+# 构建产物
+out/
+*.apk
+*.apks
+*.idsig
+classes.dex
+aligned.apk
+base.apk
+
+# 本地密钥（自行生成，不要提交）
+debug.keystore
+
+# 工具链下载包（400MB，按 README 自行获取）
+dl/
+
+# JS 运行时
+__pycache__/
+*.pyc
+
+# 跨 agent 交接消息正文（Orca orchestration 的留痕，不入库）
+.orca-outbox/
+
+# 设计截图只本地留存
+design/**/shots/
+
+# 隐私审计备份
+.privacy-backup-*/

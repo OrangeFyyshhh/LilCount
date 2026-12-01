@@ -1,0 +1,290 @@
+package com.orangefish.lilcount;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.util.Log;
+import android.view.View;
+import android.view.Window;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/**
+ * 壳：assets 里的网页通过 https://appassets.local 提供，
+ * localStorage 才有正常来源；同时暴露 Native 桥（存图、桌面小组件）。
+ */
+public class MainActivity extends Activity {
+
+    private static final String BG = "#F7F4EE";
+    private static final String ORIGIN = "https://appassets.local/";
+    private WebView web;
+    private boolean pendingLedger = false;
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor(BG));
+        w.setNavigationBarColor(Color.parseColor(BG));
+        handleIntent(getIntent());
+        try {
+            boot();
+        } catch (Throwable t) {
+            Log.e("LilCount", "boot failed", t);
+            CrashActivity.show(this, t);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) {
+            web.postDelayed(new Runnable() {
+                public void run() {
+                    web.evaluateJavascript("window.__resume && window.__resume()", null);
+                }
+            }, 120);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (handleIntent(intent) && web != null) {
+            runLedger();
+        }
+    }
+
+    private boolean handleIntent(Intent intent) {
+        if (intent != null && "ledger".equals(intent.getStringExtra("open"))) {
+            pendingLedger = true;
+            return true;
+        }
+        return false;
+    }
+
+    private void runLedger() {
+        pendingLedger = false;
+        web.evaluateJavascript("window.__openLedger && window.__openLedger()", null);
+    }
+
+    private void boot() {
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setTextZoom(100);
+        s.setSupportZoom(false);
+        s.setBlockNetworkLoads(false);
+        web.setBackgroundColor(Color.parseColor(BG));
+        web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+        web.addJavascriptInterface(new Bridge(), "Native");
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                String path = req.getUrl().getPath();
+                if (path == null || path.isEmpty() || "/".equals(path)) {
+                    path = "/index.html";
+                }
+                String name = path.startsWith("/") ? path.substring(1) : path;
+                try {
+                    InputStream in = getAssets().open(name);
+                    return new WebResourceResponse(mime(name), "utf-8", in);
+                } catch (IOException e) {
+                    return null;
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (pendingLedger) {
+                    web.postDelayed(new Runnable() {
+                        public void run() { runLedger(); }
+                    }, 260);
+                }
+            }
+        });
+        setContentView(web);
+        web.loadUrl(ORIGIN + "index.html");
+    }
+
+    private static String mime(String name) {
+        if (name.endsWith(".html")) return "text/html";
+        if (name.endsWith(".js")) return "application/javascript";
+        if (name.endsWith(".css")) return "text/css";
+        if (name.endsWith(".json")) return "application/json";
+        if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".jpg")) return "image/jpeg";
+        if (name.endsWith(".svg")) return "image/svg+xml";
+        if (name.endsWith(".woff2")) return "font/woff2";
+        return "application/octet-stream";
+    }
+
+    /** 网页 ↔ 原生 */
+    public class Bridge {
+
+        @JavascriptInterface
+        public String saveImage(String dataUrl) {
+            try {
+                int comma = dataUrl.indexOf(',');
+                String b64 = comma > 0 ? dataUrl.substring(comma + 1) : dataUrl;
+                byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Images.Media.DISPLAY_NAME, "LilCount-" + System.currentTimeMillis() + ".png");
+                v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    v.put(MediaStore.Images.Media.RELATIVE_PATH,
+                            Environment.DIRECTORY_PICTURES + "/LilCount");
+                    v.put(MediaStore.Images.Media.IS_PENDING, 1);
+                }
+                Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                if (uri == null) return "err";
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                out.write(bytes);
+                out.close();
+                if (Build.VERSION.SDK_INT >= 29) {
+                    v.clear();
+                    v.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    getContentResolver().update(uri, v, null, null);
+                }
+                return "ok";
+            } catch (Throwable t) {
+                Log.e("LilCount", "saveImage", t);
+                return "err";
+            }
+        }
+
+        @JavascriptInterface
+        public void updateWidget(String json) {
+            try {
+                getSharedPreferences("widget", Context.MODE_PRIVATE).edit()
+                        .putString("data", json).apply();
+                new Handler(Looper.getMainLooper()).post(new Runnable() {
+                    public void run() { WidgetProvider.refresh(MainActivity.this); }
+                });
+            } catch (Throwable t) {
+                Log.e("LilCount", "updateWidget", t);
+            }
+        }
+
+        @JavascriptInterface
+        public void finishApp() {
+            runOnUiThread(new Runnable() {
+                public void run() { finish(); }
+            });
+        }
+
+        /** 网页里直接请求会有跨域限制，统一走原生 */
+        @JavascriptInterface
+        public String httpGet(String url) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36");
+                c.setRequestProperty("Referer", "https://fund.eastmoney.com/");
+                int code = c.getResponseCode();
+                InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                if (in == null) return "__ERR__http" + code;
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                in.close();
+                return new String(bo.toByteArray(), "UTF-8");
+            } catch (Throwable t) {
+                return "__ERR__" + t.getMessage();
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+
+        @JavascriptInterface
+        public String readText(String path) {
+            try {
+                File f = new File(path);
+                if (!f.exists() || f.length() > 512 * 1024) return "__ERR__nofile";
+                FileInputStream in = new FileInputStream(f);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                in.close();
+                return new String(bo.toByteArray(), "UTF-8");
+            } catch (Throwable t) {
+                return "__ERR__" + t.getMessage();
+            }
+        }
+
+        /** 跟随网页的主题，改状态栏/导航栏颜色 */
+        @JavascriptInterface
+        public void setScheme(final String scheme) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    boolean light = "light".equals(scheme);
+                    int bg = Color.parseColor(light ? "#F7F4EE" : "#15140F");
+                    Window w = getWindow();
+                    w.setStatusBarColor(bg);
+                    w.setNavigationBarColor(bg);
+                    View decor = w.getDecorView();
+                    int flags = decor.getSystemUiVisibility();
+                    if (light) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    decor.setSystemUiVisibility(flags);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String platform() {
+            return "android";
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null) {
+            web.evaluateJavascript("window.__back && window.__back()", null);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+}

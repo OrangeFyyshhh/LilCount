@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LilCount · 三套视觉方向</title>
+<style>
+  :root{--bg:#0C0C0D;--card:#151516;--line:rgba(255,255,255,.1);--fg:#F2F2F4;--fg2:rgba(235,235,245,.6);--fg3:rgba(235,235,245,.35);--blue:#0A84FF}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;padding:56px 32px 90px;-webkit-font-smoothing:antialiased}
+  header{max-width:1320px;margin:0 auto 36px}
+  .eyebrow{font-size:11px;letter-spacing:.18em;color:var(--fg3);text-transform:uppercase}
+  h1{font-size:34px;letter-spacing:-.03em;margin:10px 0 8px}
+  header p{margin:0;color:var(--fg2);font-size:14px;line-height:1.7;max-width:720px}
+  .grid{max-width:1320px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+  .item{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+  .thumb{position:relative;width:100%;aspect-ratio:390/844;overflow:hidden;background:#000;display:flex;justify-content:center}
+  .thumb img{width:100%;height:100%;display:block;object-fit:cover}
+  .meta{padding:18px 20px 20px;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line)}
+  .meta .k{font-size:10px;letter-spacing:.16em;color:var(--fg3);text-transform:uppercase}
+  .meta h2{margin:0;font-size:20px;letter-spacing:-.02em}
+  .meta p{margin:2px 0 0;font-size:12px;line-height:1.6;color:var(--fg2)}
+  .meta .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .meta .tags span{font-size:10px;color:var(--fg3);border:1px solid var(--line);padding:3px 7px;border-radius:999px}
+  .meta a{margin-top:12px;color:var(--blue);text-decoration:none;font-size:12px;font-weight:600}
+  .foot{max-width:1320px;margin:40px auto 0;font-size:11px;line-height:1.9;color:var(--fg3)}
+  @media (max-width:1100px){.grid{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:760px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="eyebrow">LilCount · visual directions · 2026-11-30</div>
+  <h1>三套视觉方向</h1>
+  <p>每套都含「账本 + 统计」两屏，同一批数据。点缩略图看完整 390×844；每套内部可切换深浅色。选定后我再出正式 spec（token、结构、验收）并实现。</p>
+</header>
+
+<div class="grid">
+  <div class="item">
+    <a class="thumb" href="a-quiet.html" target="_blank" style="display:flex;align-items:center;justify-content:center;color:#666;font-size:12px">预览图仅本地留存</a>
+    <div class="meta">
+      <div class="k">Direction A</div>
+      <h2>素纸</h2>
+      <p>编辑感、留白、细线分隔；宋体数字，像一本安静的记账册。</p>
+      <div class="tags"><span>纸面</span><span>宋体</span><span>细线</span><span>墨绿</span></div>
+      <a href="a-quiet.html" target="_blank">打开完整稿 →</a>
+    </div>
+  </div>
+  <div class="item">
+    <a class="thumb" href="b-stack.html" target="_blank" style="display:flex;align-items:center;justify-content:center;color:#666;font-size:12px">预览图仅本地留存</a>
+    <div class="meta">
+      <div class="k">Direction B</div>
+      <h2>层叠</h2>
+      <p>最接近现版：iOS 灰阶 + 系统蓝，卡片层级更清楚、圆角更大。</p>
+      <div class="tags"><span>iOS</span><span>卡片</span><span>系统蓝</span><span>柔和</span></div>
+      <a href="b-stack.html" target="_blank">打开完整稿 →</a>
+    </div>
+  </div>
+  <div class="item">
+    <a class="thumb" href="c-grid.html" target="_blank" style="display:flex;align-items:center;justify-content:center;color:#666;font-size:12px">预览图仅本地留存</a>
+    <div class="meta">
+      <div class="k">Direction C</div>
+      <h2>仪表</h2>
+      <p>数据面板气质：等宽数字、细网格、深色底上的青绿信号色。</p>
+      <div class="tags"><span>深色</span><span>等宽</span><span>网格</span><span>青绿</span></div>
+      <a href="c-grid.html" target="_blank">打开完整稿 →</a>
+    </div>
+  </div>
+</div>
+
+<p class="foot">缩略图是账本页静态截图；点图看完整稿（账本 + 统计两屏，右上角可切深浅色）。A / C 的配色与字体是提案，选中后会写入 spec 的「新增 token」节并请你确认。</p>
+</body>
+</html>

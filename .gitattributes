@@ -1,0 +1,10 @@
+# 统一换行：仓库里一律 LF，Windows 工作区也不转 CRLF。
+# 理由：build.sh / setup.sh / tools/zipalign.py 要在 bash + Android(proot) 侧执行，
+# CRLF 会导致 "bad interpreter: /usr/bin/env bash^M" 这类难查的错。
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.woff2 binary
+*.apk binary
+*.keystore binary

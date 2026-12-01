@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>B · 层叠 — LilCount 视觉方向</title>
+<style>
+  :root{
+    --bg:#000; --bg-elev:#1C1C1E; --bg-elev2:#2C2C2E; --bg-elev3:#3A3A3C;
+    --label:#FFF; --label2:rgba(235,235,245,.62); --label3:rgba(235,235,245,.32);
+    --blue:#0A84FF; --green:#30D158; --teal:#64D2FF; --pink:#FF375F; --orange:#FF9F0A;
+    --hair:rgba(84,84,88,.5);
+    --r-xl:30px; --r-l:22px; --r-m:16px;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    --num:"SF Pro Display",-apple-system,"Helvetica Neue",system-ui,sans-serif;
+  }
+  body.light{
+    --bg:#F2F2F7; --bg-elev:#FFFFFF; --bg-elev2:#EFEFF4; --bg-elev3:#E2E2E8;
+    --label:#000; --label2:rgba(60,60,67,.62); --label3:rgba(60,60,67,.32);
+    --hair:rgba(60,60,67,.18);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#0B0B0C;color:var(--label);font-family:var(--sans);padding:56px 28px 80px;-webkit-font-smoothing:antialiased}
+  body.light{background:#E9E9EE}
+  .masthead{max-width:1180px;margin:0 auto 34px;color:#fff}
+  body.light .masthead{color:#111}
+  .masthead h1{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:0}
+  .masthead p{margin:8px 0 0;font-size:13px;line-height:1.7;color:rgba(255,255,255,.6);max-width:640px}
+  body.light .masthead p{color:rgba(0,0,0,.55)}
+  .tag{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.38)}
+  body.light .tag{color:rgba(0,0,0,.38)}
+  .stage{max-width:1180px;margin:0 auto;display:flex;gap:52px;flex-wrap:wrap;align-items:flex-start}
+  .device{width:390px;height:844px;border-radius:52px;overflow:hidden;background:var(--bg);flex:none;position:relative;
+    box-shadow:0 0 0 10px #1a1a1c, 0 0 0 11px #38383c, 0 40px 80px -30px rgba(0,0,0,.9)}
+  .screen{height:100%;padding:0 18px 0;display:flex;flex-direction:column;overflow:hidden;position:relative}
+  .status{display:flex;justify-content:space-between;font-size:11px;font-weight:600;padding:16px 10px 0;color:var(--label2)}
+  .nav{display:flex;justify-content:space-between;align-items:center;padding:16px 8px 4px}
+  .brand{font-size:17px;font-weight:700;letter-spacing:-.01em}
+  .brand em{font-style:normal;color:var(--blue)}
+  .avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(140deg,#3A3A3C,#1C1C1E);border:.5px solid var(--hair)}
+  .title{font-size:30px;font-weight:800;letter-spacing:-.03em;padding:2px 8px 6px}
+  .hero{background:var(--bg-elev);border-radius:var(--r-xl);padding:16px 18px 12px;box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 18px 40px -22px rgba(0,0,0,.7)}
+  .hero-top{display:flex;justify-content:space-between;align-items:center}
+  .pill{display:flex;background:var(--bg-elev2);border-radius:999px;padding:3px;gap:2px}
+  .pill span{font-size:12px;font-weight:600;padding:6px 14px;border-radius:999px;color:var(--label2)}
+  .pill .on{background:var(--bg-elev3);color:var(--label);box-shadow:0 1px 4px rgba(0,0,0,.35)}
+  .date{font-size:12px;font-weight:600;color:var(--label2)}
+  .lbl{font-size:12px;font-weight:600;color:var(--label3);letter-spacing:.04em;margin-top:12px}
+  .big{font-family:var(--num);font-size:46px;font-weight:800;letter-spacing:-.045em;margin-top:2px;display:flex;align-items:flex-start}
+  .big .cur{font-size:22px;font-weight:700;margin-top:7px;margin-right:2px;color:var(--label2)}
+  .sub{font-size:12px;color:var(--label2);margin-top:4px}
+  .strip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  .strip div{background:var(--bg-elev2);border-radius:var(--r-m);padding:8px 11px}
+  .strip dt{font-size:10px;font-weight:600;letter-spacing:.04em;color:var(--label3)}
+  .strip dd{margin:5px 0 0;font-family:var(--num);font-size:15px;font-weight:700;letter-spacing:-.02em}
+  .sec{display:flex;justify-content:space-between;align-items:center;margin:10px 4px 6px}
+  .sec h2{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--label3);margin:0;text-transform:uppercase}
+  .sec em{font-style:normal;font-size:11px;color:var(--label3);font-variant-numeric:tabular-nums}
+  .chartcard{background:var(--bg-elev);border-radius:var(--r-l);padding:10px 12px 8px}
+  .chart{display:flex;align-items:flex-end;height:82px;gap:0}
+  .col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;height:100%}
+  .col .v{font-size:10px;font-weight:700;color:var(--label3);height:13px;opacity:0;font-variant-numeric:tabular-nums}
+  .col .bars{display:flex;align-items:flex-end;gap:2px;height:44px}
+  .col .bars i{width:6px;border-radius:3px;background:var(--bg-elev3);min-height:3px;display:block}
+  .col .bars i.exp{background:var(--blue)}
+  .col .bars i.inc{background:var(--green)}
+  .col .bars i.sav{background:var(--teal)}
+  .col .d{font-size:10px;font-weight:600;color:var(--label2);height:12px}
+  .col .n{font-size:9px;color:var(--label3);height:11px;font-variant-numeric:tabular-nums}
+  .col.on .v{opacity:1;color:var(--blue)}
+  .col.on .d{color:var(--blue)}
+  .col.dim{opacity:.42}
+  .legend{display:flex;gap:14px;justify-content:center;font-size:10px;color:var(--label3);margin:4px 0 0}
+  .legend i{width:6px;height:6px;border-radius:2px;display:inline-block;margin-right:5px;vertical-align:middle}
+  .action{display:flex;align-items:center;gap:12px;background:var(--bg-elev);border-radius:var(--r-m);padding:10px 14px;margin-top:10px}
+  .action .plus{width:30px;height:30px;border-radius:50%;background:var(--blue);display:grid;place-items:center;color:#fff;font-size:18px;font-weight:600}
+  .action span{font-size:15px;font-weight:600}
+  .action .go{margin-left:auto;color:var(--label3);font-size:18px}
+  .recent{background:var(--bg-elev);border-radius:var(--r-l);overflow:hidden}
+  .r{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:.5px solid var(--hair)}
+  .r:last-child{border-bottom:0}
+  .r .ic{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-size:12px;flex:none}
+  .r .t1{font-size:14px;font-weight:600}
+  .r .t2{font-size:11px;color:var(--label3);margin-top:2px}
+  .r .amt{margin-left:auto;font-family:var(--num);font-size:14px;font-weight:700;letter-spacing:-.02em}
+  .tabs{margin-top:auto;display:flex;justify-content:space-around;padding:8px 4px 20px;border-top:.5px solid var(--hair);background:var(--bg)}
+  .tabs span{font-size:10px;font-weight:600;color:var(--label3);text-align:center}
+  .tabs span i{display:block;width:22px;height:22px;margin:0 auto 5px;border-radius:7px;background:var(--bg-elev2)}
+  .tabs .on{color:var(--blue)}
+  .tabs .on i{background:rgba(10,132,255,.16);box-shadow:inset 0 0 0 1px rgba(10,132,255,.35)}
+  /* stats */
+  .shead{display:flex;align-items:baseline;justify-content:space-between;padding:4px 8px 0}
+  .seg{display:flex;background:var(--bg-elev2);border-radius:11px;padding:3px;margin:10px 8px 0}
+  .seg span{flex:1;text-align:center;font-size:12px;font-weight:600;padding:6px 0;border-radius:9px;color:var(--label2)}
+  .seg .on{background:var(--bg-elev3);color:var(--label)}
+  .bigcard{background:var(--bg-elev);border-radius:var(--r-xl);padding:16px;margin-top:10px}
+  .bigcard .k{font-size:12px;font-weight:600;color:var(--label3);letter-spacing:.04em}
+  .bigcard .v{font-family:var(--num);font-size:40px;font-weight:800;letter-spacing:-.045em;margin-top:2px}
+  .bigcard .d{font-size:12px;color:var(--label2);margin-top:4px}
+  .bigcard .d b{color:var(--green);font-weight:700}
+  .trend{width:100%;height:94px;display:block;margin-top:10px;overflow:visible}
+  .trend .grid{stroke:var(--hair);stroke-dasharray:2 5}
+  .trend .line{fill:none;stroke:var(--blue);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .trend .inc{fill:none;stroke:var(--green);stroke-width:1.6;stroke-dasharray:5 5;stroke-linecap:round}
+  .trend .area{fill:url(#g)}
+  .axis{display:flex;justify-content:space-between;font-size:9px;color:var(--label3);margin-top:4px}
+  .kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .kpi div{background:var(--bg-elev);border-radius:var(--r-m);padding:11px 12px;text-align:center}
+  .kpi b{display:block;font-family:var(--num);font-size:18px;font-weight:800;letter-spacing:-.03em}
+  .kpi span{display:block;font-size:10px;color:var(--label3);margin-top:4px;letter-spacing:.04em}
+  .cat{padding:8.5px 4px;border-bottom:.5px solid var(--hair)}
+  .cat:last-child{border-bottom:0}
+  .cat .top{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600}
+  .cat .top .nm{flex:1}
+  .cat .top .pc{color:var(--label3);font-weight:600;font-variant-numeric:tabular-nums}
+  .cat .top .amt{font-family:var(--num);font-weight:700}
+  .cat .track{height:5px;border-radius:3px;background:var(--bg-elev2);margin-top:6px;overflow:hidden}
+  .cat .track i{display:block;height:100%;border-radius:3px}
+  .toggle{position:fixed;right:22px;top:18px;z-index:9;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);
+    color:#fff;font:inherit;font-size:11px;letter-spacing:.08em;padding:8px 12px;border-radius:999px;cursor:pointer;backdrop-filter:blur(8px)}
+  body.light .toggle{color:#111;border-color:rgba(0,0,0,.2);background:rgba(255,255,255,.7)}
+  .note{max-width:1180px;margin:40px auto 0;font-size:11px;line-height:1.8;color:rgba(255,255,255,.45);letter-spacing:.02em}
+  body.light .note{color:rgba(0,0,0,.5)}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="document.body.classList.toggle('light')">浅色 / 深色</button>
+
+<div class="masthead">
+  <div class="tag">Direction B · Layered</div>
+  <h1>层叠</h1>
+  <p>离现在的版本最近：保留 iOS 灰阶与系统蓝，但把「一块板」拆成有前后关系的卡片 —— 主卡、图表卡、列表卡、操作条各司其职，圆角更大、边界更柔。</p>
+</div>
+
+<div class="stage">
+  <!-- LEDGER -->
+  <div class="device">
+    <div class="screen">
+      <div class="status"><span>9:41</span><span>82%</span></div>
+      <div class="nav"><span class="brand">LilCount<em>.</em></span><div class="avatar"></div></div>
+      <div class="title">账本</div>
+      <div class="hero">
+        <div class="hero-top">
+          <div class="pill"><span class="on">今日</span><span>本月</span></div>
+          <div class="date">11月30日 · 周一</div>
+        </div>
+        <div class="lbl">今日支出</div>
+        <div class="big"><span class="cur">¥</span>128.00</div>
+        <div class="sub">3 笔 · 比昨天少 ¥12.00</div>
+        <dl class="strip">
+          <div><dt>收入</dt><dd>0.00</dd></div>
+          <div><dt>存钱</dt><dd style="color:var(--teal)">300.00</dd></div>
+          <div><dt>结余</dt><dd>12,000.00</dd></div>
+        </dl>
+      </div>
+      <div class="sec"><h2>本周</h2><em>11/24 – 11/30</em></div>
+      <div class="chartcard">
+        <div class="chart">
+          <div class="col dim"><span class="v">—</span><div class="bars"><i></i><i class="exp" style="height:3px"></i><i style="height:3px"></i></div><span class="d">一</span><span class="n">11/24</span></div>
+          <div class="col dim"><span class="v">¥32</span><div class="bars"><i></i><i class="exp" style="height:18px"></i><i style="height:3px"></i></div><span class="d">二</span><span class="n">11/25</span></div>
+          <div class="col dim"><span class="v">—</span><div class="bars"><i></i><i class="exp" style="height:3px"></i><i style="height:3px"></i></div><span class="d">三</span><span class="n">11/26</span></div>
+          <div class="col dim"><span class="v">¥18</span><div class="bars"><i></i><i class="exp" style="height:11px"></i><i style="height:3px"></i></div><span class="d">四</span><span class="n">11/27</span></div>
+          <div class="col dim"><span class="v">¥124</span><div class="bars"><i></i><i class="exp" style="height:44px"></i><i style="height:3px"></i></div><span class="d">五</span><span class="n">11/28</span></div>
+          <div class="col dim"><span class="v">¥46</span><div class="bars"><i></i><i class="exp" style="height:22px"></i><i style="height:3px"></i></div><span class="d">六</span><span class="n">11/29</span></div>
+          <div class="col on"><span class="v">¥128.00</span><div class="bars"><i></i><i class="exp" style="height:34px"></i><i class="sav" style="height:12px"></i></div><span class="d">今天</span><span class="n">11/30</span></div>
+        </div>
+        <div class="legend"><span><i style="background:var(--blue)"></i>支出</span><span><i style="background:var(--green)"></i>收入</span><span><i style="background:var(--teal)"></i>存钱</span></div>
+      </div>
+      <div class="action"><span class="plus">+</span><span>记一笔</span><span class="go">›</span></div>
+      <div class="sec"><h2>最近</h2><em>今日 3 笔</em></div>
+      <div class="recent">
+        <div class="r"><span class="ic" style="background:rgba(255,159,10,.16);color:var(--orange)">餐</span><div><div class="t1">午餐 · 示例</div><div class="t2">12:30 · 餐饮</div></div><span class="amt">−52.00</span></div>
+        <div class="r"><span class="ic" style="background:rgba(100,210,255,.16);color:var(--teal)">交</span><div><div class="t1">公交</div><div class="t2">09:20 · 交通</div></div><span class="amt">−8.00</span></div>
+        <div class="r"><span class="ic" style="background:rgba(255,159,10,.16);color:var(--orange)">餐</span><div><div class="t1">咖啡</div><div class="t2">08:10 · 餐饮</div></div><span class="amt">−36.00</span></div>
+      </div>
+      <div class="tabs"><span class="on"><i></i>账本</span><span><i></i>统计</span><span><i></i>查询</span><span><i></i>我的</span></div>
+    </div>
+  </div>
+
+  <!-- STATS -->
+  <div class="device">
+    <div class="screen">
+      <div class="status"><span>9:41</span><span>82%</span></div>
+      <div class="nav"><span class="brand">LilCount<em>.</em></span><div class="avatar"></div></div>
+      <div class="title">统计</div>
+      <div class="seg"><span>7 天</span><span class="on">30 天</span></div>
+      <div class="bigcard">
+        <div class="k">日均支出</div>
+        <div class="v">¥96.00</div>
+        <div class="d">共 ¥2,880.00 · <b>比上月少 8%</b></div>
+        <svg class="trend" viewBox="0 0 320 118" preserveAspectRatio="none">
+          <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#0A84FF" stop-opacity=".28"/>
+            <stop offset="1" stop-color="#0A84FF" stop-opacity="0"/>
+          </linearGradient></defs>
+          <path class="grid" d="M0 24H320M0 58H320M0 92H320"/>
+          <path class="area" d="M0 88 L26 82 L52 90 L78 70 L104 76 L130 58 L156 64 L182 40 L208 52 L234 34 L260 46 L286 24 L320 30 V118 H0 Z"/>
+          <path class="line" d="M0 88 L26 82 L52 90 L78 70 L104 76 L130 58 L156 64 L182 40 L208 52 L234 34 L260 46 L286 24 L320 30"/>
+          <path class="inc" d="M0 104 L26 100 L52 102 L78 92 L104 96 L130 88 L156 90 L182 84 L208 88 L234 80 L260 84 L286 76 L320 80"/>
+          <circle cx="286" cy="24" r="3" fill="#0A84FF"/>
+        </svg>
+        <div class="axis"><span>11/01</span><span>11/15</span><span>11/30</span></div>
+      </div>
+      <div class="kpi">
+        <div><b>63</b><span>笔数</span></div>
+        <div><b>¥420</b><span>单笔最高</span></div>
+        <div><b>12</b><span>连续记账</span></div>
+      </div>
+      <div class="sec"><h2>花在哪</h2><em>本月</em></div>
+      <div class="chartcard" style="padding:6px 14px">
+        <div class="cat"><div class="top"><span class="nm">餐饮</span><span class="amt">¥846</span><span class="pc">38%</span></div><div class="track"><i style="width:38%;background:var(--orange)"></i></div></div>
+        <div class="cat"><div class="top"><span class="nm">日用</span><span class="amt">¥490</span><span class="pc">22%</span></div><div class="track"><i style="width:22%;background:var(--green)"></i></div></div>
+        <div class="cat"><div class="top"><span class="nm">交通</span><span class="amt">¥378</span><span class="pc">17%</span></div><div class="track"><i style="width:17%;background:var(--teal)"></i></div></div>
+        <div class="cat"><div class="top"><span class="nm">房租</span><span class="amt">¥334</span><span class="pc">15%</span></div><div class="track"><i style="width:15%;background:var(--pink)"></i></div></div>
+        <div class="cat"><div class="top"><span class="nm">其他</span><span class="amt">¥178</span><span class="pc">8%</span></div><div class="track"><i style="width:8%;background:var(--label3)"></i></div></div>
+      </div>
+      <div class="tabs"><span><i></i>账本</span><span class="on"><i></i>统计</span><span><i></i>查询</span><span><i></i>我的</span></div>
+    </div>
+  </div>
+</div>
+
+<p class="note">B · 层叠：沿用现有 token —— 深色 #000 / #1C1C1E / #2C2C2E，浅色 #F2F2F7 / #FFF，语义色与 #0A84FF 不变；只把圆角、阴影与卡片层级加大（30 / 22 / 16）。</p>
+</body>
+</html>

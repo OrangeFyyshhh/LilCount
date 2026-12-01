@@ -1,0 +1,214 @@
+# LilCount · 项目进度与关键信息
+
+> 最后更新：2026-12-01 · 版本 0.36 · 素纸换肤
+> 新会话接手：先读这份，再动代码。
+
+---
+
+## 1. 这是什么
+
+`LilCount`——一台 Android 手机上的本地记账 + 基金估值 App。
+纯本地数据，不联服务器（只有基金行情走一次网络）。风格照 iOS：深色/浅色自适应、系统字体、弹簧动效、合成音效与震动。
+
+- 安装包在手机上显示名：**LilCount**（包名 `com.orangefish.lilcount`，targetSdk 34）
+- 目标设备：Android 手机（minSdk 24 / targetSdk 34）
+
+## 2. 位置
+
+| 东西 | 路径 |
+|---|---|
+| 工程 | 仓库根目录 |
+| 前端页面 | `app/assets/index.html`（结构+样式，约 570 行） |
+| 前端逻辑 | `app/assets/app.js`（约 2380 行，一个 IIFE） |
+| 原生 | `app/src/com/orangefish/lilcount/*.java` |
+| 资源 | `app/res/`（图标、widget 布局、shortcuts、主题） |
+| 出包脚本 | `build.ps1`（Windows）/ `build.sh`（Linux / proot） |
+| 环境恢复 | `setup.sh` |
+| 产物 | `out/LilCount-<ver>.apk` |
+| 无头测试 | 仓库外的 jsdom 脚本（见 `docs/agent/`） |
+
+## 3. 打包
+
+两条等价链路，产物都是 `out/LilCount-<ver>.apk`。
+
+**A. Windows 本机（日常用这条）**——不依赖 `dl/`，直接用本机 SDK：
+
+```powershell
+$env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
+$env:LILCOUNT_KS_PASS   = "<keystore 口令>"
+.\build.ps1 -Version 0.36
+```
+
+实测环境：Android SDK（build-tools 36.0.0、platforms android-36）+ 仓库外共享的签名 keystore（别名 lilcount）+ JDK 17。
+没有 `platforms;android-34` 时脚本会警告后拿 36 的 `android.jar` 编译（能过，但别用 35/36 才有的 API）。
+PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\java.exe`。
+
+**B. 手机 proot / Linux**：
+
+```bash
+cd <仓库根目录>
+./setup.sh                      # 只在运行时被重建后需要：装 JDK + aapt + apksigner
+KSPASS='<keystore 口令>' KS=/path/to/shared/release.keystore ./build.sh LilCount 0.36
+cp out/LilCount-0.36.apk <导出目录>/
+```
+
+工具链（手机侧全 arm64 可跑）：
+- 资源/清单：Ubuntu 源 `aapt`（aapt1）
+- 编译：`javac` + `dl/plat/*/android.jar`（platform-34-ext7）
+- dex：`dl/bt/*/lib/d8.jar`（Java 程序，绕开 x86 原生二进制）
+- 对齐：`tools/zipalign.py`（自写）或 Windows 侧 `zipalign.exe`
+- 签名：`apksigner` + 仓库外的 signing keystore（别名 lilcount；缺别名时由脚本自动生成）。
+  **多 worktree 时必须用 `KS=` 指向同一份**，否则每份各生成一把 key，同包名装不上第二份。
+  `build.ps1` 从 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取路径与口令，`build.sh` 用 `KS` / `KSPASS`。
+
+构建脚本顺序：生成 R.java → javac → d8 → aapt 打包 → 塞 classes.dex → 对齐 → 签名。
+两个脚本同序；`build.ps1` 末尾会自己跑 `aapt dump badging` 核一下包名/显示名。
+
+## 4. 架构
+
+**原生壳**（MainActivity）
+- WebView 加载 `https://appassets.local/index.html`，由 `shouldInterceptRequest` 从 assets 供应
+  - 关键：不能用 `file://`，否则 localStorage 不生效、早期直接闪退
+- `Native` 桥（`addJavascriptInterface`）：
+
+| 方法 | 作用 |
+|---|---|
+| `httpGet(url)` | 代发网络请求（绕开 WebView 跨域），带 UA 与 Referer |
+| `readText(path)` | 读 `/sdcard` 下文本文件（早期导入用，现在入口已撤） |
+| `saveImage(dataUrl)` | 把 canvas 图写进相册 `Pictures/LilCount/` |
+| `updateWidget(json)` | 把今日/本月支出推给桌面小组件 |
+| `setScheme("light"/"dark")` | 同步状态栏/导航栏颜色与图标明暗 |
+| `finishApp()` | 网页把返回键处理完后再真正退出 |
+
+- 返回键全部交给网页：`window.__back()`，语义是「先关弹层 → 再回账本 → 最后退出」
+- 静态快捷方式：长按桌面图标「记一笔」→ intent extra `open=ledger` → `window.__openLedger()`
+- 桌面小组件：4×1，读 `SharedPreferences("widget")` 里的 JSON，点按进入记账
+
+**前端**：无框架、无构建，单页三文件（html / js / 字体）。所有状态在 `localStorage`。
+
+## 5. 功能清单
+
+**账本**
+- 三态记录：支出 / 收入 / 存钱（应急金、定投、其他存钱）
+- 按金额换算成本：金额 − 盈亏 = 成本（持仓页用同一思路）
+- 顶部默认「今日」：选中日的支出大字 + 收入 / 存钱 / 结余三格；分段按钮可切「本月」
+- 柱形轮播：本月每天三色柱，选中日居中并放大金额；左右滑动或点某天切换日期，账本数字、分类、明细一起跟着换；点「今日」随时回到今天
+- 月份：点顶部的月份，弹出年份 + 12 个月网格，可自由挑月份看（未来月禁用）；也可用左右箭头翻月
+- 分类占比条、按日分组的记录列表、点记录可编辑/删除、补记任意日期（记一笔默认跟随选中日）
+
+**统计**
+- 近 7 / 30 天切换；支出折线（收入有绿色虚线）+ 日均 + 笔数 + 单笔最高 + 连续记账
+- 分类占比；存入单列，不计入支出
+
+**持仓**
+- 按金额录（金额 + 累计盈亏 → 自动算成本、收益率）或按份额录
+- 金额模式保存时按当时净值折算份额（`shares`），之后市值 = 份额 × 最新净值/估值；净值刷新会重算市值与累计盈亏
+- 编辑金额模式时，金额/盈亏预填当前市值和当前盈亏，保存后成本基础不变
+- 成本 / 估算份额 / 单位成本 三处展示
+- 数据源：东方财富 `fundmobapi` 批量接口（NAV 净值、GSZ 盘中估值、NAVCHGRT）
+- 刷新时机：进页面、保存后、每 60 秒（页面在前台）、App 回前台
+- 离线：行情缓存到 localStorage（`lilcount.quotes`），断网继续显示并标「离线 · 时间」
+
+**我的**
+- 声音 / 震动开关；外观：跟随系统 / 浅色 / 深色（强调色已移除，固定系统蓝）
+- 记录：年度总结（12 月三色柱、总支出/存入/收入、天数、最贵一笔、日均）、分享卡（canvas 1080×1350 存相册）、桌面快捷方式说明
+- 数据：导出 / 导入（整段 JSON 文本）、清空
+
+**账本外延**
+- 年度总结里收入也进图；分享卡有品牌字样与分类条
+
+## 6. 数据结构（localStorage）
+
+- `lilcount.v1`：
+  ```js
+  {
+    ledger: [{ id, ts, amount, cat, kind: "expense"|"income"|"save", note }],
+    portfolio: [{ code, name, mode: "amount"|"shares",
+                  amount, pnl, cost,        // 金额模式（进入时的快照）
+                  shares,                   // 份额模式；金额模式也用于按净值跟踪市值
+                  updatedAt }],
+    prefs: { sound, haptic, scheme: "auto"|"light"|"dark" },
+    // 旧的 accent 字段仍在老数据里，但已不再读取
+  }
+  ```
+- `lilcount.quotes`：`{ at: 时间戳, q: { 基金代码: 东财返回对象 } }`
+- 旧键 `strangeluv.v1` / `strangeluv.fundLog` / `strangeluv.fundRecent` 在启动时被自动搬到新键，搬完保留不删
+- 去掉了「吃什么」后，旧数据 / 旧备份里的 `foods` / `picks` / `lastPick` / `hits` 都直接忽略：不报错、不写回、不主动删
+
+## 7. 设计规范（改样式先看这里）
+
+- 深色 token：`--bg:#000` `--bg-elev:#1C1C1E` `--bg-elev2:#2C2C2E`；浅色：`--bg:#F2F2F7` `--bg-elev:#FFF`
+- 语义色：`--green` 收入、`--pink` 亏损、`--teal` 存钱、`--blue` 强调色（固定 #0A84FF）
+- 圆角 22 / 16；弹簧曲线 `cubic-bezier(.32,.72,0,1)`
+- 图标是内联 SVG，全部集中在 `app.js` 顶部的 `I` 映射表——换贴图只改这里
+- 音效是 Web Audio 实时合成，没有任何音频文件；分类各有音色（餐饮偏木、交通偏硬…）
+
+## 8. 版本轨迹（要点）
+
+- 0.1–0.3：壳与装机验证。踩坑：`file://` 加载闪退 → 改虚拟 https 源 + INTERNET 权限
+- 0.4：改名 strangeluv（当时的占位名），iOS 风格重做，emoji 换线性图标
+- 0.5–0.7：月度翻页、分类占比、编辑账单、分组摇签、统计页；修结果卡占位、启动页不固定
+- 0.8：存钱类型、年度总结、分享卡、食物时间线、分类音色、快捷方式、小组件（原生）
+- 0.9–0.10：修统计把存入算进支出、启动固定回账本
+- 0.11：新增收入类型与三色柱
+- 0.12–0.13：持仓页（东财接口、原生 httpGet）、金额/份额双模式、离线缓存
+- 0.14–0.15：持仓成本/单位成本展示、负数金额格式、删除持仓
+- 0.16：金额改系统键盘、主题配色、去掉截图同步、持仓定时刷新（**此版有脚本缺陷，勿用**）
+- 0.17：修 0.16 的残留引用（`icoSync`/`holdSync` 已删仍被引用，会白屏）
+- 0.18：去掉五种强调色，只留浅色/深色/跟随系统；首页柱形图改横向轮播（先做成整周滚动，未居中）
+- 0.19：修轮播滚动容器用错（`scrollLeft` 设在非滚动元素上）导致不居中的问题
+- 0.20：账本默认今日、今日/本月切换、月份选择弹层；去掉柱形图的逐条动画减少卡顿
+- 0.21：柱形图换天同步账本（数字/分类/明细跟着选中日）；持仓市值随净值刷新重算
+- 0.22：柱形图可点选某天直接居中；看别的日期时再点「今日」回到今天；微调图例间距
+- 0.23：持仓统一份额口径（市值/今日收益/单位成本都用同一 shares，之前单位成本和今日用的是「金额÷最新价」）；持仓详情标题去掉「· 更新」；列表里显示份额与净值
+- 0.24–0.34：记账主链路打磨与基金估值页（详见提交记录）
+- 0.35：**改名 LilCount 并换包名**（`strangeluv` 只是占位名）。改动面：桌面/标题/品牌字、分享卡签名、相册目录 `Pictures/LilCount/`、日志 tag、快捷方式与小组件文案；包名 `com.dsh.chishen` → `com.orangefish.lilcount`（含 `shortcuts.xml` 的 targetPackage、签名别名、源码目录）；localStorage 键迁到 `lilcount.*`，旧 `strangeluv.*` 启动时自动搬。**换包名 = 全新 App**：旧版必须先导出 JSON，装完新版再导入，两版可共存
+- 0.36：**素纸换肤（Direction A）**——纸面/墨夜双主题、宋体数字、印刷五色、细线无圆角无投影；账本周视图选中日恒居第 4 格；移除「吃什么」页并固定 4 个 tab。统计折线只保留支出单线（修收入虚线越界），空态与 360×800 首屏一并收紧。S3 复审 approve（0 blocker / 0 major）
+
+## 9. 安装与验证
+
+- 安装：文件管理 → 安装包 → 点 apk → **必须手动**勾「已了解应用的风险检测结果」再点「继续安装」。系统安装页对自动化是只读的，只能 handoff 给用户点
+- 安装后首次打开若停在奇怪页面，多半是无障碍 id 过期导致的误点，不是 App bug
+- 无头验证：
+  ```bash
+  cd <jsdom 测试目录> && node theme.js               # 主题 + 记账
+  node hold2.js                                       # 持仓金额/份额与离线在线
+  ```
+  jsdom 里把 `HTMLCanvasElement.getContext` 打桩为 null，`window.Native` 按需伪造
+
+## 10. 坑
+
+- **运行时会被重建**：JDK/aapt 全没了，`build.sh` 报 `aapt: command not found` → 跑 `setup.sh`
+- **Java 引用 R 类**：新增 res 后必须先 `aapt package -m -J out/gen` 生成 R.java 再 javac，否则 `package R does not exist`
+- **删 UI 元素要清引用**：0.16 就栽在这里，`$("icoSync").innerHTML` 抛 null 让整个 IIFE 中断
+- **版本号写在 AndroidManifest.xml**：`./build.sh LilCount 0.21` 只决定文件名，不会改内部 versionCode/versionName；每次发版先改 manifest，否则系统显示「已安装该版本」
+- **/sdcard 视图会滞后**：proot 里 `ls` 看到的下载目录可能比文件管理里旧，以 `out/` 为准
+- **WebView 请求外网**：浏览器侧 fetch 会被 CORS 挡，必须走 `Native.httpGet`
+- **`date` 输入**：用原生 `<input type="date">`，WebView 自带的深色 picker 需要 `color-scheme: dark`
+
+## 11. 待办 / 未定
+
+- 浅色主题的观感还没经用户肉眼验收（对比度、灰阶层次可能要调）
+- 柱形图目前只覆盖当前查看月份；跨月浏览要用月份选择器
+- `app.js` 里有多段历史重复代码（持仓、外观、分享卡等各两份），改这些模块要两处都改
+- 桌面小组件需要用户自己在桌面长按 → 微件 → 拖出来；拖出后数据才会刷新
+- 截图 OCR 同步方案已放弃（用户改为「金额 + 盈亏」手输，离线可用）；`readText`/导入入口仍在代码里但 UI 已撤
+- 可继续做：快捷模板（早餐 8 元这类点一下就记）、预算与超支提醒、统计里加收入分类、分享卡多做几种版式
+
+### 素纸换肤（0.36）留下的尾巴（S4 评审归档）
+
+- `.switch` 开关仍是 11px 胶囊 + 圆形钮，是全页唯一的非 0 圆角形状（spec §5 只豁免「头像 / tab 选中点」）
+- 支出分类有 6 个，spec 五色表只有 5 个色：`好玩` 暂时回退三级墨 `--label3`；下一版补 `--c6`
+- 分享卡（`buildShareCard` 的 canvas）仍是旧深色渐变 + iOS 色（`#0A0F14` / `#FF9F0A` / `#64D2FF`），与素纸割裂；`CATS[].color` 现在只剩它在用
+- **统计口径已改为「只算支出」**（日均 / 按日折线 / 花在哪占比）：旧口径把收入也算进分母，会让「日均支出」含工资、占比与构成条打架。超过纯换肤范围，记在这里备查
+- 年度总结从「每月 3 根柱」改成「12 柱同色 + 当月绿」（spec §8），收入/存钱只在 `存下 ¥x · 收入 ¥y` 文字里
+
+### 协作流程的前置（未完成）
+
+- **工具链与签名共享**：Windows 侧已解决（`build.ps1` 用本机 Android SDK + 仓库外共享 keystore，不依赖 `dl/`）。
+  **但 Linux/proot 侧仍未解决**：`dl/` 被 gitignore，新 worktree 里跑 `build.sh` 会缺 `aapt`/`android.jar`。
+  要么在 `orca.yaml` 加 setup hook 软链 `dl/`、拷同一份 keystore（见 `docs/agent/handoff-protocol.md §6`），
+  要么并行时让 worker 用 `build.ps1`（仅限 Windows worker）
+- `app.js` 未拆模块：2400 行单 IIFE，两个 worker 同时改必冲突。拆成 `icons/state/ledger/stats/fund` 后，并行才从「理论上可以」变成「实际不冲突」
+- `design/` 目前只有 README，第一个 feature 的 `spec.md` 尚未产出
+- 无自动化测试：只有 `node --check` 与 jsdom 半手工脚本，评审要自己跑验证

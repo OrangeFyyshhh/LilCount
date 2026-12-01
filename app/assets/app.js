@@ -1,0 +1,1735 @@
+(function () {
+  "use strict";
+
+  /* ---------------- 图标（线性，24 网格，可整体替换成生图素材） ---------------- */
+  var I = {
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6l-6 6 6 6"/></svg>',
+    right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"/></svg>',
+    food: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11h16a8 8 0 0 1-8 8 8 8 0 0 1-8-8z"/><path d="M9 7.5c0-1.3 1.1-1.7 1.1-3M13.4 7.5c0-1.3 1.1-1.7 1.1-3"/></svg>',
+    ride: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 15.5l1.4-4.3A2.2 2.2 0 0 1 8 9.7h8a2.2 2.2 0 0 1 2.1 1.5l1.4 4.3"/><path d="M4 15.5h16v2.6a.9.9 0 0 1-.9.9h-1.4a.9.9 0 0 1-.9-.9v-.9H7.2v.9a.9.9 0 0 1-.9.9H4.9a.9.9 0 0 1-.9-.9z"/><path d="M7 13h.01M17 13h.01"/></svg>',
+    fun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5h9a4 4 0 0 1 3.9 3.1l.6 3.1a2.6 2.6 0 0 1-4.6 2.2l-.9-1.1H8.6l-.9 1.1a2.6 2.6 0 0 1-4.6-2.2l.6-3.1a4 4 0 0 1 3.9-3.1z"/><path d="M8 12h2M9 11v2M15 12h.01M17 12h.01"/></svg>',
+    daily: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 8.5h11l-1 11a1.5 1.5 0 0 1-1.5 1.4H9a1.5 1.5 0 0 1-1.5-1.4z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/></svg>',
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5L12 4l8 6.5"/><path d="M6.5 9.5V20h11V9.5"/><path d="M10.5 20v-5h3v5"/></svg>',
+    other: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg>',
+    sound: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3L11.5 6v12L7 14.5H4z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10"/></svg>',
+    soundOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3L11.5 6v12L7 14.5H4z"/><path d="M15 10l4 4m0-4l-4 4"/></svg>',
+    haptic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="4" width="9" height="16" rx="2"/><path d="M4.5 9v6M19.5 9v6"/></svg>',
+    export: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4.5M8.5 8L12 4.5 15.5 8"/><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>',
+    import: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5V15M8.5 11.5L12 15l3.5-3.5"/><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M9.5 7V5h5v2M7 7l.8 12.1A1.5 1.5 0 0 0 9.3 20.5h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l7 2.7v5.6c0 4.2-2.9 7-7 8.7-4.1-1.7-7-4.5-7-8.7V6.2z"/><path d="M9 12l2 2 4-4.5"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-6 4 3 6-7"/><path d="M4 20h16"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="17" height="12" rx="2.5"/><path d="M3.5 10h17"/><path d="M16.5 14.2h.01"/></svg>',
+    receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>'
+  };
+
+  var CATS = [
+    { id: "food",  name: "餐饮", color: "#FF9F0A", icon: "food" },
+    { id: "ride",  name: "交通", color: "#64D2FF", icon: "ride" },
+    { id: "fun",   name: "好玩", color: "#BF5AF2", icon: "fun" },
+    { id: "daily", name: "日用", color: "#30D158", icon: "daily" },
+    { id: "home",  name: "房租", color: "#FF375F", icon: "home" },
+    { id: "other", name: "其他", color: "#8E8E93", icon: "other" }
+  ];
+  var SAVE_CATS = [
+    { id: "emergency", name: "应急金", color: "#30D158", icon: "shield" },
+    { id: "invest",    name: "定投",   color: "#0A84FF", icon: "chart" },
+    { id: "othersave", name: "其他存钱", color: "#BF5AF2", icon: "wallet" }
+  ];
+  var INCOME_CATS = [
+    { id: "salary",  name: "工资",   color: "#30D158", icon: "wallet" },
+    { id: "parttime",name: "兼职",   color: "#64D2FF", icon: "chart" },
+    { id: "gift",    name: "红包",   color: "#FF9F0A", icon: "receipt" },
+    { id: "otherin", name: "其他收入", color: "#BF5AF2", icon: "other" }
+  ];
+  function catsOf(kind) {
+    if (kind === "save") return SAVE_CATS;
+    if (kind === "income") return INCOME_CATS;
+    return CATS;
+  }
+  function catOf(id) {
+    var all = CATS.concat(SAVE_CATS, INCOME_CATS);
+    for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
+    return CATS[CATS.length - 1];
+  }
+  /* 分类色唯一映射处（三处渲染都走这里）：只返回 token，不写死色值。
+     五色对应 spec「新增 token」：餐饮 c1 / 日用 c2 / 交通 c3 / 房租 c4 / 其他 c5；
+     「好玩」不在 spec 五色表内，回退三级墨 --label3，避免两行同色。 */
+  function catColor(name) {
+    if (name === "餐饮") return "var(--c1)";
+    if (name === "日用") return "var(--c2)";
+    if (name === "交通") return "var(--c3)";
+    if (name === "房租") return "var(--c4)";
+    if (name === "其他") return "var(--c5)";
+    return "var(--label3)";
+  }
+  function isSave(r) { return r.kind === "save"; }
+  function isIncome(r) { return r.kind === "income"; }
+
+  /* ---------------- 状态 ---------------- */
+  var KEY = "lilcount.v1";
+  var S = { ledger: [], portfolio: [], prefs: { sound: true, haptic: true } };
+  /* 旧名 strangeluv 时期写下的本地数据：新键还没有时整段搬过来，避免升级丢账 */
+  function migrateKey(newKey, oldKey) {
+    try {
+      if (localStorage.getItem(newKey) != null) return;
+      var v = localStorage.getItem(oldKey);
+      if (v != null) localStorage.setItem(newKey, v);
+    } catch (e) {}
+  }
+  migrateKey(KEY, "strangeluv.v1");
+  migrateKey("lilcount.fundLog", "strangeluv.fundLog");
+  migrateKey("lilcount.fundRecent", "strangeluv.fundRecent");
+  try {
+    var raw = localStorage.getItem(KEY);
+    if (raw) {
+      var p = JSON.parse(raw);
+      S.ledger = Array.isArray(p.ledger) ? p.ledger : [];
+      S.portfolio = Array.isArray(p.portfolio) ? p.portfolio.filter(function (x) { return x && x.code; }) : [];
+      S.ledger.forEach(function (r) { if (!r.kind) r.kind = "expense"; });
+      /* 旧备份里的 foods / picks / lastPick 读进来直接丢掉，不再写回 */
+      S.prefs = Object.assign(S.prefs, p.prefs || {});
+    }
+  } catch (e) {}
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+  /* ---------------- 声音：纯合成，没有音频文件 ---------------- */
+  var audio = (function () {
+    var ctx = null;
+    function ac() {
+      if (!ctx) {
+        var C = window.AudioContext || window.webkitAudioContext;
+        if (!C) return null;
+        ctx = new C();
+      }
+      if (ctx.state === "suspended") { try { ctx.resume(); } catch (e) {} }
+      return ctx;
+    }
+    function tone(freq, dur, type, gain, slideTo) {
+      if (!S.prefs.sound) return;
+      var c = ac(); if (!c) return;
+      try {
+        var o = c.createOscillator(), g = c.createGain();
+        o.type = type || "sine";
+        o.frequency.setValueAtTime(freq, c.currentTime);
+        if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, c.currentTime + dur);
+        g.gain.setValueAtTime(0.0001, c.currentTime);
+        g.gain.exponentialRampToValueAtTime(gain || 0.04, c.currentTime + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+        o.connect(g); g.connect(c.destination);
+        o.start(); o.stop(c.currentTime + dur + 0.02);
+      } catch (e) {}
+    }
+    var VOICE = {
+      food:  [660, "sine"], ride: [520, "square"], fun: [780, "triangle"],
+      daily: [460, "sine"], home: [330, "sine"], other: [400, "triangle"],
+      emergency: [590, "sine"], invest: [700, "triangle"], othersave: [480, "sine"]
+    };
+    return {
+      tick: function () { tone(1500, 0.035, "square", 0.016); },
+      key:  function () { tone(880, 0.05, "sine", 0.028); },
+      whoosh: function () { tone(320, 0.22, "sine", 0.028, 110); },
+      coin: function (cat) {
+        var v = VOICE[cat] || [1200, "sine"];
+        tone(v[0], 0.11, v[1], 0.05, v[0] * 1.5);
+        setTimeout(function () { tone(v[0] * 1.5, 0.15, v[1], 0.032); }, 70);
+      },
+      chime: function () {
+        [523.25, 659.25, 783.99, 1046.5].forEach(function (f, i) {
+          setTimeout(function () { tone(f, 0.32, "triangle", 0.038); }, i * 75);
+        });
+      },
+      thud: function () { tone(150, 0.14, "sine", 0.05, 70); }
+    };
+  })();
+
+  function haptic(ms) {
+    if (S.prefs.haptic && navigator.vibrate) { try { navigator.vibrate(ms || 8); } catch (e) {} }
+  }
+
+  /* ---------------- 小工具 ---------------- */
+  function $(id) { return document.getElementById(id); }
+  function money(n) {
+    var v = Number(n) || 0;
+    var s = Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (v < 0 ? "-" : "") + "¥" + s;
+  }
+  /* 金额拆成 货币符 / 整数 / 小数：整数大字，小数 .63em，¥ 小一号（spec §2 .hero-amount） */
+  function heroAmountHtml(n) {
+    var s = money(n), neg = s.charAt(0) === "-";
+    if (neg) s = s.slice(1);
+    var cur = s.charAt(0) === "¥" ? "¥" : "";
+    s = s.slice(cur.length);
+    var dot = s.indexOf(".");
+    var intPart = dot < 0 ? s : s.slice(0, dot);
+    var decPart = dot < 0 ? "" : s.slice(dot);
+    return (neg ? "-" : "") + '<span class="cur">' + cur + '</span>' + intPart +
+      (decPart ? '<span class="dec">' + decPart + '</span>' : "");
+  }
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function ymd(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function dayKey(ts) { var d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+  function timeLabel(ts) {
+    var d = new Date(ts);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function dayLabel(ts) {
+    var d = new Date(ts), now = new Date();
+    var t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var t = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    var diff = Math.round((t0 - t) / 86400000);
+    if (diff === 0) return "今天";
+    if (diff === 1) return "昨天";
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+  /* 柱状图稳健上限：一天特别高时把其余天压缩得看不出差别，这里给刻度设个软上限。
+     没有明显离群值（最高 ≤ 第二高 × 2.5）时照常按最大值线性；
+     有离群时上限取“第二高 × 1.5”与“中位数 × 3”中较大的那个，并向上取整齐刻度。
+     超过上限的柱子画到顶并加尖角，旁边注明真实最高值。 */
+  function niceCeil(v) {
+    if (!(v > 0)) return 0;
+    var mag = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+    var n = v / mag;
+    var steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    for (var i = 0; i < steps.length; i++) if (n <= steps[i] + 1e-9) return Math.round(steps[i] * mag);
+    return 10 * mag;
+  }
+  function robustCap(vals) {
+    var xs = vals.filter(function (v) { return v > 0; }).sort(function (a, b) { return a - b; });
+    var n = xs.length;
+    if (!n) return 0;
+    var max = xs[n - 1];
+    if (n < 3) return max;
+    var second = xs[n - 2];
+    if (max <= second * 2.5) return max;
+    var med = xs[Math.floor(n / 2)];
+    var cap = Math.max(second * 1.5, med * 3);
+    if (cap >= max) return max;
+    return niceCeil(cap);
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  var toastTimer;
+  function toast(msg) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("on"); }, 1600);
+  }
+  /* ---------------- 弹层 + 返回键 ---------------- */
+  var sheetOpen = false;
+  function openSheet(id) {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (!sheetOpen) { try { history.pushState({ sheet: 1 }, ""); } catch (e) {} sheetOpen = true; }
+    $("backdrop").classList.add("on");
+    $(id).classList.add("on");
+  }
+  function closeSheets() {
+    $("backdrop").classList.remove("on");
+    var ss = document.querySelectorAll(".sheet");
+    for (var i = 0; i < ss.length; i++) ss[i].classList.remove("on");
+  }
+  function dismiss() {
+    if (sheetOpen) { try { history.back(); } catch (e) { closeSheets(); sheetOpen = false; } }
+    else closeSheets();
+  }
+  window.addEventListener("popstate", function () {
+    closeSheets();
+    sheetOpen = false;
+  });
+  $("backdrop").addEventListener("click", dismiss);
+
+  /* ---------------- 标签栏 ---------------- */
+  var tabs = document.querySelectorAll(".tab");
+  var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me") };
+  var currentTab = "ledger";
+  function switchTab(name) {
+    if (name === currentTab) return;
+    currentTab = name;
+    for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i].dataset.tab === name);
+    Object.keys(pages).forEach(function (k) { pages[k].classList.toggle("active", k === name); });
+    haptic(6);
+    if (name === "ledger") renderLedger();
+    if (name === "stats") renderStats();
+    if (name === "fund") renderFundPage();
+  }
+  for (var ti = 0; ti < tabs.length; ti++) {
+    (function (t) { t.addEventListener("click", function () { switchTab(t.dataset.tab); }); })(tabs[ti]);
+  }
+
+  /* ---------------- 账本 ---------------- */
+  var view = new Date();
+  view.setDate(1);
+  var ledgerMode = "day";
+  var editingId = null;
+
+  function inMonth(ts, d) {
+    var t = new Date(ts);
+    return t.getFullYear() === d.getFullYear() && t.getMonth() === d.getMonth();
+  }
+  function monthTotal(d) {
+    return S.ledger.reduce(function (s, r) { return inMonth(r.ts, d) ? s + r.amount : s; }, 0);
+  }
+  function monthRecords(d) {
+    return S.ledger.filter(function (r) { return inMonth(r.ts, d); })
+      .sort(function (a, b) { return b.ts - a.ts; });
+  }
+
+  /* 结余 = 截至 endTs（不含）的全部历史：收入 − 支出 − 存钱 */
+  function balanceUntil(endTs) {
+    return S.ledger.reduce(function (s, r) {
+      if (r.ts >= endTs) return s;
+      return s + (isIncome(r) ? r.amount : -r.amount);
+    }, 0);
+  }
+
+  /* ---------------- 首页柱形轮播（选中日居中，滑动同步账本） ---------------- */
+  var weekWrap = $("weekWrap"), weekTrack = $("weekChart");
+  var selDay = new Date();
+  selDay.setHours(0, 0, 0, 0);
+
+  function sameDay(a, b) { return dayKey(a.getTime()) === dayKey(b.getTime()); }
+
+  function defaultDayForView() {
+    var now = new Date();
+    if (view.getFullYear() === now.getFullYear() && view.getMonth() === now.getMonth()) {
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    }
+    return new Date(view.getFullYear(), view.getMonth() + 1, 0);
+  }
+
+  /* 是否自动跟随「今天」：用户手动挑过某天/翻过月就不再强行跳回 */
+  var followToday = true;
+  function todayDate() {
+    var n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  }
+
+  /* ---------------- 7 天窗口（不使用横向滚动） ----------------
+     自由滑动在 WebView 里和程序定位互相打架，反复修不好，直接去掉：
+     一屏固定 7 天，选中日恒在正中间（第 4 格 = children[3]），用左右箭头按 7 天翻。
+     窗口允许跨月、跨年，不再裁到 view 当月。 */
+
+  /* 本地零点的 d+n 天 */
+  function addDays(d, n) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  }
+
+  /* 窗口 = 选中日 −3 … 选中日 +3，刚好 7 格，选中日必为第 4 格 */
+  function weekWindow() {
+    return { start: addDays(selDay, -3), end: addDays(selDay, 3) };
+  }
+
+  function isFutureDay(d) { return d.getTime() > todayDate().getTime(); }
+
+  function paintCenter(idx) {
+    if (!weekTrack) return;
+    for (var j = 0; j < weekTrack.children.length; j++) {
+      weekTrack.children[j].classList.toggle("center", j === idx);
+      weekTrack.children[j].classList.toggle("dim", j !== idx);
+    }
+  }
+
+  function markCenterBySelDay() {
+    if (!weekTrack) return -1;
+    for (var i = 0; i < weekTrack.children.length; i++) {
+      var ts = parseInt(weekTrack.children[i].getAttribute("data-ts"), 10);
+      if (!isNaN(ts) && sameDay(new Date(ts), selDay)) { paintCenter(i); return i; }
+    }
+    paintCenter(-1);
+    return -1;
+  }
+
+  /* 唯一选中入口：不接受未来日；窗口随即以它为第 4 格重算 */
+  function selectDay(d) {
+    if (!d) return;
+    var target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    if (isFutureDay(target)) return;
+    var changed = !sameDay(target, selDay);
+    var wasMonth = ledgerMode !== "day";
+    selDay = target;
+    if (target.getFullYear() !== view.getFullYear() || target.getMonth() !== view.getMonth()) {
+      view = new Date(target.getFullYear(), target.getMonth(), 1);
+    }
+    /* 只有选中今天才继续自动跟随明天；挑了过去日期就停住 */
+    followToday = sameDay(selDay, new Date());
+    if (ledgerMode !== "day") ledgerMode = "day";
+    paintLedgerMode();
+    if (changed || wasMonth) renderLedgerBody();
+    renderWeek();
+    paintWindowNav();
+  }
+
+  /* 唯一按钮态入口：#wkRange 文案 + #wkNext 是否禁用 */
+  function paintWindowNav() {
+    var w = weekWindow();
+    var crossYear = w.start.getFullYear() !== w.end.getFullYear();
+    function fmt(d) {
+      return (crossYear ? d.getFullYear() + "/" : "") + (d.getMonth() + 1) + "/" + d.getDate();
+    }
+    $("wkRange").textContent = fmt(w.start) + " — " + fmt(w.end);
+    $("wkPrev").disabled = false;
+    $("wkNext").disabled = sameDay(selDay, todayDate());
+  }
+
+  if (weekTrack) {
+    weekTrack.addEventListener("click", function (e) {
+      var el = e.target && e.target.closest ? e.target.closest(".day") : null;
+      if (!el) return;
+      var ts = parseInt(el.getAttribute("data-ts"), 10);
+      if (isNaN(ts)) return;
+      haptic(5);
+      selectDay(new Date(ts));
+    });
+  }
+
+  if ($("wkPrev")) {
+    $("wkPrev").addEventListener("click", function () {
+      if (this.disabled) return;
+      haptic(5); audio.key();
+      selectDay(addDays(selDay, -7));
+    });
+    $("wkNext").addEventListener("click", function () {
+      if (this.disabled) return;
+      var today = todayDate(), target = addDays(selDay, 7);
+      if (isFutureDay(target)) target = today;   /* 不产生未来选中日 */
+      if (sameDay(target, selDay)) return;
+      haptic(5); audio.key();
+      selectDay(target);
+    });
+  }
+
+  function paintLedgerMode() {
+    var btns = document.querySelectorAll("#segLedger button");
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("on", btns[i].dataset.mode === ledgerMode);
+    $("monthNav").style.display = ledgerMode === "month" ? "flex" : "none";
+    $("heroDate").style.display = ledgerMode === "day" ? "" : "none";
+    var toToday = ledgerMode === "day" && !sameDay(selDay, new Date());
+    var bt = $("backToday");
+    if (bt) bt.style.display = toToday ? "" : "none";
+  }
+
+  function renderWeek() {
+    var w = weekWindow();
+    var days = [], max = 0;
+    for (var i = 0; i < 7; i++) {
+      var dt = addDays(w.start, i);
+      var k = dayKey(dt.getTime());
+      var acc = { d: dt, exp: 0, inc: 0, sav: 0 };
+      S.ledger.forEach(function (r) {
+        if (dayKey(r.ts) !== k) return;
+        if (isSave(r)) acc.sav += r.amount;
+        else if (isIncome(r)) acc.inc += r.amount;
+        else acc.exp += r.amount;
+      });
+      days.push(acc);
+      max = Math.max(max, acc.exp, acc.inc, acc.sav);
+    }
+    /* 上限用稳健值：一天特别高时其余天仍然拉开差距，超出部分画到顶并加尖角 */
+    var allVals = [];
+    days.forEach(function (acc) { allVals.push(acc.exp, acc.inc, acc.sav); });
+    var cap = robustCap(allVals);
+    var over = allVals.some(function (v) { return v > cap; });
+    var wd = ["日", "一", "二", "三", "四", "五", "六"];
+    var today = new Date(), html = "";
+    days.forEach(function (acc) {
+      function h(v) {
+        if (cap <= 0 || v <= 0) return 2;
+        return Math.max(2, Math.round(Math.min(1, v / cap) * 44));
+      }
+      /* 选中日只标一个数：优先支出（与今天绿柱一致），没有支出才标收入/存钱 */
+      var parts = [], expPart = null;
+      if (acc.exp > 0) {
+        expPart = { v: acc.exp, t: "-" + money(acc.exp), c: "var(--label2)" };
+        parts.push(expPart);
+      }
+      if (acc.inc > 0) parts.push({ v: acc.inc, t: "+" + money(acc.inc), c: "var(--green)" });
+      if (acc.sav > 0) parts.push({ v: acc.sav, t: "+" + money(acc.sav), c: "var(--teal)" });
+      parts.sort(function (a, b) { return b.v - a.v; });
+      var amt = expPart
+        ? '<b style="color:' + expPart.c + '">' + expPart.t + '</b>'
+        : parts.length ? '<b style="color:' + parts[0].c + '">' + parts[0].t + '</b>' : "—";
+      function bar(cls, v) {
+        var clipped = v > cap && cap > 0;
+        return '<i class="bar ' + cls + (v > 0 ? "" : " zero") + (clipped ? " clipped" : "") +
+          '" style="height:' + h(v) + 'px"></i>';
+      }
+      var isSel = sameDay(acc.d, selDay), isToday = sameDay(acc.d, today), future = isFutureDay(acc.d);
+      /* 未来日：灰显、无柱、不写 data-ts（spec §6），但照常占位以保持 7 格等宽 */
+      html += '<div class="day' + (isSel ? " center" : " dim") + (isToday ? " today" : "") + '"' +
+        (future ? "" : ' data-ts="' + acc.d.getTime() + '"') + '>' +
+        '<div class="amt">' + amt + '</div>' +
+        '<div class="bars">' + (future ? "" : bar("exp", acc.exp) + bar("inc", acc.inc) + bar("sav", acc.sav)) + '</div>' +
+        '<div class="x">' + (isToday ? "今天" : wd[acc.d.getDay()]) + '</div>' +
+        '<div class="n">' + (acc.d.getMonth() + 1) + "/" + acc.d.getDate() + '</div>' +
+        '</div>';
+    });
+    weekTrack.innerHTML = html;
+    $("weekNote").textContent = over
+      ? "刻度上限 " + money(cap) + "，尖角柱实际更高（最高 " + money(max) + "）" : "";
+    paintWindowNav();
+    markCenterBySelDay();
+  }
+
+  function renderLedgerBody() {
+    var now = new Date();
+    var isCurrent = view.getFullYear() === now.getFullYear() && view.getMonth() === now.getMonth();
+    var dayMode = ledgerMode === "day";
+    var isToday = sameDay(selDay, now);
+    var shown = dayMode
+      ? S.ledger.filter(function (r) { return sameDay(new Date(r.ts), selDay); })
+          .sort(function (a, b) { return b.ts - a.ts; })
+      : monthRecords(view);
+
+    var recs = shown.filter(function (r) { return !isSave(r) && !isIncome(r); });
+    var saves = shown.filter(isSave);
+    var incomes = shown.filter(isIncome);
+    var total = recs.reduce(function (a, r) { return a + r.amount; }, 0);
+    var saveTotal = saves.reduce(function (a, r) { return a + r.amount; }, 0);
+    var incomeTotal = incomes.reduce(function (a, r) { return a + r.amount; }, 0);
+    var netEnd = dayMode
+      ? new Date(selDay.getFullYear(), selDay.getMonth(), selDay.getDate() + 1).getTime()
+      : new Date(view.getFullYear(), view.getMonth() + 1, 1).getTime();
+    var net = balanceUntil(netEnd);
+
+    $("mPick").textContent = (view.getFullYear() !== now.getFullYear() ? view.getFullYear() + "年" : "") +
+      (view.getMonth() + 1) + "月";
+    $("mNext").disabled = isCurrent;
+    $("heroDate").textContent = (selDay.getMonth() + 1) + "月" + selDay.getDate() + "日 · 周" +
+      "日一二三四五六".charAt(selDay.getDay());
+    $("heroLabel").textContent = dayMode
+      ? (isToday ? "今日支出" : (selDay.getMonth() + 1) + "月" + selDay.getDate() + "日支出")
+      : "本月支出";
+    $("monthTotal").innerHTML = heroAmountHtml(total);
+    $("monthTotal").classList.toggle("long", Math.abs(total) >= 1000000);
+    $("incomeVal").textContent = money(incomeTotal);
+    $("saveVal").textContent = money(saveTotal);
+    /* 三栏值过长（≥百万）时降一档，不换行不裁切（spec §6） */
+    $("incomeVal").classList.toggle("long", money(incomeTotal).length > 10);
+    $("saveVal").classList.toggle("long", money(saveTotal).length > 10);
+    $("netK").textContent = "结余";
+    $("netVal").textContent = money(net);
+    $("netVal").classList.toggle("long", money(net).length > 10);
+    $("netVal").style.color = net < 0 ? "var(--pink)" : "var(--label)";
+    $("netHint").textContent = !dayMode
+      ? (isCurrent ? "累计余额：收入 − 支出 − 存钱，算到今天的全部记录"
+        : "累计余额，算到 " + (view.getMonth() + 1) + " 月底为止")
+      : (isToday ? "累计余额：收入 − 支出 − 存钱，算到今天的全部记录"
+        : "累计余额，算到 " + (selDay.getMonth() + 1) + "月" + selDay.getDate() + "日为止");
+
+    var delta = $("deltaLine");
+    if (dayMode) {
+      delta.textContent = (isToday
+        ? "今日支出"
+        : (selDay.getMonth() + 1) + "月" + selDay.getDate() + "日支出") + " · " + recs.length + " 笔";
+    } else if (shown.length === 0) {
+      delta.textContent = isCurrent ? "还没有记录，从第一笔开始" : "这个月没有记录";
+    } else {
+      var prevDate = new Date(view.getFullYear(), view.getMonth() - 1, 1);
+      var prevTotal = monthRecords(prevDate).filter(function (r) { return !isSave(r); })
+        .reduce(function (a, r) { return a + r.amount; }, 0);
+      if (prevTotal > 0) {
+        var pct = Math.round((total - prevTotal) / prevTotal * 100);
+        var word = pct === 0 ? "和上月持平" : (pct > 0 ? "比上月多 " : "比上月少 ") + Math.abs(pct) + "%";
+        delta.innerHTML = recs.length + " 笔 · <b>" + word + "</b>";
+      } else {
+        delta.textContent = recs.length + " 笔";
+      }
+    }
+
+    $("catTitle").textContent = dayMode
+      ? (isToday ? "今日分类" : (selDay.getMonth() + 1) + "/" + selDay.getDate() + " 分类")
+      : "本月分类";
+    /* 当期没有支出时整块隐藏分类区（标题 + 内容），只留「最近」+ 一行提示（spec §6 / M4） */
+    var noCat = recs.length === 0;
+    $("catTitle").style.display = noCat ? "none" : "";
+    $("catBars").style.display = noCat ? "none" : "";
+    renderCatBars(recs, total);
+
+    var box = $("recentBox");
+    box.innerHTML = "";
+    if ($("recentCount")) {
+      $("recentCount").textContent = (dayMode ? "今日 " : "本月 ") + shown.length + " 笔";
+    }
+    if (shown.length === 0) {
+      box.innerHTML = '<ul class="list"><li class="row-empty">还没有记录</li></ul>';
+    } else {
+      var lastDay = null, ul = null;
+      shown.slice(0, 40).forEach(function (r) {
+        var dk = dayKey(r.ts);
+        if (dk !== lastDay) {
+          lastDay = dk;
+          var h = document.createElement("div");
+          h.className = "section-title";
+          h.style.margin = "16px 6px 8px";
+          h.textContent = dayLabel(r.ts);
+          box.appendChild(h);
+          ul = document.createElement("ul");
+          ul.className = "list";
+          box.appendChild(ul);
+        }
+        var c = catOf(r.cat);
+        var sv = isSave(r), inc = isIncome(r);
+        var dot = sv ? "var(--teal)" : inc ? "var(--green)" : catColor(c.name);
+        var kindTag = sv ? " · 存入" : inc ? " · 收入" : "";
+        var li = document.createElement("li");
+        li.className = "row";
+        li.innerHTML =
+          '<time>' + timeLabel(r.ts) + '</time>' +
+          '<div class="what">' +
+            (r.note
+              ? esc(r.note) + '<small><i class="cat-dot" style="background:' + dot + '"></i>' +
+                esc(c.name) + kindTag + '</small>'
+              : '<i class="cat-dot" style="background:' + dot + '"></i>' + esc(c.name) + kindTag) +
+          '</div>' +
+          '<span class="val" style="' + (sv ? "color:var(--teal)" : inc ? "color:var(--green)" : "") + '">' +
+          (sv || inc ? "+" : "") + money(r.amount) + '</span>';
+        (function (rec) { li.addEventListener("click", function () { openRecord(rec); }); })(r);
+        ul.appendChild(li);
+      });
+    }
+    $("ledgerHint").textContent = S.ledger.length ? "" : "数据只在本机，不会上传。";
+  }
+
+  function catchUpToToday() {
+    if (!followToday || ledgerMode !== "day") return false;
+    var t = todayDate();
+    if (sameDay(selDay, t)) return false;
+    view = new Date(t.getFullYear(), t.getMonth(), 1);
+    selDay = t;
+    return true;
+  }
+
+  function renderLedger() {
+    catchUpToToday();
+    if (view.getFullYear() !== selDay.getFullYear() || view.getMonth() !== selDay.getMonth()) {
+      selDay = defaultDayForView();
+    }
+    paintLedgerMode();
+    renderWeek();
+    renderLedgerBody();
+    pushWidget();
+  }
+
+  function renderCatBars(recs, total, boxId) {
+    var box = $(boxId || "catBars");
+    box.innerHTML = "";
+    var sums = {};
+    recs.forEach(function (r) { sums[r.cat] = (sums[r.cat] || 0) + r.amount; });
+    var arr = CATS.map(function (c) { return { c: c, v: sums[c.id] || 0, col: catColor(c.name) }; })
+      .filter(function (x) { return x.v > 0; })
+      .sort(function (a, b) { return b.v - a.v; });
+    if (arr.length === 0) {
+      box.innerHTML = '<div class="empty">还没有记录</div>';
+      return;
+    }
+    var maxV = arr[0].v;
+    var sum = arr.reduce(function (a, x) { return a + x.v; }, 0);
+    /* 构成条：宽度按占比，颜色与下面每行同源（同一 catColor） */
+    var mix = document.createElement("div");
+    mix.className = "mix";
+    mix.innerHTML = arr.map(function (x, i) {
+      return '<i class="m' + (i + 1) + '" style="width:' +
+        (sum > 0 ? (x.v / sum * 100) : 0).toFixed(2) + '%;background:' + x.col + '"></i>';
+    }).join("");
+    box.appendChild(mix);
+    arr.forEach(function (x) {
+      var pct = total > 0 ? Math.round(x.v / total * 100) : Math.round(x.v / sum * 100);
+      var row = document.createElement("div");
+      row.className = "cat";
+      row.innerHTML =
+        '<span class="nm"><i class="cat-dot" style="background:' + x.col + '"></i>' + esc(x.c.name) + '</span>' +
+        '<span class="track"><i style="width:' + Math.max(2, (x.v / maxV) * 100).toFixed(1) +
+          '%;background:' + x.col + '"></i></span>' +
+        '<span class="amt">' + money(x.v) + '</span>' +
+        '<span class="pc">' + pct + '%</span>';
+      box.appendChild(row);
+    });
+  }
+
+  $("mPrev").innerHTML = I.left;
+  $("mNext").innerHTML = I.right;
+  $("wkPrev").innerHTML = I.left;
+  $("wkNext").innerHTML = I.right;
+  $("addIcon").innerHTML = I.plus;
+  $("icoSound").innerHTML = I.sound;
+  $("icoHaptic").innerHTML = I.haptic;
+  $("icoExport").innerHTML = I.export;
+  $("icoImport").innerHTML = I.import;
+  $("icoTrash").innerHTML = I.trash;
+  $("icoYear").innerHTML = I.chart;
+  $("icoShare").innerHTML = I.export;
+  $("icoShortcut").innerHTML = I.plus;
+
+  $("mPrev").addEventListener("click", function () {
+    ledgerMode = "month";
+    followToday = false;
+    view = new Date(view.getFullYear(), view.getMonth() - 1, 1);
+    selDay = defaultDayForView();
+    haptic(6); audio.key(); renderLedger();
+  });
+  $("mNext").addEventListener("click", function () {
+    followToday = false;
+    var now = new Date();
+    if (view.getFullYear() === now.getFullYear() && view.getMonth() === now.getMonth()) return;
+    view = new Date(view.getFullYear(), view.getMonth() + 1, 1);
+    selDay = defaultDayForView();
+    haptic(6); audio.key(); renderLedger();
+  });
+
+  /* 今日 / 本月切换 */
+  var ledgerModeBtns = document.querySelectorAll("#segLedger button");
+  for (var lmi = 0; lmi < ledgerModeBtns.length; lmi++) {
+    (function (b) {
+      b.addEventListener("click", function () {
+        var backToToday = b.dataset.mode === "day" && !sameDay(selDay, new Date());
+        if (ledgerMode === b.dataset.mode && !backToToday) return;
+        ledgerMode = b.dataset.mode;
+        if (ledgerMode === "day") {
+          var n = new Date();
+          view = new Date(n.getFullYear(), n.getMonth(), 1);
+          selDay = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+          followToday = true;
+        }
+        haptic(6); audio.key(); renderLedger();
+      });
+    })(ledgerModeBtns[lmi]);
+  }
+
+  $("backToday").addEventListener("click", function () {
+    var n = new Date();
+    view = new Date(n.getFullYear(), n.getMonth(), 1);
+    selDay = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    followToday = true;
+    ledgerMode = "day";
+    haptic(8); audio.key();
+    renderLedger();
+  });
+
+  /* 月份选择 */
+  var pickerYear = new Date().getFullYear();
+  function renderMonthPicker() {
+    var now = new Date();
+    $("mpYear").textContent = pickerYear + " 年";
+    $("mpNext").disabled = pickerYear >= now.getFullYear();
+    var grid = $("mpGrid");
+    grid.innerHTML = "";
+    for (var m = 0; m < 12; m++) {
+      (function (mm) {
+        var b = document.createElement("button");
+        b.textContent = (mm + 1) + "月";
+        var future = pickerYear > now.getFullYear() || (pickerYear === now.getFullYear() && mm > now.getMonth());
+        b.disabled = future;
+        if (view.getFullYear() === pickerYear && view.getMonth() === mm && ledgerMode === "month") b.className = "on";
+        b.addEventListener("click", function () {
+          if (b.disabled) return;
+          view = new Date(pickerYear, mm, 1);
+          selDay = defaultDayForView();
+          ledgerMode = "month";
+          followToday = false;
+          haptic(6); audio.key();
+          renderLedger();
+          dismiss();
+        });
+        grid.appendChild(b);
+      })(m);
+    }
+  }
+  $("mPick").addEventListener("click", function () {
+    pickerYear = view.getFullYear();
+    haptic(6); audio.key();
+    renderMonthPicker();
+    openSheet("sheetMonth");
+  });
+  $("mpPrev").innerHTML = I.left;
+  $("mpNext").innerHTML = I.right;
+  $("mpPrev").addEventListener("click", function () {
+    pickerYear = Math.max(2015, pickerYear - 1);
+    haptic(6); audio.key(); renderMonthPicker();
+  });
+  $("mpNext").addEventListener("click", function () {
+    pickerYear = Math.min(new Date().getFullYear(), pickerYear + 1);
+    haptic(6); audio.key(); renderMonthPicker();
+  });
+  $("mpClose").addEventListener("click", dismiss);
+
+  /* ---------------- 记一笔 / 编辑 ---------------- */
+  var draft = { amount: "0", cat: "food", kind: "expense", date: "", editId: null };
+  var kindBtns = document.querySelectorAll("#segKind button");
+
+  function applyKind(kind, cat) {
+    draft.kind = kind;
+    var list = catsOf(kind);
+    var ok = false;
+    for (var i = 0; i < list.length; i++) if (list[i].id === cat) ok = true;
+    draft.cat = ok ? cat : list[0].id;
+    for (var j = 0; j < kindBtns.length; j++) {
+      kindBtns[j].classList.toggle("on", kindBtns[j].dataset.kind === kind);
+    }
+    $("saveBtn").textContent = kind === "save" ? "存入" : kind === "income" ? "记收入" : "保存支出";
+    renderCats();
+  }
+
+  function renderCats() {
+    var box = $("cats");
+    box.innerHTML = "";
+    catsOf(draft.kind).forEach(function (c) {
+      var b = document.createElement("button");
+      b.className = "chip" + (c.id === draft.cat ? " on" : "");
+      b.innerHTML = I[c.icon] + "<span>" + c.name + "</span>";
+      b.addEventListener("click", function () {
+        draft.cat = c.id; haptic(6); audio.key(); renderCats();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function renderAmount() {
+    var el = $("amtInput");
+    var v = draft.amount;
+    if (el.value !== (v === "0" ? "" : v)) el.value = (v === "0" ? "" : v);
+    $("saveBtn").disabled = !(parseFloat(v) > 0);
+  }
+
+  function bindAmountInput() {
+    var el = $("amtInput");
+    el.addEventListener("input", function () {
+      var raw = this.value.replace(/[^\d.]/g, "");
+      if (raw.indexOf(".") > -1) {
+        var seg = raw.split(".");
+        raw = seg.shift() + "." + seg.join("");
+      }
+      if (raw.indexOf(".") > -1) {
+        var p = raw.split(".");
+        raw = p[0] + "." + p[1].slice(0, 2);
+      }
+      if (raw.replace(".", "").length > 8) raw = raw.slice(0, 9);
+      if (this.value !== raw) this.value = raw;
+      draft.amount = raw || "0";
+      $("saveBtn").disabled = !(parseFloat(draft.amount) > 0);
+    });
+    el.addEventListener("focus", function () { setTimeout(function () { try { el.select(); } catch (e) {} }, 30); });
+  }
+
+  function openLedger(rec) {
+    editingId = rec ? rec.id : null;
+    if (rec) {
+      draft = {
+        amount: String(rec.amount),
+        cat: rec.cat,
+        kind: rec.kind || "expense",
+        date: ymd(new Date(rec.ts)),
+        editId: rec.id
+      };
+      $("ledgerTitle").textContent = "编辑账单";
+      $("ledgerSub").textContent = "改完直接保存";
+      $("noteInput").value = rec.note || "";
+    } else {
+      draft = { amount: "0", cat: "food", kind: "expense",
+        date: ymd(ledgerMode === "day" ? selDay : new Date()), editId: null };
+      $("ledgerTitle").textContent = "记一笔";
+      $("ledgerSub").textContent = "支出还是存钱，选一个";
+      $("noteInput").value = "";
+    }
+    $("dateInput").value = draft.date;
+    applyKind(draft.kind, draft.cat);
+    renderAmount();
+    haptic(8);
+    openSheet("sheetLedger");
+    setTimeout(function () {
+      var el = $("amtInput");
+      try { el.focus(); el.select(); } catch (e) {}
+    }, 380);
+  }
+
+  for (var kb = 0; kb < kindBtns.length; kb++) {
+    (function (b) {
+      b.addEventListener("click", function () {
+        haptic(6); audio.key();
+        applyKind(b.dataset.kind, draft.cat);
+      });
+    })(kindBtns[kb]);
+  }
+
+  $("addBtn").addEventListener("click", function () { openLedger(null); });
+
+  $("dateInput").addEventListener("change", function () {
+    draft.date = this.value || ymd(new Date());
+  });
+
+  $("saveBtn").addEventListener("click", function () {
+    var amt = parseFloat(draft.amount);
+    if (!(amt > 0)) return;
+    var dstr = $("dateInput").value || ymd(new Date());
+    var ts = new Date(dstr + "T12:00:00").getTime();
+    if (draft.editId) {
+      S.ledger.forEach(function (r) {
+        if (r.id === draft.editId) {
+          var keep = new Date(r.ts);
+          var nd = new Date(dstr + "T" + pad(keep.getHours()) + ":" + pad(keep.getMinutes()) + ":00");
+          r.amount = Math.round(amt * 100) / 100;
+          r.cat = draft.cat;
+          r.kind = draft.kind;
+          r.note = $("noteInput").value.trim();
+          r.ts = isNaN(nd.getTime()) ? ts : nd.getTime();
+        }
+      });
+    } else {
+      S.ledger.push({
+        id: Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+        ts: ts,
+        amount: Math.round(amt * 100) / 100,
+        cat: draft.cat,
+        kind: draft.kind,
+        note: $("noteInput").value.trim()
+      });
+    }
+    var wasSave = draft.kind === "save";
+    var editIdNow = draft.editId;
+    save(); audio.coin(draft.cat); haptic(12);
+    dismiss();
+    renderLedger(); renderStats();
+    toast((editIdNow ? "已改好 " : wasSave ? "已存入 " : "已记 ") + money(amt));
+  });
+
+  /* ---------------- 记录详情 ---------------- */
+  var currentRec = null;
+  function openRecord(r) {
+    currentRec = r;
+    var c = catOf(r.cat);
+    $("recTitle").textContent = money(r.amount);
+    $("recSub").textContent = (isSave(r) ? "存入 · " : isIncome(r) ? "收入 · " : "") + c.name + (r.note ? " · " + r.note : "") + " · " + dayLabel(r.ts);
+    haptic(6);
+    openSheet("sheetRecord");
+  }
+  $("recClose").addEventListener("click", dismiss);
+  $("recEdit").addEventListener("click", function () {
+    var r = currentRec;
+    closeSheets();
+    /* 关掉一个再开一个，历史里就多压了一层，这里退回去再压新的一层 */
+    if (sheetOpen) { sheetOpen = false; }
+    setTimeout(function () { openLedger(r); }, 220);
+  });
+  $("recDelete").addEventListener("click", function () {
+    if (!currentRec) return;
+    S.ledger = S.ledger.filter(function (x) { return x.id !== currentRec.id; });
+    save(); audio.thud(); haptic(14);
+    dismiss(); renderLedger(); toast("已删除");
+  });
+
+  /* ---------------- 外观 ---------------- */
+  var schemeBtns = document.querySelectorAll("#segScheme button");
+
+  function resolveScheme() {
+    var t = S.prefs.scheme || "auto";
+    if (t === "auto") {
+      try {
+        return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      } catch (e) { return "dark"; }
+    }
+    return t;
+  }
+
+  function applyTheme() {
+    var scheme = resolveScheme();
+    var root = document.documentElement;
+    root.setAttribute("data-scheme", scheme);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", scheme === "light" ? "#F7F4EE" : "#15140F");
+    nativeCall("setScheme", scheme);
+  }
+
+  function paintThemeUI() {
+    for (var i = 0; i < schemeBtns.length; i++) {
+      schemeBtns[i].classList.toggle("on", schemeBtns[i].dataset.scheme === (S.prefs.scheme || "auto"));
+    }
+  }
+
+  for (var si = 0; si < schemeBtns.length; si++) {
+    (function (b) {
+      b.addEventListener("click", function () {
+        S.prefs.scheme = b.dataset.scheme;
+        save(); applyTheme(); paintThemeUI(); haptic(6); audio.key();
+      });
+    })(schemeBtns[si]);
+  }
+
+  try {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
+      if ((S.prefs.scheme || "auto") === "auto") applyTheme();
+    });
+  } catch (e) {}
+
+  /* ---------------- 设置 ---------------- */
+  function paintSwitches() {
+    $("swSound").classList.toggle("on", !!S.prefs.sound);
+    $("swHaptic").classList.toggle("on", !!S.prefs.haptic);
+    $("soundBtn").innerHTML = S.prefs.sound ? I.sound : I.soundOff;
+  }
+  $("rowSound").addEventListener("click", function () {
+    S.prefs.sound = !S.prefs.sound; save(); paintSwitches(); haptic(6);
+    if (S.prefs.sound) audio.key();
+  });
+  $("rowHaptic").addEventListener("click", function () {
+    S.prefs.haptic = !S.prefs.haptic; save(); paintSwitches(); haptic(10);
+  });
+  $("soundBtn").addEventListener("click", function () {
+    S.prefs.sound = !S.prefs.sound; save(); paintSwitches(); haptic(6);
+    if (S.prefs.sound) audio.key();
+    toast(S.prefs.sound ? "声音已开" : "已静音");
+  });
+
+  $("rowExport").addEventListener("click", function () {
+    $("dataTitle").textContent = "导出备份";
+    $("dataSub").textContent = "复制下面的文字存好，换手机时粘回来。";
+    $("dataArea").value = JSON.stringify(S, null, 1);
+    $("dataArea").readOnly = true;
+    $("dataAction").textContent = "复制";
+    $("dataAction").dataset.mode = "export";
+    openSheet("sheetData");
+  });
+  $("rowImport").addEventListener("click", function () {
+    $("dataTitle").textContent = "导入备份";
+    $("dataSub").textContent = "把之前导出的文字整段粘进来，会覆盖当前数据。";
+    $("dataArea").value = "";
+    $("dataArea").readOnly = false;
+    $("dataAction").textContent = "导入";
+    $("dataAction").dataset.mode = "import";
+    openSheet("sheetData");
+  });
+  $("dataAction").addEventListener("click", function () {
+    var mode = $("dataAction").dataset.mode;
+    if (mode === "export") {
+      var ta = $("dataArea");
+      ta.select(); ta.setSelectionRange(0, 999999);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value);
+        else document.execCommand("copy");
+        toast("已复制");
+      } catch (e) { toast("请长按选中复制"); }
+      audio.key();
+    } else {
+      try {
+        var obj = JSON.parse($("dataArea").value);
+        if (!obj || !Array.isArray(obj.ledger)) throw new Error("bad");
+        S.ledger = obj.ledger || [];
+        S.prefs = Object.assign(S.prefs, obj.prefs || {});
+        save(); dismiss();
+        renderLedger(); paintSwitches();
+        toast("导入成功"); audio.chime();
+      } catch (e) { toast("这串数据看不懂"); audio.thud(); }
+    }
+  });
+  $("dataClose").addEventListener("click", dismiss);
+
+  $("rowClear").addEventListener("click", function () {
+    if (!confirm("清空所有账目？这个操作没法撤销。")) return;
+    S.ledger = [];
+    save();
+    renderLedger();
+    audio.thud(); haptic(18); toast("已清空");
+  });
+
+  /* ---------------- 统计 ---------------- */
+  var statsRange = 30;
+
+  function streakDays() {
+    var set = {};
+    S.ledger.forEach(function (r) { set[dayKey(r.ts)] = 1; });
+    var cur = new Date(), count = 0;
+    if (!set[dayKey(cur.getTime())]) cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() - 1);
+    while (set[dayKey(cur.getTime())]) {
+      count++;
+      cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() - 1);
+    }
+    return count;
+  }
+
+  function renderStats() {
+    var n = statsRange, now = new Date();
+    var days = [];
+    for (var i = n - 1; i >= 0; i--) {
+      var d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      var k = dayKey(d0.getTime());
+      /* 折线与日均只算支出：收入/存钱不计入（标题就是「日均支出」「· 支出」） */
+      var v = S.ledger.reduce(function (a, r) {
+        return a + (dayKey(r.ts) === k && !isSave(r) && !isIncome(r) ? r.amount : 0);
+      }, 0);
+      days.push({ d: d0, v: v });
+    }
+    var startTs = days[0].d.getTime();
+    var recs = S.ledger.filter(function (r) { return r.ts >= startTs && !isSave(r) && !isIncome(r); });
+    var total = days.reduce(function (a, x) { return a + x.v; }, 0);
+    var activeDays = days.filter(function (x) { return x.v > 0; }).length;
+
+    var stTitle = document.querySelector("#p-stats .large-title");
+    if (stTitle) stTitle.textContent = n === 7 ? "七天" : "三十天";
+    var dayName = function (d) { return (d.getMonth() + 1) + "月" + d.getDate() + "日"; };
+    $("avgSub").textContent = dayName(days[0].d) + " — " + dayName(days[n - 1].d) + " · 支出";
+    $("avgVal").textContent = money(total / (activeDays || 1));
+    $("avgCap").textContent = "日均支出 · 共 " + money(total);
+
+    var W = 320, H = 132, padX = 4, top = 14, bottom = 16;
+    var max = days.reduce(function (a, x) { return Math.max(a, x.v); }, 0);
+    var pts = days.map(function (x, i) {
+      var px = padX + i * (W - padX * 2) / Math.max(1, n - 1);
+      var py = H - bottom - (max > 0 ? (x.v / max) * (H - top - bottom) : 0);
+      return [px, py];
+    });
+    var line = pts.map(function (p, i) {
+      return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1);
+    }).join(" ");
+    var area = line + " L" + pts[pts.length - 1][0].toFixed(1) + " " + (H - bottom) +
+      " L" + pts[0][0].toFixed(1) + " " + (H - bottom) + " Z";
+    var dots = "";
+    if (n <= 7) {
+      pts.forEach(function (p) {
+        dots += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) +
+          '" r="2.6" style="fill:var(--green)"/>';
+      });
+    }
+    /* 只有一条支出折线（spec §5）：不再画收入虚线——收入与支出不同量纲，
+       共用支出口径的 max 会把 y 算成负数画到卡片外（S3 评审 B1）。 */
+    var gStep = (H - top - bottom) / 3, grid = "";
+    for (var gi = 1; gi <= 3; gi++) {
+      grid += '<path class="grid" d="M0 ' + (top + gStep * gi).toFixed(1) + 'H' + W +
+        '" style="fill:none;stroke:var(--sep);stroke-width:1;stroke-dasharray:2 4"/>';
+    }
+    $("trend").innerHTML = grid +
+      '<path class="area" d="' + area + '" style="fill:var(--green);opacity:.07"/>' +
+      '<path class="line" d="' + line + '" style="fill:none;stroke:var(--green);stroke-width:1.6;' +
+        'stroke-linecap:round;stroke-linejoin:round"/>' +
+      dots;
+
+    var fmt = function (d) { return (d.getMonth() + 1) + "/" + d.getDate(); };
+    $("trendX").innerHTML = "<span>" + fmt(days[0].d) + "</span><span>" +
+      fmt(days[Math.floor((n - 1) / 2)].d) + "</span><span>" + fmt(days[n - 1].d) + "</span>";
+
+    $("stCount").textContent = recs.length;
+    var maxOne = recs.reduce(function (a, r) { return Math.max(a, r.amount); }, 0);
+    $("stMax").textContent = money(maxOne);
+    $("stStreak").textContent = streakDays() + " 天";
+    renderCatBars(recs, total, "stCats");
+  }
+
+  var rangeBtns = document.querySelectorAll("#segRange button");
+  for (var ri = 0; ri < rangeBtns.length; ri++) {
+    (function (b) {
+      b.addEventListener("click", function () {
+        statsRange = parseInt(b.dataset.range, 10) || 30;
+        for (var k = 0; k < rangeBtns.length; k++) rangeBtns[k].classList.toggle("on", rangeBtns[k] === b);
+        haptic(6); audio.key();
+        renderStats();
+      });
+    })(rangeBtns[ri]);
+  }
+
+  /* ---------------- 年度总结 ---------------- */
+  var yearView = new Date().getFullYear();
+
+  function sumOf(arr) { return arr.reduce(function (a, r) { return a + r.amount; }, 0); }
+
+  function renderYear() {
+    var y = yearView, now = new Date();
+    $("yLabel").textContent = y + " 年";
+    $("yNext").disabled = y >= now.getFullYear();
+
+    var months = [];
+    for (var m = 0; m < 12; m++) months.push({ spend: 0, save: 0, income: 0 });
+    var inYear = S.ledger.filter(function (r) { return new Date(r.ts).getFullYear() === y; });
+    var spend = 0, saveSum = 0, incomeSum = 0, maxOne = 0, daySet = {};
+    inYear.forEach(function (r) {
+      var mi = new Date(r.ts).getMonth();
+      daySet[dayKey(r.ts)] = 1;
+      if (isSave(r)) { months[mi].save += r.amount; saveSum += r.amount; }
+      else if (isIncome(r)) { months[mi].income += r.amount; incomeSum += r.amount; }
+      else {
+        months[mi].spend += r.amount; spend += r.amount;
+        if (r.amount > maxOne) maxOne = r.amount;
+      }
+    });
+
+    $("ySpend").textContent = money(spend);
+    $("ySave").textContent = "存下 " + money(saveSum) + " · 收入 " + money(incomeSum);
+    var activeDays = Object.keys(daySet).length;
+    $("yDays").textContent = activeDays;
+    $("yMax").textContent = money(maxOne);
+    $("yAvg").textContent = money(activeDays ? spend / activeDays : 0);
+
+    /* 12 柱同色（--label3），当月用 --green 标出；高度仍用稳健上限 */
+    var mv = months.map(function (x) { return x.spend; });
+    var capMonth = robustCap(mv);
+    var maxMonth = mv.reduce(function (a, v) { return Math.max(a, v); }, 0);
+    var overMonth = mv.some(function (v) { return v > capMonth; });
+    var isThisYear = y === now.getFullYear();
+    var html = "";
+    months.forEach(function (x, i) {
+      var v = x.spend;
+      var h = capMonth <= 0 || v <= 0 ? 2 : Math.max(2, Math.round(Math.min(1, v / capMonth) * 72));
+      var cls = (isThisYear && i === now.getMonth() ? "now" : "") +
+        (v > 0 ? "" : " zero") + (v > capMonth && capMonth > 0 ? " clipped" : "");
+      html += '<div class="m"><div class="bars"><i class="' + cls + '" style="height:' + h + 'px"></i></div>' +
+        '<span>' + (i + 1) + '</span></div>';
+    });
+    $("yMonths").innerHTML = html;
+    $("yNote").textContent = overMonth
+      ? "刻度上限 " + money(capMonth) + "，尖角柱实际更高（最高 " + money(maxMonth) + "）" : "";
+
+    var exp = inYear.filter(function (r) { return !isSave(r); });
+    renderCatBars(exp, spend, "yCats");
+  }
+
+  $("rowYear").addEventListener("click", function () {
+    haptic(8); audio.key();
+    yearView = new Date().getFullYear();
+    renderYear();
+    openSheet("sheetYear");
+  });
+  $("yPrev").innerHTML = I.left;
+  $("yNext").innerHTML = I.right;
+  $("yPrev").addEventListener("click", function () {
+    yearView--; haptic(6); audio.key(); renderYear();
+  });
+  $("yNext").addEventListener("click", function () {
+    if (yearView >= new Date().getFullYear()) return;
+    yearView++; haptic(6); audio.key(); renderYear();
+  });
+  $("yearClose").addEventListener("click", dismiss);
+
+  /* ---------------- 分享卡 ---------------- */
+  function buildShareCard() {
+    var W = 1080, H = 1350;
+    var cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    var g = cv.getContext("2d");
+
+    var bg = g.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, "#0A0F14");
+    bg.addColorStop(0.55, "#0D141C");
+    bg.addColorStop(1, "#0A1018");
+    g.fillStyle = bg;
+    g.fillRect(0, 0, W, H);
+
+    var glow = g.createRadialGradient(W * 0.82, H * 0.12, 20, W * 0.82, H * 0.12, 620);
+    glow.addColorStop(0, "rgba(76,141,255,.34)");
+    glow.addColorStop(1, "rgba(76,141,255,0)");
+    g.fillStyle = glow;
+    g.fillRect(0, 0, W, H);
+
+    var glow2 = g.createRadialGradient(W * 0.12, H * 0.92, 20, W * 0.12, H * 0.92, 520);
+    glow2.addColorStop(0, "rgba(99,230,190,.22)");
+    glow2.addColorStop(1, "rgba(99,230,190,0)");
+    g.fillStyle = glow2;
+    g.fillRect(0, 0, W, H);
+
+    var now = new Date();
+    var monthAll = monthRecords(now);
+    var recs = monthAll.filter(function (r) { return !isSave(r); });
+    var saves = monthAll.filter(isSave);
+    var total = sumOf(recs), saveSum = sumOf(saves);
+
+    // 顶部品牌
+    g.fillStyle = "#63E6BE";
+    g.font = "600 34px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText("LilCount", 80, 128);
+    g.fillStyle = "rgba(235,235,245,.45)";
+    g.font = "400 30px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText(now.getFullYear() + " 年 " + (now.getMonth() + 1) + " 月账单", 80, 186);
+
+    // 金额
+    g.fillStyle = "rgba(235,235,245,.55)";
+    g.font = "400 34px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText("本月支出", 80, 306);
+    g.fillStyle = "#FFFFFF";
+    g.font = "700 128px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText(money(total), 74, 440);
+
+    // 存入
+    g.fillStyle = "#30D158";
+    g.font = "500 40px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText("存入 " + money(saveSum), 80, 512);
+
+    // 分隔线
+    g.strokeStyle = "rgba(255,255,255,.10)";
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(80, 580); g.lineTo(W - 80, 580); g.stroke();
+
+    // 分类
+    var sums = {};
+    recs.forEach(function (r) { sums[r.cat] = (sums[r.cat] || 0) + r.amount; });
+    var arr = Object.keys(sums).map(function (k) {
+      return { cat: catOf(k), v: sums[k] };
+    }).sort(function (a, b) { return b.v - a.v; }).slice(0, 4);
+
+    g.fillStyle = "rgba(235,235,245,.55)";
+    g.font = "400 30px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText("花在哪", 80, 660);
+
+    var y0 = 720;
+    arr.forEach(function (x, i) {
+      var y = y0 + i * 128;
+      g.fillStyle = "rgba(255,255,255,.12)";
+      g.fillRect(80, y + 52, W - 160, 12);
+      g.fillStyle = x.cat.color;
+      var w = Math.max(12, (x.v / (arr[0].v || 1)) * (W - 160));
+      g.fillRect(80, y + 52, w, 12);
+      g.fillStyle = "#FFFFFF";
+      g.font = "500 40px -apple-system, 'Noto Sans SC', sans-serif";
+      g.fillText(x.cat.name, 80, y + 34);
+      g.fillStyle = "rgba(235,235,245,.7)";
+      g.font = "400 36px -apple-system, 'Noto Sans SC', sans-serif";
+      g.textAlign = "right";
+      g.fillText(money(x.v), W - 80, y + 34);
+      g.textAlign = "left";
+    });
+
+    if (arr.length === 0) {
+      g.fillStyle = "rgba(235,235,245,.35)";
+      g.font = "400 36px -apple-system, 'Noto Sans SC', sans-serif";
+      g.fillText("这个月还没花钱", 80, 780);
+    }
+
+    // 底部
+    g.fillStyle = "rgba(235,235,245,.30)";
+    g.font = "400 30px -apple-system, 'Noto Sans SC', sans-serif";
+    g.fillText("共 " + recs.length + " 笔 · 数据只在这台手机上", 80, H - 96);
+    g.fillStyle = "rgba(99,230,190,.85)";
+    g.fillText("LilCount", 80, H - 46);
+
+    return cv.toDataURL("image/png");
+  }
+
+  $("rowShare").addEventListener("click", function () {
+    haptic(8); audio.key();
+    try {
+      $("shareImg").src = buildShareCard();
+      $("shareSub").textContent = "生成好了，存进相册或直接截图";
+      openSheet("sheetShare");
+    } catch (e) {
+      toast("生成失败：" + e.message);
+    }
+  });
+  $("shareSave").addEventListener("click", function () {
+    var data = $("shareImg").src;
+    var r = nativeCall("saveImage", data);
+    if (r === "ok") { toast("已存到相册"); audio.chime(); }
+    else { toast("存不进去，长按图片保存吧"); }
+  });
+  $("shareClose").addEventListener("click", dismiss);
+  $("rowShortcut").addEventListener("click", function () {
+    toast("长按桌面图标，选「记一笔」");
+    haptic(6);
+  });
+
+  /* ---------------- 与原生壳通信 ---------------- */
+  function nativeCall(method, arg) {
+    try {
+      if (window.Native && typeof window.Native[method] === "function") return window.Native[method](arg);
+    } catch (e) {}
+    return null;
+  }
+  function pushWidget() {
+    var now = new Date();
+    var today = 0, month = 0;
+    var tk = dayKey(now.getTime());
+    S.ledger.forEach(function (r) {
+      if (isSave(r)) return;
+      if (dayKey(r.ts) === tk) today += r.amount;
+      if (inMonth(r.ts, now)) month += r.amount;
+    });
+    nativeCall("updateWidget", JSON.stringify({ today: money(today), month: money(month), save: money(0) }));
+  }
+  /* 跨天自检：回到前台或停留在页面上时，若已跨天就自动跳到今天 */
+  var lastDayCheck = dayKey(Date.now());
+  function checkDayRollover() {
+    var k = dayKey(Date.now());
+    if (k === lastDayCheck) return;
+    lastDayCheck = k;
+    if (!followToday) return;
+    if (catchUpToToday()) {
+      paintLedgerMode();
+      renderWeek();
+      renderLedgerBody();
+      pushWidget();
+    }
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) checkDayRollover();
+  });
+  window.addEventListener("focus", checkDayRollover);
+  window.__resume = checkDayRollover;
+  setInterval(checkDayRollover, 60000);
+
+  function resetView() {
+    currentTab = "ledger";
+    for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i].dataset.tab === "ledger");
+    Object.keys(pages).forEach(function (k) { pages[k].classList.toggle("active", k === "ledger"); });
+    try { window.scrollTo(0, 0); } catch (e) {}
+  }
+  window.__openLedger = function () {
+    try {
+      resetView();
+      setTimeout(function () { openLedger(null); applyKind("expense", "food"); }, 120);
+    } catch (e) {}
+  };
+  window.__back = function () {
+    try {
+      if (sheetOpen) { dismiss(); return; }
+      if (currentTab !== "ledger") { switchTab("ledger"); return; }
+      if (nativeCall("finishApp") === null) { try { history.back(); } catch (e) {} }
+    } catch (e) {}
+  };
+  window.__nativeReady = true;
+
+  /* ---------------- 基金估值查询 ---------------- */
+  var fundCur = null;      /* 当前展示的基金 */
+  var fundLog = [];        /* 查询记录：{code, name, at}，最近的在最前 */
+  var fundBusy = false;
+
+  function yi(v) {
+    var n = parseFloat(v);
+    if (!isFinite(n) || n <= 0) return "--";
+    return (n / 1e8).toFixed(2) + " 亿";
+  }
+  function pctS(v, digits) {
+    var n = parseFloat(v);
+    if (!isFinite(n)) return "--";
+    return (n * 100).toFixed(digits === undefined ? 2 : digits) + "%";
+  }
+  function tsDate(ms) {
+    var d = new Date(Number(ms) || 0);
+    if (!d.getTime()) return "--";
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  /* 东财基金详情：名称、类型、跟踪指数、规模（最近一期季报） */
+  function fetchFundDetail(code) {
+    var url = "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNDetailInformation?FCODE=" +
+      encodeURIComponent(code) + "&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0";
+    var raw = nativeCall("httpGet", url);
+    if (!raw || String(raw).indexOf("__ERR__") === 0) return null;
+    try {
+      var d = JSON.parse(raw);
+      var x = d && d.Datas;
+      if (!x || !x.FCODE) return null;
+      return x;
+    } catch (e) { return null; }
+  }
+
+  /* 指数代码 -> 估值接口要的市场前缀；国证 980xxx 在蛋卷查不到，会返回空 */
+  function indexCandidates(idx) {
+    var c = String(idx || "").trim();
+    if (!/^\d{6}$/.test(c)) return [];
+    var list = [];
+    if (c.indexOf("399") === 0) list.push("SZ" + c);
+    else if (c.indexOf("000") === 0) list.push("SH" + c);
+    else if (c.indexOf("98") === 0) list.push("SZ" + c, "SH" + c, "CN" + c);
+    else if (/^(93|95|92)/.test(c)) list.push("SH" + c);
+    list.push(c);
+    return list;
+  }
+
+  /* 指数估值：PE、PB、盈利收益率、PE 分位 */
+  function fetchIndexEva(idx) {
+    var cands = indexCandidates(idx), hit = null, netErr = false;
+    for (var i = 0; i < cands.length; i++) {
+      var raw = nativeCall("httpGet", "https://danjuanfunds.com/djapi/index_eva/detail/" + cands[i]);
+      if (!raw || String(raw).indexOf("__ERR__") === 0) { netErr = true; continue; }
+      try {
+        var j = JSON.parse(raw);
+        if (j && j.data && j.data.pe) { hit = j.data; break; }
+      } catch (e) { netErr = true; }
+    }
+    return { data: hit, netErr: netErr && !hit };
+  }
+
+  function evaWord(t) {
+    if (t === "low") return { text: "低估", color: "var(--green)" };
+    if (t === "high") return { text: "高估", color: "var(--pink)" };
+    return { text: "适中", color: "var(--label2)" };
+  }
+
+  /* ---- 跟踪误差：用基金累计净值与指数收盘自算（近 60 个交易日，年化） ---- */
+  function fetchNavHistory(code, pages) {
+    var rows = [];
+    for (var p = 1; p <= pages; p++) {
+      var url = "https://api.fund.eastmoney.com/f10/lsjz?fundCode=" + encodeURIComponent(code) +
+        "&pageIndex=" + p + "&pageSize=20";
+      var raw = nativeCall("httpGet", url);
+      if (!raw || String(raw).indexOf("__ERR__") === 0) break;
+      try {
+        var d = JSON.parse(raw);
+        var list = (d && d.Data && d.Data.LSJZList) || [];
+        if (!list.length) break;
+        list.forEach(function (x) {
+          /* 用官方日增长率（JZZZL），累计净值遇分红/拆分会有口径偏差 */
+          var g = parseFloat(x.JZZZL) / 100;
+          if (x.FSRQ && isFinite(g)) rows.push({ d: x.FSRQ, v: g });
+        });
+      } catch (e) { break; }
+    }
+    rows.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    return rows;
+  }
+
+  function klineSecids(idx) {
+    var c = String(idx || "").trim();
+    if (!/^\d{6}$/.test(c)) return [];
+    if (c.indexOf("399") === 0 || c.indexOf("98") === 0) return ["0." + c, "1." + c];
+    if (c.indexOf("000") === 0) return ["1." + c, "0." + c];
+    return ["1." + c, "0." + c];
+  }
+
+  function fetchIndexCloses(idx) {
+    var secids = klineSecids(idx);
+    for (var i = 0; i < secids.length; i++) {
+      var url = "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=" + secids[i] +
+        "&fields1=f1,f2&fields2=f51,f53&klt=101&fqt=0&beg=0&end=20500101&lmt=140";
+      var raw = nativeCall("httpGet", url);
+      if (!raw || String(raw).indexOf("__ERR__") === 0) continue;
+      try {
+        var j = JSON.parse(raw);
+        var kl = (j && j.data && j.data.klines) || [];
+        if (!kl.length) continue;
+        var map = {};
+        kl.forEach(function (line) {
+          var p = line.split(",");
+          var c = parseFloat(p[1]);
+          if (p[0] && isFinite(c) && c > 0) map[p[0]] = c;
+        });
+        return map;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  /* 返回 { te: 年化跟踪误差(小数), dev: 日均绝对偏离(小数), days: 样本天数 } */
+  function calcTrackingError(code, idx) {
+    var navs = fetchNavHistory(code, 4);
+    if (navs.length < 8) return null;
+    var closes = fetchIndexCloses(idx);
+    if (!closes) return null;
+    var diffs = [];
+    var keys = Object.keys(closes).sort();
+    for (var i = 0; i < navs.length; i++) {
+      var row = navs[i];
+      var pos = keys.indexOf(row.d);
+      if (pos <= 0) continue;
+      diffs.push(row.v - (closes[keys[pos]] / closes[keys[pos - 1]] - 1));
+    }
+    if (diffs.length < 5) return null;
+    diffs = diffs.slice(-60);
+    var mean = 0;
+    diffs.forEach(function (x) { mean += x; });
+    mean /= diffs.length;
+    var vsum = 0;
+    diffs.forEach(function (x) { vsum += (x - mean) * (x - mean); });
+    var sd = Math.sqrt(vsum / diffs.length);
+    var absMean = 0;
+    diffs.forEach(function (x) { absMean += Math.abs(x); });
+    absMean /= diffs.length;
+    return { te: sd * Math.sqrt(252), dev: absMean, days: diffs.length };
+  }
+
+  function logTime(ts) {
+    var d = new Date(ts), now = new Date();
+    var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    if (sameDay(d, now)) return "今天 " + hm;
+    var y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (sameDay(d, y)) return "昨天 " + hm;
+    return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + hm;
+  }
+
+  /* 查询记录：查过哪只基金、什么时候查的，点一下重新查 */
+  function paintLog() {
+    var wrap = $("fundLogWrap"), list = $("fundLog");
+    if (!wrap || !list) return;
+    if (fundLog.length === 0) { wrap.style.display = "none"; return; }
+    wrap.style.display = "block";
+    list.innerHTML = "";
+    fundLog.forEach(function (it) {
+      var li = document.createElement("li");
+      li.className = "row";
+      li.innerHTML = '<div class="txt"><div class="t1">' + esc(it.name || it.code) + '</div>' +
+        '<div class="t2">' + esc(it.code) + ' · ' + logTime(it.at) + '</div></div>' +
+        '<span class="chev">›</span>';
+      li.addEventListener("click", function () {
+        $("fundInput").value = it.code;
+        doFundSearch();
+      });
+      list.appendChild(li);
+    });
+  }
+
+  function pushLog(code, name) {
+    var at = Date.now();
+    fundLog = [{ code: code, name: name || code, at: at }]
+      .concat(fundLog.filter(function (x) { return x.code !== code; }))
+      .slice(0, 20);
+    saveFundLog();
+    paintLog();
+  }
+
+  function saveFundLog() {
+    try { localStorage.setItem("lilcount.fundLog", JSON.stringify(fundLog)); } catch (e) {}
+  }
+
+  function loadFundLog() {
+    try {
+      var raw = localStorage.getItem("lilcount.fundLog") || localStorage.getItem("strangeluv.fundLog");
+      if (raw) {
+        var arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          fundLog = arr.filter(function (x) { return x && x.code; }).map(function (x) {
+            return { code: String(x.code), name: x.name || String(x.code), at: Number(x.at) || 0 };
+          });
+          return;
+        }
+      }
+      /* 兼容旧版只存代码的小标签 */
+      var oldRaw = localStorage.getItem("lilcount.fundRecent") || localStorage.getItem("strangeluv.fundRecent");
+      if (oldRaw) {
+        var codes = JSON.parse(oldRaw);
+        if (Array.isArray(codes)) {
+          fundLog = codes.map(function (c, i) { return { code: String(c), name: String(c), at: Date.now() - i * 1000 }; });
+        }
+      }
+    } catch (e) { fundLog = []; }
+  }
+
+  function renderFundResult() {
+    var f = fundCur;
+    if (!f || !f.detail) { $("fundResult").innerHTML = ""; return; }
+    var d = f.detail, eva = f.eva;
+    var idx = d.INDEXCODE && d.INDEXCODE !== "--" ? d.INDEXCODE : "";
+    var e = eva && eva.data ? eva.data : null;
+    var vt = e ? evaWord(e.eva_type) : null;
+    var yieldRate = e ? (parseFloat(e.yeild) || (e.pe ? 1 / e.pe : 0)) : 0;
+
+    var rows = "";
+    rows += '<li class="row"><div class="txt"><div class="t1">当前规模</div>' +
+      '<div class="t2" style="color:var(--label3);font-size:12px">' +
+      (d.FEGMRQ ? '截至 ' + esc(d.FEGMRQ) + ' · ' : '') + '按季披露，不是实时</div></div>' +
+      '<div class="amt num">' + yi(d.ENDNAV) + '</div></li>';
+    rows += '<li class="row"><div class="txt"><div class="t1">基金类型</div>' +
+      '<div class="t2" style="color:var(--label3);font-size:12px">' + esc(d.FTYPE || "--") + '</div></div>' +
+      (d.RISKLEVEL ? '<div class="amt">R' + esc(d.RISKLEVEL) + '</div>' : '') + '</li>';
+    if (d.INDEXNAME && d.INDEXNAME !== "--") {
+      rows += '<li class="row"><div class="txt"><div class="t1">跟踪指数</div>' +
+        '<div class="t2" style="color:var(--label3);font-size:12px">' + (idx ? esc(idx) : '') + '</div></div>' +
+        '<div class="amt" style="font-size:14px;max-width:56%;text-align:right;line-height:1.3">' +
+        esc(d.INDEXNAME) + '</div></li>';
+    }
+    if (fundCur.te) {
+      var te = fundCur.te;
+      rows += '<li class="row"><div class="txt"><div class="t1">跟踪误差</div>' +
+        '<div class="t2" style="color:var(--label3);font-size:12px">近 ' + te.days +
+        ' 个交易日 · 日均偏离 ' + (te.dev * 100).toFixed(3) + '%</div></div>' +
+        '<div class="amt num" style="color:' + (te.te <= 0.02 ? "var(--green)" : "var(--pink)") + '">' +
+        (te.te * 100).toFixed(2) + '%</div></li>';
+    } else if (idx) {
+      rows += '<li class="row"><div class="txt"><div class="t1">跟踪误差</div>' +
+        '<div class="t2">取不到净值与指数历史，暂时算不出</div></div></li>';
+    }
+    if (e) {
+      rows += '<li class="row"><div class="txt"><div class="t1">PE 分位</div>' +
+        '<div class="t2" style="color:var(--label3);font-size:12px">历史上 ' +
+        pctS(e.pe_percentile, 0) + ' 的时间比现在便宜</div></div>' +
+        '<div class="amt num">' + pctS(e.pe_percentile, 1) + '</div></li>';
+      rows += '<li class="row"><div class="txt"><div class="t1">ROE</div>' +
+        '<div class="t2" style="color:var(--label3);font-size:12px">指数成分股净资产收益率</div></div>' +
+        '<div class="amt num">' + pctS(e.roe) + '</div></li>';
+    }
+
+    var head = '<div class="card hero">' +
+      '<div class="k">' + esc(d.FTYPE || "基金") + ' · ' + esc(d.FCODE) + '</div>' +
+      '<div class="big" style="font-size:25px;line-height:1.25;letter-spacing:-.02em">' +
+        esc(d.SHORTNAME || d.FCODE) + '</div>' +
+      '<div class="delta">' + esc(d.JJGS || "") + (d.ESTABDATE ? " · 成立 " + esc(d.ESTABDATE) : "") + '</div>' +
+      '<div class="hero-strip">' +
+        '<div class="hs"><span class="hs-k">PE</span><span class="hs-v num">' +
+          (e ? (parseFloat(e.pe) || 0).toFixed(2) : "--") + '</span></div>' +
+        '<div class="hs"><span class="hs-k">PB</span><span class="hs-v num">' +
+          (e ? (parseFloat(e.pb) || 0).toFixed(2) : "--") + '</span></div>' +
+        '<div class="hs"><span class="hs-k">盈利收益率</span><span class="hs-v num">' +
+          (e ? pctS(yieldRate) : "--") + '</span></div>' +
+      '</div>' +
+      '<div class="net-hint">' + (idx
+        ? (e ? "跟踪指数的估值 · " + evaWord(e.eva_type).text + " · 数据 " + tsDate(e.ts)
+             : "跟踪 " + esc(d.INDEXNAME || idx) + " · 该指数暂无估值数据")
+        : "主动型基金没有跟踪指数，PE / PB / 盈利收益率不适用") + '</div>' +
+      '</div>' +
+      '<div class="card"><ul class="list">' + rows +
+      '<li class="row"><div class="txt"><div class="t1">查询时间</div>' +
+        '<div class="t2" style="color:var(--label3);font-size:12px">每次搜索都会重新拉取</div></div>' +
+        '<div class="amt num">' + timeLabel(f.at) + '</div></li></ul></div>';
+
+    $("fundResult").innerHTML = head;
+  }
+
+  function renderFundPage() {
+    paintLog();
+    if (fundCur) renderFundResult();
+    else $("fundResult").innerHTML =
+      '<ul class="list"><li class="empty"><div class="glyph">' + I.search +
+      '</div>输入 6 位基金代码，查它的 PE、PB、规模和盈利收益率</li></ul>';
+  }
+
+  function doFundSearch() {
+    var code = ($("fundInput").value || "").replace(/\D/g, "").slice(0, 6);
+    if (!code) { toast("输入 6 位基金代码"); audio.thud(); return; }
+    if (fundBusy) return;
+    fundBusy = true;
+    $("fundResult").innerHTML = '<ul class="list"><li class="empty">正在查询 ' + esc(code) + '…</li></ul>';
+    haptic(8); audio.key();
+
+    setTimeout(function () {
+      var detail = fetchFundDetail(code);
+      if (!detail) {
+        fundBusy = false;
+        $("fundResult").innerHTML = '<ul class="list"><li class="empty"><div class="glyph">' + I.search +
+          '</div>没查到 ' + esc(code) + '，检查一下代码，或网络是否可用</li></ul>';
+        audio.thud();
+        return;
+      }
+      var idx = detail.INDEXCODE && detail.INDEXCODE !== "--" ? detail.INDEXCODE : "";
+      var eva = idx ? fetchIndexEva(idx) : null;
+      var te = idx ? calcTrackingError(code, idx) : null;
+      fundCur = { detail: detail, eva: eva, te: te, at: Date.now() };
+      fundBusy = false;
+      pushLog(code, detail.SHORTNAME || code);
+      renderFundResult();
+      audio.coin();
+      haptic(10);
+    }, 30);
+  }
+
+  $("fundGo").addEventListener("click", doFundSearch);
+  $("fundInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { this.blur(); doFundSearch(); }
+  });
+  $("fundInput").addEventListener("input", function () {
+    this.value = this.value.replace(/\D/g, "").slice(0, 6);
+  });
+  loadFundLog();
+
+  /* ---------------- 启动 ---------------- */
+  bindAmountInput();
+  renderCats();
+  renderAmount();
+  paintSwitches();
+  applyTheme();
+  paintThemeUI();
+  renderLedger();
+  renderStats();
+  renderFundPage();
+  resetView();
+})();
