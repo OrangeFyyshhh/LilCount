@@ -25,7 +25,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-if (-not (Test-Path -LiteralPath $Keystore)) {
+if ([string]::IsNullOrWhiteSpace($Keystore) -or -not (Test-Path -LiteralPath $Keystore)) {
     throw "找不到 keystore: '$Keystore'`n请用 -Keystore 指定，或设置环境变量 LILCOUNT_KEYSTORE。"
 }
 if ([string]::IsNullOrWhiteSpace($StorePass)) {
