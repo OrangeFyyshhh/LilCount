@@ -33,8 +33,8 @@
 ```powershell
 $env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
 $env:LILCOUNT_KS_PASS  = "<keystore 口令>"
-.\build.ps1                    # 默认 LilCount 0.36
-.\build.ps1 -Version 0.37
+.\build.ps1                    # 默认 LilCount 0.37
+.\build.ps1 -Version 0.38
 ```
 
 可覆盖的参数：`-AndroidSdk <SDK 目录>`、`-Jdk <JDK17>`、`-Keystore <keystore 路径>`、`-StorePass <口令>`。
@@ -54,7 +54,7 @@ dl/plat/android-34/    # platform 解压后，内含 android.jar
 
 ```bash
 ./setup.sh                     # 首次或环境被重建后：apt 装 JDK / aapt / apksigner
-KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.36
+KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.37
 ```
 
 ### 签名
@@ -63,7 +63,7 @@ KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCou
 否则每份各生成一把 key，同包名装不上第二份：
 
 ```bash
-KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.36
+KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.37
 ```
 
 签名密钥和口令只从环境变量或命令行参数读取，仓库内不保存任何密钥文件。证书指纹
