@@ -1,6 +1,6 @@
 # LilCount · 项目进度与关键信息
 
-> 最后更新：2026-12-01 · 版本 0.37 · 新图标
+> 最后更新：2026-12-01 · 版本 0.38 · 三栏按月 + 5 天柱状图
 > 新会话接手：先读这份，再动代码。
 
 ---
@@ -36,7 +36,7 @@
 ```powershell
 $env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
 $env:LILCOUNT_KS_PASS   = "<keystore 口令>"
-.\build.ps1 -Version 0.37
+.\build.ps1 -Version 0.38
 ```
 
 实测环境：Android SDK（build-tools 36.0.0、platforms android-36）+ 仓库外共享的签名 keystore（别名 lilcount）+ JDK 17。
@@ -48,8 +48,8 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 ```bash
 cd <仓库根目录>
 ./setup.sh                      # 只在运行时被重建后需要：装 JDK + aapt + apksigner
-KSPASS='<keystore 口令>' KS=/path/to/shared/release.keystore ./build.sh LilCount 0.37
-cp out/LilCount-0.37.apk <导出目录>/
+KSPASS='<keystore 口令>' KS=/path/to/shared/release.keystore ./build.sh LilCount 0.38
+cp out/LilCount-0.38.apk <导出目录>/
 ```
 
 工具链（手机侧全 arm64 可跑）：
@@ -165,6 +165,7 @@ cp out/LilCount-0.37.apk <导出目录>/
 - 0.35：**改名 LilCount 并换包名**（`strangeluv` 只是占位名）。改动面：桌面/标题/品牌字、分享卡签名、相册目录 `Pictures/LilCount/`、日志 tag、快捷方式与小组件文案；包名 `com.dsh.chishen` → `com.orangefish.lilcount`（含 `shortcuts.xml` 的 targetPackage、签名别名、源码目录）；localStorage 键迁到 `lilcount.*`，旧 `strangeluv.*` 启动时自动搬。**换包名 = 全新 App**：旧版必须先导出 JSON，装完新版再导入，两版可共存
 - 0.36：**素纸换肤（Direction A）**——纸面/墨夜双主题、宋体数字、印刷五色、细线无圆角无投影；账本周视图选中日恒居第 4 格；移除「吃什么」页并固定 4 个 tab。统计折线只保留支出单线（修收入虚线越界），空态与 360×800 首屏一并收紧。S3 复审 approve（0 blocker / 0 major）
 - 0.37：**新应用图标**——纸面手账 + 钱袋/金币的 1:1 插画，补齐 mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi 五套密度；切换到新的仓库外 release keystore（旧 0.36 安装需先导出数据、卸载后重装）
+- 0.38：**账本三栏按月 + 5 天柱状图**——收入/存钱改为「当月 1 日至选中日」累计（本月模式为整月），修掉选中 11/28 却看到 11/29 存钱的串日问题；结余保持历史累计。周视图 7 格改 5 格、选中日居中第 3 格、箭头按 5 天翻页，柱宽与字号同步放大。S3 评审 approve（0 blocker / 0 major）
 
 ## 9. 安装与验证
 
