@@ -156,14 +156,16 @@ Codex 提交 `design/fund/spec.md` → `send --type handoff` 给 pi → pi 用 `
    - **已解决**：统一用仓库外共享的 signing keystore（别名 `lilcount`）；
      `build.ps1` 从 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取，`build.sh` 用 `KS=` 指过去。
 
-推荐做法（在 `orca.yaml` 里设 workspace setup hook，把两样东西软链/拷进每个新 worktree）：
+推荐做法（在 `orca.yaml` 里设 workspace setup hook；工具链可软链，keystore 只通过环境变量指向仓库外）：
 
 ```yaml
 # orca.yaml（待用户批准后落地）
 environmentRecipes: {}
 setup: |
   ln -sfn <工具链目录> "$PWD/dl" 2>/dev/null || true
-  cp -n <共享 keystore 路径> "$PWD/debug.keystore" 2>/dev/null || true
+  # 不要把 keystore 拷进 worktree；在构建会话里设置：
+  # export LILCOUNT_KEYSTORE=<共享 keystore 路径>
+  # export LILCOUNT_KS_PASS=<口令>
 ```
 
 **仍然缺的那一块**：Linux/proot 侧的工具链软链（`orca.yaml` setup hook）。在它完成前，

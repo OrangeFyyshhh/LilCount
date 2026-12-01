@@ -20,7 +20,7 @@
 | `PROJECT.md` | 详细工程说明、版本轨迹、踩坑记录 |
 | `AGENTS.md` | 协作规则入口：角色、禁令、并发模型、交接协议 |
 | `docs/agent/` | 细则：交接协议 / 设计规范 / 评审清单 / split 模板 |
-| `design/` | Codex 的设计产物（spec + 截图 + 评审结论），pi 只读 |
+| `design/` | Codex 的设计产物（spec + 评审结论；截图仅本地留存），pi 只读 |
 
 ## 构建
 
@@ -54,12 +54,12 @@ dl/plat/android-34/    # platform 解压后，内含 android.jar
 
 ```bash
 ./setup.sh                     # 首次或环境被重建后：apt 装 JDK / aapt / apksigner
-./build.sh LilCount 0.36       # 产物在 out/
+KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.36
 ```
 
 ### 签名
 
-默认用仓库内 `debug.keystore`（gitignore）。**多 worktree 并行时必须让所有工作区指同一份**，
+仓库内不保存 keystore。**多 worktree 并行时必须让所有工作区指向同一份仓库外 keystore**，
 否则每份各生成一把 key，同包名装不上第二份：
 
 ```bash
