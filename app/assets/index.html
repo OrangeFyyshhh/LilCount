@@ -138,37 +138,37 @@ main{flex:1;position:relative}
 .wk-nav span{font-size:11px;color:var(--label3);letter-spacing:.06em;font-variant-numeric:tabular-nums}
 
 .chart-wrap{margin:4px 0 0;overflow:visible}
-.chart{position:relative;display:flex;align-items:flex-end;width:100%;height:88px}
-.chart::after{content:"";position:absolute;left:0;right:0;bottom:27px;border-top:1px dashed var(--sep);pointer-events:none}
+.chart{position:relative;display:flex;align-items:flex-end;width:100%;height:104px}
+.chart::after{content:"";position:absolute;left:0;right:0;bottom:31px;border-top:1px dashed var(--sep);pointer-events:none}
 .chart .day{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
   gap:4px;height:100%;padding:0;position:relative;z-index:1;transition:opacity .16s linear}
 .chart .day.dim{opacity:1}
-.chart .day .amt{font-family:var(--serif);font-size:10px;color:var(--label2);min-height:13px;line-height:12px;
+.chart .day .amt{font-family:var(--serif);font-size:12px;color:var(--label2);min-height:16px;line-height:14px;
   white-space:nowrap;opacity:0;transition:opacity .2s;text-align:center;font-variant-numeric:tabular-nums}
 .chart .day .amt b{display:block;font-weight:400}
 .chart .day.center .amt{opacity:1}
-.chart .day .bars{display:flex;align-items:flex-end;gap:4px;height:44px;width:100%;justify-content:center}
-.chart .bar{width:2px;background:var(--label3);border-radius:0;min-height:2px}
+.chart .day .bars{display:flex;align-items:flex-end;gap:6px;height:54px;flex:none;width:100%;justify-content:center}
+.chart .bar{width:5px;background:var(--label3);border-radius:0;min-height:2px}
 .chart .bar.exp{background:var(--label3)}
 .chart .bar.inc{background:var(--green);opacity:.55}
 .chart .bar.sav{background:var(--teal)}
 .chart .bar.zero{background:var(--label3);opacity:.5}
-/* 3px 绿只给「今天」的支出柱（spec §5），选中过去某天不会把绿色带走 */
-.chart .day.today .bar.exp{width:3px;background:var(--green)}
+/* 6px 绿只给「今天」的支出柱（spec §5），选中过去某天不会把绿色带走 */
+.chart .day.today .bar.exp{width:6px;background:var(--green)}
 .chart .bar.clipped{position:relative}
 .chart .bar.clipped::after{content:"";position:absolute;left:50%;top:-4px;transform:translateX(-50%);
   border-left:3px solid transparent;border-right:3px solid transparent;border-bottom:4px solid var(--label3)}
 .chart .bar.exp.clipped::after{border-bottom-color:var(--label3)}
 .chart .bar.inc.clipped::after{border-bottom-color:var(--green)}
 .chart .bar.sav.clipped::after{border-bottom-color:var(--teal)}
-.chart .day .x{font-size:10px;color:var(--label3);line-height:1}
+.chart .day .x{font-size:11px;color:var(--label3);line-height:1}
 .chart .day.center .x{color:var(--label);font-weight:500}
-.chart .day .n{font-family:var(--serif);font-size:9px;color:var(--label3);margin-top:2px;line-height:1;
+.chart .day .n{font-family:var(--serif);font-size:10px;color:var(--label3);margin-top:2px;line-height:1;
   font-variant-numeric:tabular-nums}
 .chart-x{display:flex;gap:6px;margin-top:6px;font-size:9px;color:var(--label3);letter-spacing:.08em}
 .chart-x span{flex:1;text-align:center}
-.legend{display:flex;gap:16px;margin-top:6px;font-size:10px;color:var(--label3);letter-spacing:.06em}
-.legend i{display:inline-block;width:14px;height:1px;border-radius:0;margin-right:6px;vertical-align:3px}
+.legend{display:flex;gap:16px;margin-top:6px;font-size:11px;color:var(--label3);letter-spacing:.06em}
+.legend i{display:inline-block;width:16px;height:1px;border-radius:0;margin-right:6px;vertical-align:3px}
 
 .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;
   border-radius:0;font-size:15px;font-weight:500;letter-spacing:.02em;
@@ -352,9 +352,9 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
         </div>
         <div class="net-hint" id="netHint">结余按历史累计：全部收入 − 支出 − 存钱</div>
         <div class="wk-nav">
-          <button id="wkPrev" aria-label="往前 7 天"></button>
+          <button id="wkPrev" aria-label="往前 5 天"></button>
           <span id="wkRange">—</span>
-          <button id="wkNext" aria-label="往后 7 天"></button>
+          <button id="wkNext" aria-label="往后 5 天"></button>
         </div>
         <div class="chart-wrap" id="weekWrap">
           <div class="chart" id="weekChart"></div>

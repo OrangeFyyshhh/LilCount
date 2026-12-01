@@ -313,9 +313,9 @@
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   }
 
-  /* ---------------- 7 天窗口（不使用横向滚动） ----------------
+  /* ---------------- 5 天窗口（不使用横向滚动） ----------------
      自由滑动在 WebView 里和程序定位互相打架，反复修不好，直接去掉：
-     一屏固定 7 天，选中日恒在正中间（第 4 格 = children[3]），用左右箭头按 7 天翻。
+     一屏固定 5 天，选中日恒在正中间（第 3 格 = children[2]），用左右箭头按 5 天翻。
      窗口允许跨月、跨年，不再裁到 view 当月。 */
 
   /* 本地零点的 d+n 天 */
@@ -323,9 +323,9 @@
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
   }
 
-  /* 窗口 = 选中日 −3 … 选中日 +3，刚好 7 格，选中日必为第 4 格 */
+  /* 窗口 = 选中日 −2 … 选中日 +2，刚好 5 格，选中日必为第 3 格 */
   function weekWindow() {
-    return { start: addDays(selDay, -3), end: addDays(selDay, 3) };
+    return { start: addDays(selDay, -2), end: addDays(selDay, 2) };
   }
 
   function isFutureDay(d) { return d.getTime() > todayDate().getTime(); }
@@ -348,7 +348,7 @@
     return -1;
   }
 
-  /* 唯一选中入口：不接受未来日；窗口随即以它为第 4 格重算 */
+  /* 唯一选中入口：不接受未来日；窗口随即以它为第 3 格重算 */
   function selectDay(d) {
     if (!d) return;
     var target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -395,11 +395,11 @@
     $("wkPrev").addEventListener("click", function () {
       if (this.disabled) return;
       haptic(5); audio.key();
-      selectDay(addDays(selDay, -7));
+      selectDay(addDays(selDay, -5));
     });
     $("wkNext").addEventListener("click", function () {
       if (this.disabled) return;
-      var today = todayDate(), target = addDays(selDay, 7);
+      var today = todayDate(), target = addDays(selDay, 5);
       if (isFutureDay(target)) target = today;   /* 不产生未来选中日 */
       if (sameDay(target, selDay)) return;
       haptic(5); audio.key();
@@ -420,7 +420,7 @@
   function renderWeek() {
     var w = weekWindow();
     var days = [], max = 0;
-    for (var i = 0; i < 7; i++) {
+    for (var i = 0; i < 5; i++) {
       var dt = addDays(w.start, i);
       var k = dayKey(dt.getTime());
       var acc = { d: dt, exp: 0, inc: 0, sav: 0 };
@@ -443,7 +443,7 @@
     days.forEach(function (acc) {
       function h(v) {
         if (cap <= 0 || v <= 0) return 2;
-        return Math.max(2, Math.round(Math.min(1, v / cap) * 44));
+        return Math.max(2, Math.round(Math.min(1, v / cap) * 54));
       }
       /* 选中日只标一个数：优先支出（与今天绿柱一致），没有支出才标收入/存钱 */
       var parts = [], expPart = null;
@@ -463,7 +463,7 @@
           '" style="height:' + h(v) + 'px"></i>';
       }
       var isSel = sameDay(acc.d, selDay), isToday = sameDay(acc.d, today), future = isFutureDay(acc.d);
-      /* 未来日：灰显、无柱、不写 data-ts（spec §6），但照常占位以保持 7 格等宽 */
+      /* 未来日：灰显、无柱、不写 data-ts（spec §6），但照常占位以保持 5 格等宽 */
       html += '<div class="day' + (isSel ? " center" : " dim") + (isToday ? " today" : "") + '"' +
         (future ? "" : ' data-ts="' + acc.d.getTime() + '"') + '>' +
         '<div class="amt">' + amt + '</div>' +
@@ -490,8 +490,17 @@
       : monthRecords(view);
 
     var recs = shown.filter(function (r) { return !isSave(r) && !isIncome(r); });
-    var saves = shown.filter(isSave);
-    var incomes = shown.filter(isIncome);
+    /* 收入 / 存钱按「当月」累计（day 模式 = 当月 1 日 00:00 ≤ ts < 选中日次日 00:00，
+       month 模式 = 整月）；结余仍是历史累计。spec §3.1 的缺陷修正就在这里。 */
+    var monthStart = dayMode
+      ? new Date(selDay.getFullYear(), selDay.getMonth(), 1).getTime()
+      : new Date(view.getFullYear(), view.getMonth(), 1).getTime();
+    var monthEnd = dayMode
+      ? new Date(selDay.getFullYear(), selDay.getMonth(), selDay.getDate() + 1).getTime()
+      : new Date(view.getFullYear(), view.getMonth() + 1, 1).getTime();
+    var monthShown = S.ledger.filter(function (r) { return r.ts >= monthStart && r.ts < monthEnd; });
+    var saves = monthShown.filter(isSave);
+    var incomes = monthShown.filter(isIncome);
     var total = recs.reduce(function (a, r) { return a + r.amount; }, 0);
     var saveTotal = saves.reduce(function (a, r) { return a + r.amount; }, 0);
     var incomeTotal = incomes.reduce(function (a, r) { return a + r.amount; }, 0);
@@ -520,10 +529,10 @@
     $("netVal").classList.toggle("long", money(net).length > 10);
     $("netVal").style.color = net < 0 ? "var(--pink)" : "var(--label)";
     $("netHint").textContent = !dayMode
-      ? (isCurrent ? "累计余额：收入 − 支出 − 存钱，算到今天的全部记录"
-        : "累计余额，算到 " + (view.getMonth() + 1) + " 月底为止")
-      : (isToday ? "累计余额：收入 − 支出 − 存钱，算到今天的全部记录"
-        : "累计余额，算到 " + (selDay.getMonth() + 1) + "月" + selDay.getDate() + "日为止");
+      ? (isCurrent ? "收入、存钱为当月累计；结余为历史累计"
+        : "收入、存钱为当月累计；结余算到 " + (view.getMonth() + 1) + " 月底为止")
+      : (isToday ? "收入、存钱为当月累计；结余为历史累计"
+        : "收入、存钱为当月累计；结余算到 " + (selDay.getMonth() + 1) + "月" + selDay.getDate() + "日为止");
 
     var delta = $("deltaLine");
     if (dayMode) {
