@@ -1825,11 +1825,13 @@
     if (vh) vh.textContent = "LilCount" + (v ? " " + v : "") + " · 记账";
     var uh = $("updateHint");
     if (!uh) return;
-    if (upd.state === "ready" && upd.pendingName) uh.textContent = "待安装 " + upd.pendingName;
+    if (upd.pendingCode > 0 && upd.pendingName) uh.textContent = "待安装 " + upd.pendingName;
     else uh.textContent = "当前" + (v ? " " + v : "");
   }
 
+  /* 次按钮文案。pending-only（无远端信息）时次按钮已隐藏，这里只在有 info 时被调用 */
   function updSecondaryLabel() {
+    if (!upd.info) return "";
     if (upd.manual && upd.ignored && upd.info && upd.ignored.code === upd.info.versionCode) return "恢复提醒";
     return "本版本不再提醒";
   }
@@ -1905,6 +1907,8 @@
     var primary = $("updPrimary"), secondary = $("updSecondary"), close = $("updClose");
     primary.disabled = false;
     close.textContent = "稍后";
+    /* pending-only（无远端信息）：次按钮隐藏，不留点击无响应的死按钮（minor） */
+    secondary.hidden = !upd.info;
     if (upd.state === "downloading") {
       primary.textContent = "正在下载 " + pct + "%";
       primary.disabled = true;

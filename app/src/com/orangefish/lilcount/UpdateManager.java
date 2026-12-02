@@ -28,8 +28,10 @@ public class UpdateManager {
     private static final String TAG = "LilCount";
     private static final String DIR = "update";
     private static final String PREFS = "update";
-    private static final String PENDING = "pending";
+    /** 待安装记录唯一键（S4 三次修复）：写入 / 恢复 / cancel / clearInstalled / fail 全用这一个 */
     private static final String PENDING_V2 = "pending_v2";
+    /** 历史遗留键（更早版本只存文件名）：只读 / 清理，绝不写入 */
+    private static final String LEGACY_PENDING = "pending";
     /** 进度回调上限：最多 200ms 一次（spec §3.4） */
     private static final long CALLBACK_GAP = 200;
 
@@ -41,6 +43,8 @@ public class UpdateManager {
     private volatile long total = 0;
     private volatile String err = "";
     private volatile boolean cancelled = false;
+    /** 下载令牌计数器（nit）：每次 startDownload 自增，线程只认自己领取的那一份 */
+    private volatile long downloadId = 0;
     private volatile File target;
     private volatile Thread worker;
     private long lastCallback;
@@ -119,6 +123,10 @@ public class UpdateManager {
         if (!isHex64(sha)) return "__ERR__nohash";
         if (dlCode <= 0) return "__ERR__nover";
 
+        /* 独立取消令牌（nit）：先领取本次下载的令牌，再 cancel() 旧下载。
+           旧线程醒来后令牌已不匹配，即便 joinQuietly 2s 超时它也没机会
+           把旧包写成 ready、覆盖新记录（评审 r2 第 4 条） */
+        final long myToken = ++downloadId;
         Thread old = worker;
         cancel();                      // 同时只允许一个下载
         joinQuietly(old);              // 等旧线程退出，避免它还没停就清到新目标文件（评审第 7 条）
@@ -135,7 +143,9 @@ public class UpdateManager {
             return "__ERR__nospace";
         }
 
-        cancelled = false;
+        /* 独立取消令牌（nit）：线程只认自己领取的那一份令牌，
+           新下载令牌自增后旧线程的令牌不再匹配，不会把旧包写成 ready */
+        cancelled = false;             // 只为新下载清零，旧线程已由令牌隔离
         target = apk;
         done = 0;
         total = size;
@@ -145,7 +155,7 @@ public class UpdateManager {
         final File fApk = apk;
         Thread t = new Thread(new Runnable() {
             public void run() {
-                download(fUrl, fSha, fApk);
+                download(fUrl, fSha, fApk, myToken);
             }
         }, "lilcount-update");
         t.setDaemon(true);
@@ -155,7 +165,7 @@ public class UpdateManager {
         return "ok";
     }
 
-    private void download(String url, String sha, File apk) {
+    private void download(String url, String sha, File apk, long myToken) {
         HttpURLConnection c = null;
         FileOutputStream out = null;
         try {
@@ -180,6 +190,8 @@ public class UpdateManager {
             byte[] buf = new byte[16384];
             int n;
             while ((n = in.read(buf)) > 0) {
+                /* 令牌不匹配 = 已被更新的下载接管，立刻停手（不共享可重置布尔） */
+                if (myToken != downloadId) return;
                 if (cancelled) break;
                 out.write(buf, 0, n);
                 md.update(buf, 0, n);
@@ -190,6 +202,11 @@ public class UpdateManager {
             out.close();
             out = null;
             in.close();
+            /* 落盘 / 落状态前再验一次令牌，且只有仍是当前下载才允许写记录 */
+            if (myToken != downloadId) {
+                delete(apk);
+                return;
+            }
             if (cancelled) {
                 delete(apk);
                 return;
@@ -205,17 +222,23 @@ public class UpdateManager {
                 fail("sha");
                 return;
             }
+            if (myToken != downloadId) {
+                delete(apk);
+                return;
+            }
             total = done;
             state = "ready";
             pendCode = dlCode;
             pendName = dlName;
-            prefs().edit().putString(PENDING,
+            prefs().edit().putString(PENDING_V2,
                     pendingJson(apk, dlCode, dlName, sha, done)).apply();
             notifyJs(true);
         } catch (Throwable t) {
             boolean noSpace = String.valueOf(t.getMessage()).toUpperCase().contains("ENOSPC")
                     || String.valueOf(t.getMessage()).toLowerCase().contains("no space");
             delete(apk);
+            /* 令牌不匹配：这次下载早已作废，静默退出，不覆盖新下载的状态 */
+            if (myToken != downloadId) return;
             if (cancelled) {
                 state = "idle";
                 return;
@@ -248,7 +271,7 @@ public class UpdateManager {
         File f = target;
         target = null;
         if (f != null) delete(f);
-        prefs().edit().remove(PENDING).apply();
+        prefs().edit().remove(PENDING_V2).apply();
         pendCode = 0;
         pendName = "";
         state = "idle";
@@ -313,7 +336,7 @@ public class UpdateManager {
         File f = target;
         target = null;
         if (f != null) delete(f);
-        prefs().edit().remove(PENDING).apply();
+        prefs().edit().remove(PENDING_V2).apply();
         pendCode = 0;
         pendName = "";
         state = "idle";
@@ -349,7 +372,12 @@ public class UpdateManager {
     private void restorePending() {
         String rec = prefs().getString(PENDING_V2, "");
         File keep = null;
-        if (rec.length() > 0) {
+        /* 记录存在与否决定 cleanup 行为（S4 三次修复 blocker）：
+           有记录但坏掉 → 只清键，绝不清目录、绝不把记录当文件名删；
+           没有记录 → 才允许 cleanup(null) 清空残留 */
+        boolean haveRecord = rec.length() > 0;
+        if (haveRecord) {
+            boolean parsed = false;
             try {
                 org.json.JSONObject o = new org.json.JSONObject(rec);
                 String fn = o.optString("file", "");
@@ -366,27 +394,30 @@ public class UpdateManager {
                             pendCode = code;
                             pendName = vname;
                             state = "ready";
-                        } else {
-                            prefs().edit().remove(PENDING_V2).apply();
+                            parsed = true;
                         }
-                    } else {
-                        prefs().edit().remove(PENDING_V2).apply();
                     }
-                } else {
-                    prefs().edit().remove(PENDING_V2).apply();
                 }
             } catch (Throwable t) {
+                parsed = false;
+            }
+            if (!parsed) {
                 prefs().edit().remove(PENDING_V2).apply();
             }
         } else {
-            /* 旧版记录只存文件名、无版本：删包并清掉，避免拿错包安装 */
-            String legacy = prefs().getString(PENDING, "");
-            if (legacy.length() > 0) {
-                delete(new File(dir(), legacy));
-                prefs().edit().remove(PENDING).apply();
+            /* 真旧版记录：值就是文件名。像 JSON（以 { 开头，历史上误写入的 JSON 串）
+               的值绝不拿来删任何东西，只清键；不像 JSON 才按文件名删那个旧包。
+               （ LEGACY_PENDING 只读 / 只清，绝不写入；写入走 PENDING_V2） */
+            String legacy = prefs().getString(LEGACY_PENDING, "");
+            if (legacy.length() > 0 && !legacy.startsWith("{")) {
+                File legacyApk = new File(dir(), legacy);
+                if (legacyApk.isFile()) delete(legacyApk);
             }
+            prefs().edit().remove(LEGACY_PENDING).apply();
         }
-        cleanup(keep);
+        /* 没有记录 → cleanup(null) 清空残留；记录有效 → 只清杂文件保住目标；
+           有记录但坏掉 → 绝不 cleanup，保留目录里的包（S4 三次修复 blocker） */
+        if (!haveRecord || keep != null) cleanup(keep);
     }
 
     /** 清理 filesDir/update 下的临时文件，keep 是当前仍待安装的那一个 */
