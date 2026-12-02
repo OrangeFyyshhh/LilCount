@@ -27,6 +27,12 @@
 5. **禁止未经用户同意改 `versionCode` / `versionName`**，也禁止改 `package`（换包名 = 换 App）。
 6. **禁止手写视觉值绕过 `design/<feature>/spec.md`**：颜色、圆角、间距、动效一律取自 spec 与既有 token。
 7. **禁止引入 Gradle / 前端框架 / 构建步骤**：这个项目就是 aapt + javac + d8 + apksigner，零构建前端。
+8. **禁止为联网新增环境变量**。需要代理时只在**当前 PowerShell 会话内临时**设，完事随会话消失；不许 `setx`、不许写 `$PROFILE`、不许往 `orca.yaml` / `.env` / 构建脚本里加新变量：
+   ```powershell
+   $env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY=$env:HTTP_PROXY
+   ```
+   本机 Clash 混合端口就是 7890（用户级 `HTTP_PROXY` / `HTTPS_PROXY` 已经指向它），所以**只临时复用这两个变量，不新增第三个**（不要 `ALL_PROXY`、`GIT_PROXY`、`NO_PROXY` 之类的新名字）。
+   子进程（`gh` / `git` / `npm` / `curl`）会继承 `$env:`，够用。
 
 ---
 
@@ -119,6 +125,11 @@ $ORCA = "<Orca 安装目录>\resources\bin\orca.exe"
 & $ORCA orchestration reply --id <msg_id> --body "..."
 & $ORCA worktree list / worktree ps               # 看并行情况（可视化）
 & $ORCA agent list                               # 看开着的会话
+```
+
+```powershell
+# 联网（github / gh / 下载依赖）走本机 Clash 混合端口：只临时设，别新增或持久化环境变量
+$env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY=$env:HTTP_PROXY
 ```
 
 Agent id：`pi`、`codex`、`hermes`（`orca agent installed` 可查）。
