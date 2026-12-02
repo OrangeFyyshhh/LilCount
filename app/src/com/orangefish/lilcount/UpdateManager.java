@@ -287,10 +287,13 @@ public class UpdateManager {
     String install() {
         File f = target;
         if (f == null || !f.exists()) return "__ERR__nofile";
-        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
-            return "need_permission";
-        }
         try {
+            /* 权限检查必须在 try 内（spec-addendum §3）：Android 8+ 未声明 REQUEST_INSTALL_PACKAGES 时
+               canRequestPackageInstalls() 会抛 SecurityException，不能让它穿透到 WebView。
+               抛错与「未授权」同样走 need_permission，界面显示「需要允许安装应用 / 去开启」*/
+            if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
+                return "need_permission";
+            }
             Uri uri = UpdateProvider.uriFor(f);
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, "application/vnd.android.package-archive");
@@ -299,6 +302,10 @@ public class UpdateManager {
                用户取消（RESULT_CANCELED）保留记录，下次仍可安装（spec §3.4.1 / §7.22） */
             activity.startActivityForResult(i, REQ_INSTALL);
             return "ok";
+        } catch (SecurityException se) {
+            /* 权限缺失 / ROM 限制：引导用户去开权限，而不是让界面只看到一条 __ERR__ */
+            Log.e(TAG, "install (permission)", se);
+            return "need_permission";
         } catch (Throwable t) {
             Log.e(TAG, "install", t);
             return "__ERR__" + t.getMessage();

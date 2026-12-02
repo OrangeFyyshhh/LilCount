@@ -1343,11 +1343,29 @@
   });
 
   /* ---------------- 与原生壳通信 ---------------- */
+  /* 原生调用失败不静默：每条记 {method, message}，最多留最近 20 条，控制台也打一行（spec §2.1 / §3.2.5） */
+  window.__nativeErrors = [];
+
+  /* 按实参个数分派。WebView 的 @JavascriptInterface 反射是按实参个数精确匹配的：
+     零参方法（appVersion / appVersionCode / downloadState / cancelDownload /
+     installApk / openInstallPermission / finishApp）多传一个 undefined 就会抛
+     Method not found，被 catch 吞掉后统统返回 null。
+     约定：零参方法只写 nativeCall("x")，带参方法写 nativeCall("x", arg)。
+     判定依据是 arguments.length >= 2，不是 arg === undefined。 */
   function nativeCall(method, arg) {
     try {
-      if (window.Native && typeof window.Native[method] === "function") return window.Native[method](arg);
-    } catch (e) {}
-    return null;
+      var host = window.Native;
+      var fn = host && host[method];
+      if (typeof fn !== "function") return null;
+      if (arguments.length >= 2) return fn.apply(host, [arg]);
+      return fn.apply(host, []);
+    } catch (e) {
+      var msg = String((e && e.message) || e);
+      if (window.__nativeErrors.length >= 20) window.__nativeErrors.shift();
+      window.__nativeErrors.push({ method: method, message: msg });
+      try { console.error("[nativeCall] " + method + " 失败：" + msg); } catch (e2) {}
+      return null;   /* 返回 null 保留 UI 降级（无桥/失败时界面照常可用） */
+    }
   }
   function pushWidget() {
     var now = new Date();
@@ -1401,6 +1419,8 @@
     try {
       if (sheetOpen) { dismiss(); return; }
       if (currentTab !== "ledger") { switchTab("ledger"); return; }
+      /* finishApp 是零参原生方法：壳在的时候由壳退出 App（返回 undefined）。
+         返回 null 只表示没有壳或调用失败，这时才退回浏览器 history.back()。 */
       if (nativeCall("finishApp") === null) { try { history.back(); } catch (e) {} }
     } catch (e) {}
   };

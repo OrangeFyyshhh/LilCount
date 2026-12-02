@@ -175,6 +175,12 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - **删 UI 元素要清引用**：0.16 就栽在这里，`$("icoSync").innerHTML` 抛 null 让整个 IIFE 中断
 - **版本号写在 AndroidManifest.xml**：`build.ps1 -Version 0.21` 只决定文件名，不会改内部 versionCode/versionName；每次发版先改 manifest，否则系统显示「已安装该版本」
 - **WebView 请求外网**：浏览器侧 fetch 会被 CORS 挡，必须走 `Native.httpGet`
+- **WebView 桥的零参方法**（2026-12-03）：`@JavascriptInterface` 是按**实参个数**反射匹配的，`Native.x(undefined)`
+  会让零参方法抛 `Method not found`。`nativeCall` 必须按 `arguments.length` 分派（只传 method → 0 实参），
+  且 catch 不得静默吞错（记进 `window.__nativeErrors` + `console.error`），否则版本号空白、安装/取消全部无声失效
+- **应用内安装权限**（2026-12-03）：Android 8+ 必须声明 `REQUEST_INSTALL_PACKAGES`，否则
+  `canRequestPackageInstalls()` 抛 `SecurityException`、`InstallStart` 直接拒绝拉起安装器；该检查本身也要在 `try` 内，
+  抛错时按 `need_permission` 引导开权限
 - **`date` 输入**：用原生 `<input type="date">`，WebView 自带的深色 picker 需要 `color-scheme: dark`
 - **隐私脱敏**（2026-12-02）：`AGENTS.md §10` 定义出口规则（GitHub + OSS）。已处理：`build.ps1` 日志不再打印
   keystore / JDK 绝对路径；`.gitignore` 补上 `*.keystore` / `.env*` / `secrets*` 等；评审清单新增 H 节。
@@ -191,8 +197,9 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - 可继续做：快捷模板（早餐 8 元这类点一下就记）、预算与超支提醒、统计里加收入分类、分享卡多做几种版式
 - **自动更新发版前置**：把 `update.json` 传到 OSS 并确认 `app.js` 的 `UPDATE_JSON_URL` 与桶名一致
   （当前返回 404，不改会静默失败）；发版时改 `AndroidManifest.xml` 版本号并用 `build.ps1` 出签名包。
-- 自动更新未覆盖的真机项：下载/取消/断网/SHA 失败、安装器拉起与权限引导、装完重进 App 后
-  `pending_v2` 与 APK 的清理、360×800 布局。
+- 自动更新未覆盖的真机项：下载/取消/断网/SHA 失败、装完重进 App 后 `pending_v2` 与 APK 的清理、360×800 布局。
+  安装器拉起与权限引导的根因已修（`REQUEST_INSTALL_PACKAGES` + `install()` 的 `SecurityException` → `need_permission`），
+  还差一次真机复验（需要真实的新版本包）。
 
 ### 素纸换肤（0.36）留下的尾巴（S4 评审归档）
 
