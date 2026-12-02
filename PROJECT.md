@@ -22,16 +22,15 @@
 | 前端逻辑 | `app/assets/app.js`（约 2380 行，一个 IIFE） |
 | 原生 | `app/src/com/orangefish/lilcount/*.java` |
 | 资源 | `app/res/`（图标、widget 布局、shortcuts、主题） |
-| 出包脚本 | `build.ps1`（Windows）/ `build.sh`（Linux / proot） |
-| 环境恢复 | `setup.sh` |
+| 出包脚本 | `build.ps1`（Windows，唯一入口） |
+| 环境恢复 | 无需；`build.ps1` 直接使用本机 SDK + JDK17 |
 | 产物 | `out/LilCount-<ver>.apk` |
 | 无头测试 | 仓库外的 jsdom 脚本（见 `docs/agent/`） |
 
 ## 3. 打包
 
-两条等价链路，产物都是 `out/LilCount-<ver>.apk`。
-
-**A. Windows 本机（日常用这条）**——不依赖 `dl/`，直接用本机 SDK：
+唯一构建入口是 `build.ps1`，产物 `out/LilCount-<ver>.apk`。项目没有 Linux 协作者，
+`build.sh` / `setup.sh` / `dl/` 为历史遗留，不维护、不作为交付依据。
 
 ```powershell
 $env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
@@ -43,26 +42,12 @@ $env:LILCOUNT_KS_PASS   = "<keystore 口令>"
 没有 `platforms;android-34` 时脚本会警告后拿 36 的 `android.jar` 编译（能过，但别用 35/36 才有的 API）。
 PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\java.exe`。
 
-**B. 手机 proot / Linux**：
+签名：keystore 放在仓库外并长期固定（别名 `lilcount`），`build.ps1` 从
+`LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取。**多 worktree 必须指向同一份**，
+否则每份各生成一把 key，同包名装不上第二份。
 
-```bash
-cd <仓库根目录>
-./setup.sh                      # 只在运行时被重建后需要：装 JDK + aapt + apksigner
-KSPASS='<keystore 口令>' KS=/path/to/shared/release.keystore ./build.sh LilCount 0.38
-cp out/LilCount-0.38.apk <导出目录>/
-```
-
-工具链（手机侧全 arm64 可跑）：
-- 资源/清单：Ubuntu 源 `aapt`（aapt1）
-- 编译：`javac` + `dl/plat/*/android.jar`（platform-34-ext7）
-- dex：`dl/bt/*/lib/d8.jar`（Java 程序，绕开 x86 原生二进制）
-- 对齐：`tools/zipalign.py`（自写）或 Windows 侧 `zipalign.exe`
-- 签名：`apksigner` + 仓库外的 signing keystore（别名 lilcount；缺别名时由脚本自动生成）。
-  **多 worktree 时必须用 `KS=` 指向同一份**，否则每份各生成一把 key，同包名装不上第二份。
-  `build.ps1` 从 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取路径与口令，`build.sh` 用 `KS` / `KSPASS`。
-
-构建脚本顺序：生成 R.java → javac → d8 → aapt 打包 → 塞 classes.dex → 对齐 → 签名。
-两个脚本同序；`build.ps1` 末尾会自己跑 `aapt dump badging` 核一下包名/显示名。
+构建顺序：生成 R.java → javac → d8 → aapt 打包 → 塞 classes.dex → 对齐 → 签名；
+`build.ps1` 末尾会自己跑 `aapt dump badging` 核一下包名/显示名。
 
 ## 4. 架构
 
@@ -180,13 +165,17 @@ cp out/LilCount-0.38.apk <导出目录>/
 
 ## 10. 坑
 
-- **运行时会被重建**：JDK/aapt 全没了，`build.sh` 报 `aapt: command not found` → 跑 `setup.sh`
+- **构建环境**：只用 `build.ps1`（本机 SDK + JDK17）。`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护；
+  若 `build.ps1` 报缺 SDK/JDK，按 `README.md` 的 `-AndroidSdk` / `-Jdk` 参数指过去
 - **Java 引用 R 类**：新增 res 后必须先 `aapt package -m -J out/gen` 生成 R.java 再 javac，否则 `package R does not exist`
 - **删 UI 元素要清引用**：0.16 就栽在这里，`$("icoSync").innerHTML` 抛 null 让整个 IIFE 中断
-- **版本号写在 AndroidManifest.xml**：`./build.sh LilCount 0.21` 只决定文件名，不会改内部 versionCode/versionName；每次发版先改 manifest，否则系统显示「已安装该版本」
-- **/sdcard 视图会滞后**：proot 里 `ls` 看到的下载目录可能比文件管理里旧，以 `out/` 为准
+- **版本号写在 AndroidManifest.xml**：`build.ps1 -Version 0.21` 只决定文件名，不会改内部 versionCode/versionName；每次发版先改 manifest，否则系统显示「已安装该版本」
 - **WebView 请求外网**：浏览器侧 fetch 会被 CORS 挡，必须走 `Native.httpGet`
 - **`date` 输入**：用原生 `<input type="date">`，WebView 自带的深色 picker 需要 `color-scheme: dark`
+- **隐私脱敏**（2026-12-02）：`AGENTS.md §10` 定义出口规则（GitHub + OSS）。已处理：`build.ps1` 日志不再打印
+  keystore / JDK 绝对路径；`.gitignore` 补上 `*.keystore` / `.env*` / `secrets*` 等；评审清单新增 H 节。
+  历史 `4f20ab6` 已把评审报告里的 `<repo>` / `<toolchain>` 占位替换完成，`.orca-outbox/` 与 `out/` 未入库。
+  **未发现已提交的真实 API Key**；后续任何 Key 泄露先吊销再清历史。提交前跑 `AGENTS.md §10.6` 三条扫描。
 
 ## 11. 待办 / 未定
 
@@ -205,12 +194,10 @@ cp out/LilCount-0.38.apk <导出目录>/
 - **统计口径已改为「只算支出」**（日均 / 按日折线 / 花在哪占比）：旧口径把收入也算进分母，会让「日均支出」含工资、占比与构成条打架。超过纯换肤范围，记在这里备查
 - 年度总结从「每月 3 根柱」改成「12 柱同色 + 当月绿」（spec §8），收入/存钱只在 `存下 ¥x · 收入 ¥y` 文字里
 
-### 协作流程的前置（未完成）
+### 协作流程的前置（已定案）
 
-- **工具链与签名共享**：Windows 侧已解决（`build.ps1` 用本机 Android SDK + 仓库外共享 keystore，不依赖 `dl/`）。
-  **但 Linux/proot 侧仍未解决**：`dl/` 被 gitignore，新 worktree 里跑 `build.sh` 会缺 `aapt`/`android.jar`。
-  要么在 `orca.yaml` 加 setup hook 软链 `dl/`、拷同一份 keystore（见 `docs/agent/handoff-protocol.md §6`），
-  要么并行时让 worker 用 `build.ps1`（仅限 Windows worker）
+- **构建与签名**：只用 Windows 本机 `build.ps1` + 仓库外共享 keystore，已解决。项目没有 Linux 协作者，
+  `build.sh` / `setup.sh` / `dl/` 属历史遗留，不维护、不再列为待办，也不再讨论 proot/WSL。
 - `app.js` 未拆模块：2400 行单 IIFE，两个 worker 同时改必冲突。拆成 `icons/state/ledger/stats/fund` 后，并行才从「理论上可以」变成「实际不冲突」
 - `design/` 目前只有 README，第一个 feature 的 `spec.md` 尚未产出
 - 无自动化测试：只有 `node --check` 与 jsdom 半手工脚本，评审要自己跑验证

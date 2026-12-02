@@ -147,29 +147,14 @@ Codex 提交 `design/fund/spec.md` → `send --type handoff` 给 pi → pi 用 `
 
 ## 6. 前置条件
 
-多 worktree 想真能跑起来，靠两件事：
+多 worktree 能跑起来，只需两件事，且都已解决：
 
-1. **工具链**：`dl/` 被 gitignore。
-   - **Windows worker 已解决**：用 `build.ps1`（本机 Android SDK + JDK17），不读 `dl/`。
-   - **Linux/proot worker 未解决**：新 worktree 里没 `aapt`/`android.jar`，`build.sh` 直接失败。
-2. **签名**：keystore 被 gitignore，每个 worktree 会各生成一把 key → 同包名装不上第二份。
-   - **已解决**：统一用仓库外共享的 signing keystore（别名 `lilcount`）；
-     `build.ps1` 从 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取，`build.sh` 用 `KS=` 指过去。
+1. **构建**：一律用 `build.ps1`（Windows 本机 Android SDK + JDK17），不读 `dl/`。
+2. **签名**：统一用仓库外共享的 signing keystore（别名 `lilcount`），
+   `build.ps1` 从 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取，别拷进 worktree。
 
-推荐做法（在 `orca.yaml` 里设 workspace setup hook；工具链可软链，keystore 只通过环境变量指向仓库外）：
-
-```yaml
-# orca.yaml（待用户批准后落地）
-environmentRecipes: {}
-setup: |
-  ln -sfn <工具链目录> "$PWD/dl" 2>/dev/null || true
-  # 不要把 keystore 拷进 worktree；在构建会话里设置：
-  # export LILCOUNT_KEYSTORE=<共享 keystore 路径>
-  # export LILCOUNT_KS_PASS=<口令>
-```
-
-**仍然缺的那一块**：Linux/proot 侧的工具链软链（`orca.yaml` setup hook）。在它完成前，
-**构建型 worker 只在 Windows 本机开**，或只开 1 个 worker 串行做。
+项目**没有 Linux 协作者**：不存在 Linux/proot/WSL worker，也不需要 `orca.yaml` setup hook 或 `dl/` 软链。
+`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护、不验证；不为此开任务，也不再询问。
 
 ---
 

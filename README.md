@@ -13,9 +13,8 @@
 | `app/assets/app.js` | 全部前端逻辑（单个 IIFE） |
 | `app/src/com/orangefish/lilcount/` | 原生壳：MainActivity、桌面小组件 |
 | `app/res/` | 图标、widget 布局、shortcuts、主题 |
-| `build.sh` | 一条命令出签名 APK（Linux / 手机 proot） |
-| `build.ps1` | 同样一条命令出包，走 Windows 本机 Android SDK，不需要 `dl/` |
-| `setup.sh` | 恢复构建工具链（JDK + aapt + apksigner） |
+| `build.ps1` | 唯一构建入口：Windows 本机 Android SDK + JDK17，一条命令出签名 APK |
+| `build.sh` / `setup.sh` / `dl/` | 历史遗留，不维护、不验证；本项目没有 Linux 协作者 |
 | `tools/zipalign.py` | 自写的 4 字节对齐脚本 |
 | `PROJECT.md` | 详细工程说明、版本轨迹、踩坑记录 |
 | `AGENTS.md` | 协作规则入口：角色、禁令、并发模型、交接协议 |
@@ -24,9 +23,9 @@
 
 ## 构建
 
-两条等价链路，产物一样：`out/LilCount-<ver>.apk`。
+唯一构建路径，产物 `out/LilCount-<ver>.apk`。
 
-### A. Windows 本机（推荐，不依赖 `dl/`）
+### Windows 本机（唯一入口）
 
 直接用本机 Android SDK + JDK 17：
 
@@ -43,27 +42,15 @@ $env:LILCOUNT_KS_PASS  = "<keystore 口令>"
 - PATH 上的 `java` 可能是 Java 8（跑不了 `d8.jar`），脚本一律用 `$Jdk\bin\java.exe`。
 - platform 优先选与 `targetSdkVersion` 对应的那份，没有才退到最新并给警告（编译面高过 targetSdk 容易误用新 API）。
 
-### B. Linux / 手机 proot（`build.sh`）
-
-需要 JDK 17 + `aapt` + `apksigner`，并把 build-tools / platform 解压到：
-
-```
-dl/bt/android-14/      # build-tools 解压后
-dl/plat/android-34/    # platform 解压后，内含 android.jar
-```
-
-```bash
-./setup.sh                     # 首次或环境被重建后：apt 装 JDK / aapt / apksigner
-KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.38
-```
-
 ### 签名
 
 仓库内不保存 keystore。**多 worktree 并行时必须让所有工作区指向同一份仓库外 keystore**，
 否则每份各生成一把 key，同包名装不上第二份：
 
-```bash
-KS=/path/to/shared/release.keystore KSPASS='<keystore 口令>' ./build.sh LilCount 0.38
+```powershell
+$env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
+$env:LILCOUNT_KS_PASS  = "<keystore 口令>"
+.\build.ps1 -Version 0.38
 ```
 
 签名密钥和口令只从环境变量或命令行参数读取，仓库内不保存任何密钥文件。证书指纹

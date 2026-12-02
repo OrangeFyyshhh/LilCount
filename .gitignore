@@ -10,6 +10,22 @@ base.apk
 # 本地密钥（自行生成，不要提交）
 debug.keystore
 
+# 签名材料与凭据（规则见 AGENTS.md §10）
+*.keystore
+*.jks
+*.p12
+.env
+.env.*
+local.properties
+secrets*
+*.secret
+*.log
+ossutilconfig
+
+# 本机发布脚本（可能含绝对路径 / 口令）
+load-release-env.ps1
+release.ps1
+
 # 工具链下载包（400MB，按 README 自行获取）
 dl/
 

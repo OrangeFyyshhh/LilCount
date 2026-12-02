@@ -85,8 +85,9 @@ foreach ($t in @($Aapt, $ZipAlign, $D8Jar, $SignerJar, $AndroidJar, $Java, $Java
 }
 
 Write-Host "SDK      $($Bt.Name) / $($Plat.Name)"
-Write-Host "JDK      $Jdk"
-Write-Host "KEYSTORE $Keystore (alias $Alias)"
+# 日志会被贴进评审/交接消息；本机路径按 AGENTS.md §10 脱敏
+Write-Host "JDK      <jdk>"
+Write-Host "KEYSTORE <toolchain>\$(Split-Path -Leaf $Keystore) (alias $Alias)"
 Write-Host ""
 
 # ---------- 清理 ----------
@@ -197,4 +198,4 @@ Write-Host $pkg
 Write-Host $label
 
 Write-Host ""
-Write-Host "OK  $Apk  ($([math]::Round((Get-Item $Apk).Length / 1KB)) KB)"
+Write-Host "OK  <repo>\out\$(Split-Path -Leaf $Apk)  ($([math]::Round((Get-Item $Apk).Length / 1KB)) KB)"

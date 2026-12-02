@@ -2,6 +2,7 @@
 
 > **谁来这干活都先读这一份。** 细则在 `docs/agent/`；改代码前必读 §5 红线。
 > 项目是什么、版本轨迹、踩坑记录都在 `PROJECT.md`；构建命令在 `README.md`。
+> **推送到 GitHub / 阿里云 OSS 前，必读 §10 脱敏规则。**
 
 ---
 
@@ -34,6 +35,8 @@
    本机 Clash 混合端口就是 7890（用户级 `HTTP_PROXY` / `HTTPS_PROXY` 已经指向它），所以**只临时复用这两个变量，不新增第三个**（不要 `ALL_PROXY`、`GIT_PROXY`、`NO_PROXY` 之类的新名字）。
    子进程（`gh` / `git` / `npm` / `curl`）会继承 `$env:`，够用。
 
+9. **禁止把真实密钥写进任何会离开本机的载体**：仓库文件、提交、文档、spec/评审、Orca 消息、截图、构建日志、Release 说明、OSS 对象。本机“模型接入厂商的 API Key”属于用户私有信息，**任何形式都不许出现**（§10）。
+
 ---
 
 ## 3. 阶段流程与门禁
@@ -57,8 +60,8 @@
 - **契约先于代码**：派发前协调者必须把「文件所有权 / 接缝函数签名 / 谁写 wiring / 交回前自测什么」写进 dispatch 消息，worker 开工前先复述一遍。
 - **≥2 个 worker 就必须成文**：`docs/agent/split/YYYYMMDD-<feature>.md`（模板 `docs/agent/split/_template.md`）。没有这份文件 = 不许拆并行，只能串行。
 - 公共区**只有协调者能改**：`I` 图标表、`S` 状态、`save()`、`render*` 调度、`localStorage` 键。
-- 共享资源必须放在 worktree 之外：签名 keystore 用仓库外的共享路径（通过 `LILCOUNT_KEYSTORE` 传入），`dl/` 工具链被 gitignore。
-  **Windows worker 用 `build.ps1` 即可构建（不依赖 `dl/`）；Linux/proot worker 仍缺 `dl/`，未解决前不要在本机以外开构建型 worker。**
+- 共享资源必须放在 worktree 之外：签名 keystore 用仓库外的共享路径（通过 `LILCOUNT_KEYSTORE` 传入）。
+  **本工作区只有 Windows 本机 worker**，一律用 `build.ps1`（本机 SDK + JDK17，不读 `dl/`）；不开非 Windows worker，也不讨论或补 Linux、proot、WSL、`dl/` 工具链。
 
 **可以并行**（文件不重叠）：`res/**` ↔ `src/**/*.java`；`docs/**` / `design/**` 与代码；"新 HTML 块" + "独立 JS 函数"两段（先定接缝）。
 **必须串行**：`app.js` 内任意两处改动；`index.html` 结构与其对应 `app.js` 逻辑；`localStorage` schema 与迁移；Manifest / 版本号 / 构建脚本。
@@ -68,7 +71,7 @@
 ## 5. 工程红线（本项目特有）
 
 - **构建链路**：`aapt(资源) → javac → d8 → aapt package → 塞 classes.dex → zipalign → apksigner`。
-  两条脚本同序：本机用 `build.ps1`（本机 SDK + JDK17，不依赖 `dl/`），Linux/手机用 `build.sh`（需 `dl/bt`、`dl/plat`）。
+  **唯一构建入口是 `build.ps1`**（Windows 本机 SDK + JDK17，不依赖 `dl/`）。`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护、不验证，不作为交付或评审依据；不要为 Linux/proot 再开任务或提问。
   **签名 keystore 走绝对路径共享**（通过环境变量传入），别用仓库内的那份，否则每个 worktree 各生成一把 key。
 - **新增 `res/` 资源**必须先 `aapt package -m -J out/gen` 生成 `R.java` 再 `javac`，否则 `package R does not exist`。
 - **删 UI 元素要清引用**（0.16 栽过：删了元素仍被 `$("x")` 引用 → 整个 IIFE 中断白屏）。
@@ -76,7 +79,7 @@
 - **WebView 不能用 `file://`**（localStorage 失效、早期闪退），页面走 `https://appassets.local` + `shouldInterceptRequest`。
 - **外网请求必须走 `Native.httpGet`**，浏览器侧 `fetch` 会被 CORS 挡。
 - **本地数据键是 `lilcount.*`**，迁移函数 `migrateKey()` 从 `strangeluv.*` 搬；旧键不得删除。
-- **版本号写在 `app/AndroidManifest.xml`**，`./build.sh LilCount <ver>` 只决定文件名。
+- **版本号写在 `app/AndroidManifest.xml`**，`build.ps1 -Version <ver>` 只决定文件名。
 - 无 Gradle、无测试框架，验证靠 `node --check app.js` + `build.ps1`（会核包名/显示名）+ jsdom 脚本 + 真机。
 
 ---
@@ -104,7 +107,7 @@ $ORCA = "<Orca 安装目录>\resources\bin\orca.exe"
 | 路径 | 主人 |
 |---|---|
 | `app/assets/index.html`、`app/assets/app.js` | pi（同一时刻只有一个 pi 会话） |
-| `app/res/**`、`app/src/**`、`build.sh`、`setup.sh` | pi（可与 HTML/JS 并行，只要不重叠） |
+| `app/res/**`、`app/src/**`、`build.ps1` | pi（可与 HTML/JS 并行，只要不重叠；`build.sh` / `setup.sh` 已冻结） |
 | `design/**` | Codex 产出，pi 只读 |
 | `docs/**`、`AGENTS.md` | pi；协议类改动需用户点头 |
 | `PROJECT.md` | 每版收尾时由 pi 更新（版本轨迹 + 踩坑） |
@@ -138,4 +141,80 @@ Agent id：`pi`、`codex`、`hermes`（`orca agent installed` 可查）。
 
 ## 9. 待办
 
-`PROJECT.md §11` 是唯一的待办清单；`docs/agent/` 里提到的未完成前置（共享工具链与 keystore 的 setup hook）也记在那里。
+`PROJECT.md §11` 是唯一的待办清单。工具链/签名前置已按「仅 Windows 本机 worker」定案（见 §4、§5），不再作为待办；Linux/proot 相关问题不再提出。
+
+---
+
+## 10. 脱敏规则（隐私 / 密钥 / 本机信息）
+
+**默认原则：没被用户明确批准公开的，一律视为私有。** 拿不准就按私有处理，先问用户，不要“觉得没事就提交”。
+
+仓库有两处出口，规则同时生效：**GitHub**（源码、提交、Issue、Release、Actions 日志）与**阿里云 OSS**（APK、`update.json`）。OSS 只传构建产物，**任何情况下都不上传源码、日志、`.git`、keystore、`.orca-outbox/`**。
+
+### 10.1 绝不入库 / 绝不上传
+
+| 类别 | 具体项 |
+|---|---|
+| 模型与云厂商凭据 | 各家 LLM 的 API Key（OpenAI / Anthropic / DeepSeek / Moonshot / 智谱 / 通义 / MiniMax / 火山方舟 / SiliconFlow 等）、`apiKey` / `api_key` / `accessKey` / `secretKey` / `token` 的值、带 Key 的 `baseUrl`、`config.json` / `.env` 里的凭据块 |
+| 云账号凭据 | 阿里云 `AK` / `SK`（`LTAI…`）、OSS `ossutil` 配置、腾讯云 `SecretId` / `SecretKey`、AWS `AKIA…`、备案与实名信息 |
+| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）、`gh` 的 `hosts.yml`、SSH 私钥、`~/.git-credentials` |
+| 签名材料 | keystore 文件本体、口令、`LILCOUNT_KS_PASS` / `KSPASS` 的值、证书私钥 |
+| 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）、用户名、机器名、hostname、内网 IP、MAC 地址、ADB 设备序列号、剪贴板内容、浏览器 profile 路径 |
+| 个人身份 | 真实姓名、手机号、身份证、邮箱（GitHub noreply 除外）、住址、学校/单位、社交账号、照片、聊天记录 |
+| 用户数据 | 记账 JSON、基金持仓、导出备份、`lilcount.v1` 的真实内容、任何真实账单截图 |
+| 未公开计划 | 未发布版本的路线图、未公开的合作/报价、用户的私人备注 |
+
+### 10.2 允许出现的写法
+
+- 占位符：`<your-api-key>`、`<repo>`、`<toolchain>`、`<jdk>`、`/path/to/…`、`sk-****`（只露后 4 位）。
+- 公开可查的信息：包名 `com.orangefish.lilcount`、仓库地址 `github.com/OrangeFyyshhh/LilCount`、GitHub noreply 邮箱、版本号、依赖的公开接口域名。
+- 本机专属配置：只走**环境变量**（`LILCOUNT_KEYSTORE`、`LILCOUNT_KS_PASS` 等），文档里只写变量名和占位符，不写实际值。
+- 本机 Clash 的 `127.0.0.1:7890` 是既有约定，可写；**其它内网 IP、端口、主机名一律不写**。
+
+### 10.3 入口管控
+
+- `.gitignore` 必须覆盖：`*.keystore` / `*.jks` / `*.p12`、`*.env` / `.env.*`、`local.properties`、`*.log`、`secrets*` / `*.secret`、`ossutilconfig`（`.orca-outbox/`、`out/`、`dl/` 已有）。
+- 新增任何含凭据的本地文件，**先加 `.gitignore` 再用**；不要先建后补。
+- 示例/模板文件只放占位符（`example.env` 里写 `<your-api-key>`），不放真实值。
+- GitHub Actions 里的 AK/SK 只能放 **Actions Secrets**，不写进 `workflow.yml`，日志里不 `echo` 凭据。
+
+### 10.4 各环节的脱敏动作
+
+| 环节 | 动作 |
+|---|---|
+| 写 spec / 评审 / 文档 | 路径写 `<repo>` / `<toolchain>`；命令示例用占位符；不贴真实配置 |
+| 贴构建 / 测试输出 | 先抹掉 keystore 路径、用户名、设备序列号；`build.ps1` 的 `KEYSTORE <path>` 行必须替换为 `<toolchain>` |
+| Orca 消息正文 | 按公开标准写（会被转发和截图） |
+| 截图 | 不截含 Key、真实账单、通知栏、账号名的区域；截图前清通知栏 |
+| Release 说明 | 只写功能与升级注意事项，不写内部路径、账号、未公开计划 |
+| 发送给外部模型/工具 | 只发与任务相关的最小代码片段，不发整个 `.env`、`config`、`hosts.yml` |
+
+### 10.5 发现泄漏时（谁发现谁先停手）
+
+1. **立即停止推送/上传**，不要先“再推一次修好它”——历史里的 Key 依然是泄漏。
+2. 判断范围：`git log -S '<片段>' --all`、`git log --all -- '*.env' '*.keystore'`，确认是工作区、某次提交、还是整段历史。
+3. 私密信息（API Key / AK / 口令）**先去厂商后台吊销并轮换**，再谈清理；清理不能替代轮换。
+4. 未推送的：改工作区 + `git commit --amend` 或重建该提交；已推送的：需要用户同意后改写历史（`git filter-repo`）并强推，同时通知所有 clone。
+5. OSS 上的：删除对象并检查是否被 CDN / 浏览器缓存；`update.json` 里若含敏感字段，立即覆盖。
+6. 在 `PROJECT.md §10` 记一条踩坑（写“某类信息曾泄漏、已如何处置”，**不写密钥本身**），评审清单 G 项会核查。
+
+### 10.6 提交前自检（协调者在 `git commit` / `git push` 前跑）
+
+```powershell
+# 1) 本机绝对路径 / 用户名
+git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
+# 2) 常见密钥前缀
+git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|sk-proj-|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{12,}|xox[baprs]-)'
+# 3) 凭据字段被赋了真值（而不是占位符）
+git grep -n -I -E '(api[_-]?key|secret|token|passw(or)?d|口令|密钥)\s*[:=]\s*[\x22\x27][^<\x22\x27]{8,}'
+```
+
+三条都应无输出；有输出就逐条确认是不是占位符。**评审 G 项必须核对这一步的输出。**
+（命令按 PowerShell 可粘贴执行写成：引号用 `\x22\x27`，不要用 bash 的 `'"'"'` 拼接。）
+
+### 10.7 范围界定（已定案，不再询问）
+
+- **只查入库内容**。`.orca-outbox/`、`out/`、`dl/`、`design/**/shots/` 等被 gitignore 的本地文件不做脱敏、不做清理，也不为此提问。
+- **不清理历史提交**，除非用户明确要求；历史里的泄漏按 §10.5 先吊销轮换。
+- **项目没有 Linux 协作者**。不讨论 Linux / proot / WSL 构建，不补 `dl/` 工具链，不开非 Windows worker。
+- 以上定案写在 `AGENTS.md` 里，后续会话直接执行，不再向用户确认。

@@ -58,7 +58,7 @@
 ### F. 构建与版本
 - [ ] `AndroidManifest.xml` 的 `versionCode` / `versionName` 已按用户同意的方式递增
 - [ ] 新增 `res/` 资源后 `aapt package -m -J out/gen` 能生成 `R.java`（否则 javac 报 `package R does not exist`）
-- [ ] `build.sh LilCount <ver>` 能跑通，产物在 `out/`
+- [ ] `build.ps1 -Version <ver>` 能跑通，产物在 `out/`（唯一构建入口；`build.sh` / `dl/` 不验证）
 - [ ] `shortcuts.xml` 的 `targetPackage` / `targetClass` 与 `package` 一致
 
 ### G. 流程合规
@@ -67,6 +67,14 @@
 - [ ] worker 没有做 git 写操作；合并由协调者完成
 - [ ] **没有使用 subagent**（任何形式）
 - [ ] `PROJECT.md` 版本轨迹与坑点已更新（若本版有新增）
+
+### H. 脱敏（AGENTS.md §10）
+- [ ] 跑过 §10.6 的三条 `git grep`，输出为空或只剩占位符
+- [ ] 本版新增的文档 / 评审 / 消息正文里没有本机绝对路径、用户名、设备序列号
+- [ ] 没有新增密钥文件（`*.keystore` / `*.jks` / `.env` / `secrets*`）；`git status` 无此类未跟踪文件
+- [ ] 构建 / 测试日志贴进文档前，`KEYSTORE <path>` 一类行已替换为 `<toolchain>`
+- [ ] 截图不含通知栏、账号名、真实账单或 Key
+- [ ] 若本版涉及推送，确认只推源码到 GitHub，OSS 只传 APK 与 `update.json`
 
 ---
 
