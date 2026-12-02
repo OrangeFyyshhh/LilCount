@@ -58,6 +58,7 @@ public class UpdateManager {
         this.activity = activity;
         this.web = web;
         restorePending();
+        syncInstalled();   /* 冷启动即兑底：上次装的包在进程死掉前就装完的情况 */
     }
 
     /* ---------------- update.json ---------------- */
@@ -113,8 +114,10 @@ public class UpdateManager {
             return "__ERR__badjson";
         }
         if (!url.startsWith("https://") && !url.startsWith("http://")) return "__ERR__badurl";
-        /* sha256 缺失或非法一律拒绝，不进入下载、更不会进 ready（spec §3.5 / 评审第 2 条） */
+        /* sha256 缺失或非法一律拒绝，不进入下载、更不会进 ready（spec §3.5 / 评审第 2 条）；
+           versionCode 缺失也拒绝：兜底清理靠它与已装版本比对，落 0 会永远无法清（spec §3.4.1） */
         if (!isHex64(sha)) return "__ERR__nohash";
+        if (dlCode <= 0) return "__ERR__nover";
 
         Thread old = worker;
         cancel();                      // 同时只允许一个下载
@@ -279,9 +282,30 @@ public class UpdateManager {
         }
     }
 
-    /** 安装器回执（MainActivity.onActivityResult 转发）：完成才清，取消保留 */
+    /** 安装器回执（MainActivity.onActivityResult 转发）：完成才清，取消保留。
+        注意很多 ROM 对 ACTION_VIEW 安装器不回 RESULT_OK（回 CANCELED 或根本不回调），
+        真正的兜底在 onResume → syncInstalled()（spec §3.4.1 / S4 二次修复）。 */
     void onInstallResult(int resultCode) {
         if (resultCode == Activity.RESULT_OK) clearInstalled();
+    }
+
+    /** 兜底：不依赖安装器回执。回到前台时比对已装 versionCode 与待装记录，
+        已装 >= 待装即视为装完，清记录删包；否则（真取消）保留（spec §7.22）。 */
+    void syncInstalled() {
+        if (pendCode <= 0 || !"ready".equals(state)) return;
+        long installed = installedVersionCode();
+        if (installed >= pendCode) clearInstalled();
+    }
+
+    /** 当前已安装的 versionCode；异常按 0 处理（不误清） */
+    private long installedVersionCode() {
+        try {
+            PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) return pi.getLongVersionCode();
+            return pi.versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     /** 安装完成：清待安装记录、删 APK，回到 idle（spec §7.22） */
