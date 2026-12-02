@@ -3,6 +3,7 @@ package com.orangefish.lilcount;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -28,6 +29,7 @@ public class UpdateManager {
     private static final String DIR = "update";
     private static final String PREFS = "update";
     private static final String PENDING = "pending";
+    private static final String PENDING_V2 = "pending_v2";
     /** 进度回调上限：最多 200ms 一次（spec §3.4） */
     private static final long CALLBACK_GAP = 200;
 
@@ -42,6 +44,15 @@ public class UpdateManager {
     private volatile File target;
     private volatile Thread worker;
     private long lastCallback;
+    /** 待安装包自身版本（spec §3.4.1）：来自持久化记录 / 本次下载参数，绝不从文件名反推 */
+    private volatile long pendCode = 0;
+    private volatile String pendName = "";
+    /** 本次下载的包版本（startDownload 入参，落成 ready 时转正为 pend*） */
+    private volatile long dlCode = 0;
+    private volatile String dlName = "";
+
+    /** install() 的 startActivityForResult 请求码 */
+    static final int REQ_INSTALL = 4201;
 
     public UpdateManager(Activity activity, WebView web) {
         this.activity = activity;
@@ -96,12 +107,18 @@ public class UpdateManager {
             sha = o.optString("sha256", "").toLowerCase();
             name = o.optString("name", "");
             size = o.optLong("size", 0);
+            dlCode = o.optLong("versionCode", 0);
+            dlName = o.optString("versionName", "");
         } catch (Throwable t) {
             return "__ERR__badjson";
         }
         if (!url.startsWith("https://") && !url.startsWith("http://")) return "__ERR__badurl";
+        /* sha256 缺失或非法一律拒绝，不进入下载、更不会进 ready（spec §3.5 / 评审第 2 条） */
+        if (!isHex64(sha)) return "__ERR__nohash";
 
+        Thread old = worker;
         cancel();                      // 同时只允许一个下载
+        joinQuietly(old);              // 等旧线程退出，避免它还没停就清到新目标文件（评审第 7 条）
         File dir = dir();
         if (!dir.exists() && !dir.mkdirs()) return "__ERR__nodir";
         cleanup(null);                 // 上一次残留的半截文件
@@ -187,7 +204,10 @@ public class UpdateManager {
             }
             total = done;
             state = "ready";
-            prefs().edit().putString(PENDING, apk.getName()).apply();
+            pendCode = dlCode;
+            pendName = dlName;
+            prefs().edit().putString(PENDING,
+                    pendingJson(apk, dlCode, dlName, sha, done)).apply();
             notifyJs(true);
         } catch (Throwable t) {
             boolean noSpace = String.valueOf(t.getMessage()).toUpperCase().contains("ENOSPC")
@@ -211,7 +231,9 @@ public class UpdateManager {
 
     String downloadState() {
         return "{\"state\":\"" + state + "\",\"done\":" + done +
-                ",\"total\":" + total + ",\"err\":\"" + jsonEscape(err) + "\"}";
+                ",\"total\":" + total + ",\"err\":\"" + jsonEscape(err) + "\"" +
+                ",\"versionCode\":" + pendCode +
+                ",\"versionName\":\"" + jsonEscape(pendName) + "\"}";
     }
 
     /** 「取消下载」：删临时文件，回到可下载状态（spec §3.4） */
@@ -224,6 +246,8 @@ public class UpdateManager {
         target = null;
         if (f != null) delete(f);
         prefs().edit().remove(PENDING).apply();
+        pendCode = 0;
+        pendName = "";
         state = "idle";
         done = 0;
         total = 0;
@@ -245,12 +269,34 @@ public class UpdateManager {
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, "application/vnd.android.package-archive");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            activity.startActivity(i);
+            /* startActivityForResult 才拿得到安装器回执：RESULT_OK 才清记录删包，
+               用户取消（RESULT_CANCELED）保留记录，下次仍可安装（spec §3.4.1 / §7.22） */
+            activity.startActivityForResult(i, REQ_INSTALL);
             return "ok";
         } catch (Throwable t) {
             Log.e(TAG, "install", t);
             return "__ERR__" + t.getMessage();
         }
+    }
+
+    /** 安装器回执（MainActivity.onActivityResult 转发）：完成才清，取消保留 */
+    void onInstallResult(int resultCode) {
+        if (resultCode == Activity.RESULT_OK) clearInstalled();
+    }
+
+    /** 安装完成：清待安装记录、删 APK，回到 idle（spec §7.22） */
+    private void clearInstalled() {
+        File f = target;
+        target = null;
+        if (f != null) delete(f);
+        prefs().edit().remove(PENDING).apply();
+        pendCode = 0;
+        pendName = "";
+        state = "idle";
+        done = 0;
+        total = 0;
+        err = "";
+        notifyJs(true);
     }
 
     /** 打开「安装未知应用」的系统设置页 */
@@ -277,16 +323,42 @@ public class UpdateManager {
     /* ---------------- 内部 ---------------- */
 
     private void restorePending() {
-        String pending = prefs().getString(PENDING, "");
+        String rec = prefs().getString(PENDING_V2, "");
         File keep = null;
-        if (pending.length() > 0) {
-            File f = new File(dir(), pending);
-            if (f.exists() && f.length() > 0) {
-                keep = f;
-                target = f;
-                done = total = f.length();
-                state = "ready";
-            } else {
+        if (rec.length() > 0) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(rec);
+                String fn = o.optString("file", "");
+                long code = o.optLong("versionCode", 0);
+                String vname = o.optString("versionName", "");
+                if (fn.length() > 0) {
+                    File f = new File(dir(), fn);
+                    if (f.exists() && f.length() > 0) {
+                        /* 版本号只能来自这条记录；记录坏了就按无包处理，绝不从文件名反推 */
+                        if (code > 0 && vname.length() > 0) {
+                            keep = f;
+                            target = f;
+                            done = total = f.length();
+                            pendCode = code;
+                            pendName = vname;
+                            state = "ready";
+                        } else {
+                            prefs().edit().remove(PENDING_V2).apply();
+                        }
+                    } else {
+                        prefs().edit().remove(PENDING_V2).apply();
+                    }
+                } else {
+                    prefs().edit().remove(PENDING_V2).apply();
+                }
+            } catch (Throwable t) {
+                prefs().edit().remove(PENDING_V2).apply();
+            }
+        } else {
+            /* 旧版记录只存文件名、无版本：删包并清掉，避免拿错包安装 */
+            String legacy = prefs().getString(PENDING, "");
+            if (legacy.length() > 0) {
+                delete(new File(dir(), legacy));
                 prefs().edit().remove(PENDING).apply();
             }
         }
@@ -307,7 +379,7 @@ public class UpdateManager {
         state = "failed";
         err = why;
         done = 0;
-        prefs().edit().remove(PENDING).apply();
+        prefs().edit().remove(PENDING_V2).apply();
         notifyJs(true);
     }
 
@@ -341,6 +413,36 @@ public class UpdateManager {
             if (f != null && f.exists()) f.delete();
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 旧下载线程退出后再动目录（评审第 7 条的窄窗口） */
+    private static void joinQuietly(Thread t) {
+        if (t == null) return;
+        try {
+            t.join(2000);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 64 位十六进制（spec §3.5）；空串也算非法 */
+    private static boolean isHex64(String s) {
+        if (s == null || s.length() != 64) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) return false;
+        }
+        return true;
+    }
+
+    /** 待安装记录（spec §3.4.1）：六项一起落盘 */
+    private static String pendingJson(File apk, long code, String vname, String sha, long size) {
+        return "{\"file\":\"" + jsonEscape(apk.getName()) +
+                "\",\"versionCode\":" + code +
+                ",\"versionName\":\"" + jsonEscape(vname == null ? "" : vname) +
+                "\",\"sha256\":\"" + jsonEscape(sha == null ? "" : sha) +
+                "\",\"size\":" + size +
+                ",\"at\":" + System.currentTimeMillis() + "}";
     }
 
     private static String safeName(String name) {
