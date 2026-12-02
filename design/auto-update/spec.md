@@ -103,7 +103,8 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 ### 3.1 检查时机（严格按此，不得加定时器）
 
 - **只在冷启动检查一次**。App 进程活着（前台 / 后台）期间**不再检查**：不加 `setInterval`、不在 `onResume`、不在 `__resume` 里查更新。
-- 冷启动流程：Web 首屏渲染完成 → 调 `Native.checkUpdate(ossUrl)` → 拿到 JSON 后比对 → 有新版弹层。
+- 冷启动流程：Web 首屏渲染完成 → **让出一帧**（`setTimeout(…, 0)` 或 `requestAnimationFrame`）→ 调 `Native.checkUpdate(ossUrl)` → 拿到 JSON 后比对 → 有新版弹层。
+- **首次绘制之前不得发起任何网络请求**。`checkUpdate` 必须异步（原生线程 + 回调回推），JS 主线程不得被 DNS / 连接 / 读取阻塞；离线冷启动必须立即可交互。
 - 手动入口（「检查更新」行）不受上述限制，每次点击都查。
 - 请求失败静默：自动检查失败不弹任何东西、不写 `toast`。
 
@@ -124,15 +125,27 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 ### 3.4 下载
 
 - 点「下载并安装」→ `Native.startDownload(json)`，`json = {url, sha256, size, name}`。
+- `json` 还必须带 `versionCode` 与 `versionName`，原生要把它们与包一起持久化（见 §3.4.1）。
 - URL 取 `update.json` 的 `oss.url`；`oss.url` 缺失才退到 `github.url`。
 - 原生后台线程流式写入 `getFilesDir()/update/LilCount-<version>.apk`，边写边算 SHA-256。
 - 原生每 200ms 最多回调一次 `window.__updateProgress({state,done,total})`；网页只更新进度，不反推。
 - 网页每次重新打开弹层、或 `window.__resume()` 时调 `Native.downloadState()` 同步一次；**不用定时器轮询**。
 - 「取消下载」→ `Native.cancelDownload()`，删除临时文件，回到「可下载」状态。
 
+#### 3.4.1 待安装包元数据（必须与文件一起落地）
+
+原生持久化一条待安装记录，至少含 `file`、`versionCode`、`versionName`、`sha256`、`size`、`at` 六项。
+
+- 只存文件名不够。恢复待安装包时，版本号必须来自**这条记录**，不得从文件名反推，更不得拿远端 `update.json` 冒充。
+- `downloadState()` 必须把 `versionCode` / `versionName` 一并回推；`idle` 与 `downloading` 阶段可以为 `0` / 空串。
+- **界面一律以包自身版本为准**：标题、`#updateHint` 的「待安装」都用包版本。
+- 远端版本高于待安装包时，不得让用户误以为在装新版：主按钮文案必须写明「先装已下载的 <包 versionName>」，或提示已下载的是旧包。
+- 安装器成功拉起后，原生清空待安装记录并删除该 APK；用户取消系统安装时保留记录，下次仍可安装。
+
 ### 3.5 校验与安装
 
 - 下载完成 → 原生比对 SHA-256 与小写化后的 `sha256`；不一致 → 删除文件，状态 `failed`，`#updError` 显示 `安装包校验失败，请重试`。
+- **`sha256` 缺失或不是 64 位十六进制时一律拒绝**：前端 `parseUpdateJson` 直接判失败，原生 `startDownload` 返回 `__ERR__nohash`；不得进入下载，更不得进入 `ready`。
 - 校验通过 → 自动调 `Native.installApk()` 拉起系统安装器（用户已明确点过「下载并安装」）。
 - 未开启「安装未知应用」→ 返回 `need_permission`，弹层显示 `需要允许安装应用`，主按钮变 `去开启`，点击调 `Native.openInstallPermission()`。
 - 用户从设置页返回后，`__resume` 重新同步状态，主按钮变回 `安装`。
@@ -244,6 +257,10 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 18. `node --check app/assets/app.js` 退出码 0；`build.ps1` 出包成功，包名仍为 `com.orangefish.lilcount`。
 19. 未新增任何 `uses-permission`；`git diff` 中 `AndroidManifest.xml` 只有 `<provider>` 一处新增。
 20. 更新说明含 HTML 片段时按纯文本显示，不执行、不注入。
+21. 已有 0.39 待安装包、远端为 0.40 时：标题同时出现两个版本号，主按钮为「安装已下载的 0.39」；点击安装的是 0.39，不得出现「发现新版本 0.40」配「安装」的组合。
+22. 安装器成功拉起后，`downloadState()` 回到 `idle`，`filesDir/update/` 下不再有该 APK；用户取消安装则包与记录都保留。
+23. `update.json` 缺少 `sha256`、长度不足 64 或含非十六进制字符时，不进入 `downloading`，也不出现「安装」按钮。
+24. 断网冷启动：首屏出现后 1 秒内点击 tab 与「记一笔」均有响应；更新检查不得阻塞主线程，超时后静默失败。
 
 ## 8. 影响面
 
@@ -297,13 +314,15 @@ window.__updateProgress = function (json) {}
 | `checkUpdate(String url)` | `update.json` 地址 | 原文；失败 `__ERR__<原因>` |
 | `appVersion()` | — | `versionName`，如 `0.38` |
 | `appVersionCode()` | — | `versionCode` 整数 |
-| `startDownload(String json)` | `{url,sha256,size,name}` | `ok` / `__ERR__<原因>` |
-| `downloadState()` | — | `{state,done,total,err}` JSON |
+| `startDownload(String json)` | `{url,sha256,size,name,versionCode,versionName}` | `ok` / `__ERR__nohash` / `__ERR__<原因>` |
+| `downloadState()` | — | `{state,done,total,err,versionCode,versionName}` JSON |
 | `cancelDownload()` | — | `ok` |
 | `installApk()` | — | `ok` / `need_permission` / `__ERR__<原因>` |
 | `openInstallPermission()` | — | `ok` |
 
 `state` 只能是：`idle | downloading | verifying | ready | failed`。
+
+`versionCode` / `versionName` 来自 §3.4.1 的待安装记录，非 `ready` 时允许为 `0` / 空串。
 
 `checkUpdate` 独立实现，**不复用 `httpGet`**（后者的 `Referer` 写死了东财）。
 
