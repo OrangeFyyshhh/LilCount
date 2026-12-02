@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        /* 兑底：ACTION_VIEW 安装器在很多 ROM 上不回 RESULT_OK，甚至不回调；
+           回到前台时用已装 versionCode 对比待装记录，装完就地清（不阻塞、无网络） */
+        if (updater != null) updater.syncInstalled();
         if (web != null) {
             web.postDelayed(new Runnable() {
                 public void run() {
