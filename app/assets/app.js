@@ -1753,8 +1753,15 @@
     done: 0,
     total: 0,
     err: "",
-    installTried: false
+    installTried: false,
+    pendingCode: 0,  /* 待安装包自身版本（spec §3.4.1）：来自原生持久化记录 */
+    pendingName: "",
+    installError: "",/* installApk __ERR__ 的提示（评审第 5 条），不静默 */
+    checked: false,  /* 进程内已查过一次：冷启动只查一次（spec §3.1） */
+    checking: false  /* 异步检查进行中（防重入，也是「只查一次」的一部分） */
   };
+
+  var HEX64_RE = /^[0-9a-f]{64}$/;
 
   function updateIgnoredRecord() {
     try {
@@ -1782,6 +1789,8 @@
     var ossUrl = o.oss && typeof o.oss.url === "string" ? o.oss.url : "";
     var githubUrl = o.github && typeof o.github.url === "string" ? o.github.url : "";
     if (!ossUrl && !githubUrl) return null;
+    /* sha256 必须是 64 位十六进制，缺失一律按失败处理（spec §3.5 / 评审第 2 条） */
+    if (typeof o.sha256 !== "string" || !HEX64_RE.test(o.sha256.toLowerCase())) return null;
     var notes = [];
     if (Array.isArray(o.notes)) {
       o.notes.forEach(function (x) { if (typeof x === "string" && x) notes.push(x); });
@@ -1792,7 +1801,7 @@
       date: typeof o.date === "string" ? o.date : "",
       size: Number(o.size) > 0 ? Number(o.size) : 0,
       notes: notes,
-      sha256: typeof o.sha256 === "string" ? o.sha256.toLowerCase() : "",
+      sha256: o.sha256.toLowerCase(),
       ossUrl: ossUrl,
       githubUrl: githubUrl
     };
@@ -1808,14 +1817,15 @@
     return isFinite(c) && c > 0 ? c : 0;
   }
 
-  /* 「我的」底部版本行 + 「检查更新」行副标题 */
+  /* 「我的」底部版本行 + 「检查更新」行副标题。
+     有已下载待安装包时以包自身版本为准（spec §3.4.1，不拿远端冒充）。 */
   function paintVersionHints() {
     var v = localVersionName();
     var vh = $("versionHint");
     if (vh) vh.textContent = "LilCount" + (v ? " " + v : "") + " · 记账";
     var uh = $("updateHint");
     if (!uh) return;
-    if (upd.state === "ready" && upd.info) uh.textContent = "待安装 " + upd.info.versionName;
+    if (upd.state === "ready" && upd.pendingName) uh.textContent = "待安装 " + upd.pendingName;
     else uh.textContent = "当前" + (v ? " " + v : "");
   }
 
@@ -1826,9 +1836,13 @@
 
   function updErrText() {
     if (upd.state === "need_permission") return "需要允许安装应用";
-    if (upd.state !== "failed") return "";
+    if (upd.state !== "failed") {
+      /* installApk 返回 __ERR__ 时的提示（评审第 5 条）：贴在错误行，不静默 */
+      return upd.installError ? "无法打开安装器（" + upd.installError + "）" : "";
+    }
     if (upd.err === "sha") return "安装包校验失败，请重试";
     if (upd.err === "nospace") return "手机空间不足，清理后再试";
+    if (upd.err === "nohash") return "安装包校验失败，请重试";
     return "下载失败，请换一个来源重试";
   }
 
@@ -1838,23 +1852,41 @@
     return upd.info.ossUrl || upd.info.githubUrl;
   }
 
-  /* 依据 upd.state 刷新弹层（结构固定，只换文案 / 显隐） */
+  /* 依据 upd.state 刷新弹层（结构固定，只换文案 / 显隐）。
+     有待安装包时标题 / 主按钮以包版本为准（spec §7.21）；无 info 时也渲染 pending。 */
   function renderUpdate() {
+    if (!$("sheetUpdate")) return;
     var info = upd.info;
-    if (!info || !$("sheetUpdate")) return;
+    /* 待安装包与远端版本不同（或无远端信息）时才走 pending 渲染；
+       同版（正常下载→ready）保持 §3.6 的「发现新版本 + 安装」 */
+    var hasPending = upd.state === "ready" && upd.pendingCode > 0 && upd.pendingName &&
+      (!info || info.versionCode !== upd.pendingCode);
+    var hasUpdate = !!info;
+    if (!hasUpdate && !hasPending) return;
 
-    $("updTitle").textContent = "发现新版本 " + info.versionName;
-    $("updSub").textContent = fmtSize(info.size) + (info.date ? " · " + info.date : "");
-
-    /* 更新说明：逐行文本，禁止 innerHTML 直插（spec §3.7） */
-    var notes = $("updNotes");
-    notes.innerHTML = "";
-    info.notes.forEach(function (line) {
-      var div = document.createElement("div");
-      div.textContent = line;
-      notes.appendChild(div);
-    });
-    notes.hidden = info.notes.length === 0;
+    if (hasPending) {
+      var remoteName = hasUpdate ? info.versionName : "";
+      $("updTitle").textContent = remoteName && remoteName !== upd.pendingName
+        ? "已下载 " + upd.pendingName + " · 可更新到 " + remoteName
+        : "已下载 " + upd.pendingName + " · 可安装";
+      var pendSize = upd.total > 0 ? upd.total : (info ? info.size : 0);
+      $("updSub").textContent = fmtSize(pendSize) + (info && info.date ? " · " + info.date : "");
+      var pn = $("updNotes");
+      pn.innerHTML = "";
+      pn.hidden = true;
+    } else {
+      $("updTitle").textContent = "发现新版本 " + info.versionName;
+      $("updSub").textContent = fmtSize(info.size) + (info.date ? " · " + info.date : "");
+      /* 更新说明：逐行文本，禁止 innerHTML 直插（spec §3.7） */
+      var notes = $("updNotes");
+      notes.innerHTML = "";
+      info.notes.forEach(function (line) {
+        var div = document.createElement("div");
+        div.textContent = line;
+        notes.appendChild(div);
+      });
+      notes.hidden = info.notes.length === 0;
+    }
 
     var showProgress = upd.state === "downloading" || upd.state === "verifying" || upd.state === "ready";
     var pct = upd.total > 0 ? Math.round(upd.done / upd.total * 100) : 0;
@@ -1882,7 +1914,12 @@
       primary.disabled = true;
       secondary.textContent = updSecondaryLabel();
     } else if (upd.state === "ready") {
-      primary.textContent = "安装";
+      /* 待安装包版本与远端不同：主按钮写明先装哪个，避免误装（spec §7.21） */
+      if (hasPending) {
+        primary.textContent = "安装已下载的 " + upd.pendingName;
+      } else {
+        primary.textContent = "安装";
+      }
       secondary.textContent = updSecondaryLabel();
     } else if (upd.state === "need_permission") {
       primary.textContent = "去开启";
@@ -1898,15 +1935,52 @@
   }
 
   /* 冷启动 / 手动检查共用。manual=true 时失败与「已是最新」才 toast（spec §3.1）；
-     quiet=true 时只记录结果不弹层（快捷方式「记一笔」启动）。 */
+     quiet=true 时只记录结果不弹层（快捷方式「记一笔」启动）。
+     异步：Native.checkUpdate 立即返回 __ASYNC__，结果经 __updateCheck 回推
+     （评审第 3 条：JS 主线程不得被 HTTP 阻塞）。 */
   function checkUpdate(manual, quiet) {
-    var info = parseUpdateJson(nativeCall("checkUpdate", UPDATE_JSON_URL));
+    if (upd.checking) return false;
+    upd.checking = true;
+    upd.pendingManual = !!manual;
+    upd.pendingQuiet = !!quiet;
+    var r = nativeCall("checkUpdate", UPDATE_JSON_URL);
+    if (r != null && String(r).indexOf("__ASYNC__") === 0) return true;   /* 结果稍后回推 */
+    upd.checking = false;
+    return settleCheck(r, manual, quiet);
+  }
+
+  /* 原生线程 HTTP 完成后回推（MainActivity → window.__updateCheck） */
+  window.__updateCheck = function (raw) {
+    upd.checking = false;
+    var manual = !!upd.pendingManual, quiet = !!upd.pendingQuiet;
+    upd.pendingManual = false;
+    upd.pendingQuiet = false;
+    settleCheck(raw, manual, quiet);
+  };
+
+  /* 检查结果落地；手动检查失败且有待安装包时，让包仍可从界面打开（评审第 4 条） */
+  function settleCheck(raw, manual, quiet) {
+    var opened = applyUpdateJson(raw, manual, quiet);
+    if (!opened && manual && upd.state === "ready" && upd.pendingCode > 0 && !upd.info) {
+      renderUpdate();
+      openSheet("sheetUpdate");
+      return true;
+    }
+    return opened;
+  }
+
+  /* update.json 原文 → 比对版本 → 弹层。真值 = 弹了层。 */
+  function applyUpdateJson(raw, manual, quiet) {
+    upd.checked = true;
+    var info = parseUpdateJson(raw);
     if (!info) {
       if (manual) toast("检查失败，稍后再试");
+      paintVersionHints();
       return false;
     }
     if (!(info.versionCode > localVersionCode())) {
       if (manual) toast("已是最新版本");
+      paintVersionHints();
       return false;
     }
     upd.info = info;
@@ -1932,17 +2006,28 @@
 
   function beginDownload(url, sha256, size) {
     if (!upd.info || !url) return;
+    /* sha256 不合法直接拒绝，不发下载指令（spec §3.5 / §7.23） */
+    if (!HEX64_RE.test(String(sha256 || "").toLowerCase())) {
+      upd.state = "failed";
+      upd.err = "nohash";
+      renderUpdate();
+      paintVersionHints();
+      return;
+    }
     upd.state = "downloading";
     upd.done = 0;
     upd.total = Number(size) > 0 ? Number(size) : 0;
     upd.err = "";
     upd.installTried = false;
+    upd.installError = "";
     renderUpdate();
     var r = nativeCall("startDownload", JSON.stringify({
       url: url,
-      sha256: sha256 || "",
+      sha256: String(sha256).toLowerCase(),
       size: upd.total,
-      name: upd.info.versionName
+      name: upd.info.versionName,
+      versionCode: upd.info.versionCode,
+      versionName: upd.info.versionName
     }));
     var s = r == null ? "" : String(r);
     if (!s || s.indexOf("__ERR__") === 0) {
@@ -1959,19 +2044,26 @@
     upd.done = 0;
     upd.err = "";
     upd.installTried = false;
+    upd.installError = "";
     renderUpdate();
     paintVersionHints();
   }
 
-  /* 安装：need_permission 引导去设置，回来由 __resume → syncUpdateState 恢复「安装」 */
+  /* 安装：need_permission 引导去设置，回来由 __resume → syncUpdateState 恢复「安装」。
+     __ERR__* 不再静默：写 #updError 一次（评审第 5 条）。 */
   function doInstall() {
     var r = nativeCall("installApk");
     var s = r == null ? "" : String(r);
     if (s === "need_permission") {
       upd.state = "need_permission";
-    } else {
-      /* ok 或安装器拉不起来：都停在可安装状态，用户可再点一次（spec §3.5） */
+    } else if (s.indexOf("__ERR__") === 0) {
       upd.state = "ready";
+      upd.installError = s.replace("__ERR__", "") || "install";
+      try { toast("无法打开安装器"); } catch (e) {}
+    } else {
+      /* ok：安装器已拉起，装完由 onActivityResult 清记录；取消则保留（spec §3.4.1） */
+      upd.state = "ready";
+      upd.installError = "";
     }
     renderUpdate();
     paintVersionHints();
@@ -1998,9 +2090,24 @@
     toast("已恢复提醒");
   }
 
-  /* 原生状态 → 界面。state 只能是 idle|downloading|verifying|ready|failed */
+  /* 原生状态 → 界面。state 只能是 idle|downloading|verifying|ready|failed。
+     versionCode / versionName 来自待安装记录（spec §3.4.1），ready 时必须有值 */
   function applyNativeState(st) {
     var name = String(st.state || "");
+    /* idle：待安装记录已被原生清掉（装完或取消），界面同步回可检查态（spec §7.22） */
+    if (name === "idle") {
+      upd.state = "idle";
+      upd.done = 0;
+      upd.total = 0;
+      upd.err = "";
+      upd.installError = "";
+      upd.installTried = false;
+      upd.pendingCode = 0;
+      upd.pendingName = "";
+      renderUpdate();
+      paintVersionHints();
+      return;
+    }
     if (name !== "downloading" && name !== "verifying" && name !== "ready" && name !== "failed") return;
     if (Number(st.total) > 0) upd.total = Number(st.total);
     var done = Number(st.done) || 0;
@@ -2008,17 +2115,28 @@
     upd.done = name === "downloading" ? Math.max(upd.done, done) : done;
     if (name === "ready") upd.done = upd.total || upd.done;
     upd.err = name === "failed" ? String(st.err || "network") : "";
+    /* 包自身版本：只有原生给的正记录才采信，绝不拿远端冒充 */
+    var sc = Number(st.versionCode) || 0;
+    var sn = String(st.versionName || "");
+    if (sc > 0 && sn) {
+      upd.pendingCode = sc;
+      upd.pendingName = sn;
+    } else if (name === "ready") {
+      upd.pendingCode = 0;
+      upd.pendingName = "";
+    }
     renderUpdate();
     paintVersionHints();
   }
 
-  /* 只同步下载/安装状态，不查更新；重新打开弹层与 __resume 各调一次，不用定时器 */
+  /* 只同步下载/安装状态，不查更新；重新打开弹层与 __resume 各调一次，不用定时器。
+     待安装包存在时即使 upd.info 为空也要让弹层可达（评审第 4 条）。 */
   function syncUpdateState() {
     var raw = nativeCall("downloadState");
     if (raw == null || String(raw).indexOf("__ERR__") === 0) return;
     var st;
     try { st = JSON.parse(String(raw)); } catch (e) { return; }
-    if (!st || !st.state || st.state === "idle") return;
+    if (!st || !st.state) return;
     applyNativeState(st);
   }
 
@@ -2028,7 +2146,7 @@
       if (!st || !st.state) return;
       applyNativeState(st);
       /* 校验通过自动拉起系统安装器（用户已明确点过「下载并安装」） */
-      if (upd.state === "ready" && !upd.installTried) {
+      if (upd.state === "ready" && !upd.installTried && upd.pendingCode > 0) {
         upd.installTried = true;
         doInstall();
       }
@@ -2038,10 +2156,18 @@
   function bindUpdate() {
     $("rowUpdate").addEventListener("click", function () {
       haptic(6); audio.key();
-      checkUpdate(true);
+      /* 先同步一次待安装状态：手动检查失败时也要能从行里到达已下好的包 */
+      syncUpdateState();
+      var pend = upd.state === "ready" && upd.pendingCode > 0 && !upd.info;
+      var opened = checkUpdate(true);
+      if (!opened && pend) {
+        renderUpdate();
+        openSheet("sheetUpdate");
+      }
     });
     $("updPrimary").addEventListener("click", function () {
-      if (!upd.info) return;
+      /* ready 态安装的是已下好的包，不依赖远端 update.json（评审第 4 条） */
+      if (!upd.info && !(upd.state === "ready" && upd.pendingCode > 0)) return;
       haptic(6); audio.key();
       if (upd.state === "ready") { doInstall(); return; }
       if (upd.state === "need_permission") { nativeCall("openInstallPermission"); return; }
@@ -2060,13 +2186,18 @@
     $("updClose").addEventListener("click", dismiss);
   }
 
-  /* 冷启动只查一次；快捷方式「记一笔」启动（open=ledger）不自动弹，结果只记录 */
+  /* 冷启动只查一次；快捷方式「记一笔」启动（open=ledger）不自动弹，结果只记录。
+     让出一帧再发请求，首屏绘制前不碰网络；检查本身异步（spec §3.1 / 评审第 3 条）。 */
   function coldStartUpdateCheck() {
-    var quiet = false;
-    try {
-      quiet = /[?&]open=ledger/.test(String(window.location.search || ""));
-    } catch (e) {}
-    checkUpdate(false, quiet);
+    if (upd.checked || upd.checking) return;   /* 整个进程只查一次 */
+    setTimeout(function () {
+      if (upd.checked || upd.checking) return;
+      var quiet = false;
+      try {
+        quiet = /[?&]open=ledger/.test(String(window.location.search || ""));
+      } catch (e) {}
+      checkUpdate(false, quiet);
+    }, 0);
   }
 
   /* ---------------- 启动 ---------------- */
@@ -2081,6 +2212,7 @@
   renderFundPage();
   resetView();
   bindUpdate();
+  syncUpdateState();   /* 已下好待装的包：离线 / 无新版时也能从界面到达（评审第 4 条） */
   paintVersionHints();
   coldStartUpdateCheck();
 })();

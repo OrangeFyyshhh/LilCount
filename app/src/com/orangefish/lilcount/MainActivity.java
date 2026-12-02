@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private boolean pendingLedger = false;
     private UpdateManager updater;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -73,6 +74,15 @@ public class MainActivity extends Activity {
                     web.evaluateJavascript("window.__resume && window.__resume()", null);
                 }
             }, 120);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        /* 安装器回执：装完清待安装记录，用户取消则保留（spec §3.4.1） */
+        if (requestCode == UpdateManager.REQ_INSTALL && updater != null) {
+            updater.onInstallResult(resultCode);
         }
     }
 
@@ -278,8 +288,28 @@ public class MainActivity extends Activity {
         /* ---------------- 应用内更新（spec §8.3，签名固定） ---------------- */
 
         @JavascriptInterface
-        public String checkUpdate(String url) {
-            return UpdateManager.fetchJson(url);
+        public String checkUpdate(final String url) {
+            /* 异步：HTTP 在原生线程跑，结果经 __updateCheck 回推，
+               JS 主线程不被 DNS / 连接 / 读取阻塞（spec §3.1 / 评审第 3 条）。
+               保留同步返回值作兼容：本轮仍为 __ASYNC__。 */
+            Thread t = new Thread(new Runnable() {
+                public void run() {
+                    final String result = UpdateManager.fetchJson(url);
+                    mainHandler.post(new Runnable() {
+                        public void run() {
+                            try {
+                                web.evaluateJavascript(
+                                        "window.__updateCheck && window.__updateCheck(" +
+                                                org.json.JSONObject.quote(result) + ")", null);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+                }
+            }, "lilcount-updatecheck");
+            t.setDaemon(true);
+            t.start();
+            return "__ASYNC__";
         }
 
         @JavascriptInterface
@@ -311,7 +341,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String downloadState() {
             return updater == null
-                    ? "{\"state\":\"idle\",\"done\":0,\"total\":0,\"err\":\"\"}"
+                    ? "{\"state\":\"idle\",\"done\":0,\"total\":0,\"err\":\"\",\"versionCode\":0,\"versionName\":\"\"}"
                     : updater.downloadState();
         }
 
