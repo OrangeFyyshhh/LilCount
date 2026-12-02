@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LilCount · 自动更新 spec 稿</title>
+<style>
+:root{
+  --bg:#F7F4EE;--bg-elev:#F7F4EE;--bg-elev2:#EFEBE3;--bg-elev3:#E6E1D6;
+  --label:#1C1B18;--label2:#5C574E;--label3:#9A9488;
+  --sep:rgba(28,27,24,.14);--hairline:rgba(28,27,24,.08);
+  --blue:#2F5D50;--pink:#A8492F;
+  --serif:"Songti SC","Noto Serif CJK SC",serif;
+  --sans:-apple-system,"PingFang SC","Noto Sans SC",sans-serif;
+}
+html[data-scheme="dark"]{
+  --bg:#15140F;--bg-elev:#15140F;--bg-elev2:#1E1C16;--bg-elev3:#26231B;
+  --label:#F2EDE1;--label2:#BDB6A6;--label3:#847D6F;
+  --sep:rgba(242,237,225,.15);--hairline:rgba(242,237,225,.08);
+  --blue:#7FB59C;--pink:#C8714F;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#8a8578;font-family:var(--sans);color:var(--label);padding:28px}
+.toolbar{max-width:1180px;margin:0 auto 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+  font-size:13px;color:#fff}
+.toolbar button{font:inherit;padding:6px 14px;border:1px solid rgba(255,255,255,.5);background:none;
+  color:#fff;cursor:pointer}
+.toolbar button.on{background:#fff;color:#1C1B18}
+.grid{max-width:1180px;margin:0 auto;display:grid;gap:26px;grid-template-columns:repeat(auto-fit,minmax(390px,1fr))}
+.cap{font-size:12px;color:#fff;margin:0 0 8px;letter-spacing:.04em}
+.phone{width:390px;height:844px;background:var(--bg);position:relative;overflow:hidden;
+  border:1px solid rgba(0,0,0,.25)}
+.phone.small{width:360px;height:800px}
+.status{height:28px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 20px;font-size:11px;color:var(--label3)}
+.large-title{font-family:var(--serif);font-size:30px;font-weight:600;padding:8px 20px 14px}
+.section-title{font-size:11px;letter-spacing:.12em;color:var(--label3);padding:16px 20px 8px}
+.list{list-style:none;margin:0;padding:0 20px}
+.row{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--sep)}
+.row .ico{width:24px;height:24px;display:grid;place-items:center;color:var(--label)}
+.row .ico svg{width:22px;height:22px}
+.txt{flex:1;min-width:0}
+.t1{font-size:15px}
+.t2{font-size:12px;color:var(--label3);margin-top:2px}
+.chev{color:var(--label3);font-size:18px}
+.hint{font-size:11px;color:var(--label3);margin:14px 20px 0;line-height:1.6;text-align:center}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:60px;display:flex;justify-content:space-around;
+  align-items:center;border-top:1px solid var(--sep);background:var(--bg);font-size:10px;color:var(--label3)}
+.tab.on{color:var(--label)}
+
+.backdrop{position:absolute;inset:0;background:rgba(28,27,24,.36)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg);padding:10px 20px calc(60px + 20px);
+  max-height:88%;overflow:auto}
+.grabber{width:36px;height:4px;background:var(--sep);margin:0 auto 14px}
+.sheet h2{font-family:var(--serif);font-size:22px;font-weight:600;margin:2px 0 2px}
+.sheet .sub{font-size:11px;color:var(--label3);margin:0 0 14px;letter-spacing:.04em}
+.upd-notes{background:var(--bg-elev2);padding:12px 14px;font-size:13px;line-height:1.6;
+  color:var(--label2);max-height:132px;overflow-y:auto}
+.upd-notes div+div{margin-top:6px}
+.upd-progress{margin-top:16px}
+.upd-track{height:4px;background:var(--sep);overflow:hidden}
+#updBar{display:block;height:100%;width:0;background:var(--blue);transition:width .2s linear}
+.upd-meta{display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--label3);
+  font-variant-numeric:tabular-nums}
+.upd-error{font-size:12px;color:var(--pink);margin:10px 0 0;line-height:1.5}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;height:48px;margin-top:12px;
+  font-size:15px;font-weight:500;letter-spacing:.02em;border-radius:0;border:0}
+.btn-primary{background:var(--blue);color:var(--bg)}
+.btn-secondary{background:transparent;border:1px solid var(--sep);color:var(--label)}
+.btn-ghost{background:var(--bg-elev2);color:var(--label)}
+.btn[disabled]{opacity:.4}
+.spacer{height:8px}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <span>LilCount · 自动更新 spec 稿</span>
+  <button id="tLight" class="on">浅色</button>
+  <button id="tDark">深色</button>
+  <span style="opacity:.7">共 7 屏 · 390×844（第 7 屏 360×800）</span>
+</div>
+
+<div class="grid">
+
+  <section>
+    <p class="cap">01 · 我的 → 检查更新（available）</p>
+    <div class="phone small" style="width:390px;height:844px">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="section-title">数据</div>
+      <ul class="list">
+        <li class="row"><span class="ico"></span><div class="txt"><div class="t1">导出备份</div></div><span class="chev">›</span></li>
+        <li class="row"><span class="ico"></span><div class="txt"><div class="t1">导入备份</div></div><span class="chev">›</span></li>
+      </ul>
+      <div class="section-title">关于</div>
+      <ul class="list">
+        <li class="row" style="border-bottom:0">
+          <span class="ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg>
+          </span>
+          <div class="txt"><div class="t1">检查更新</div><div class="t2">当前 0.38</div></div>
+          <span class="chev">›</span>
+        </li>
+      </ul>
+      <p class="hint">数据只存在这台手机上。换手机前记得导出。</p>
+      <p class="hint" style="margin-top:18px">LilCount 0.38 · 记账</p>
+      <div class="tabbar">
+        <span class="tab">账本</span><span class="tab">统计</span><span class="tab">基金</span><span class="tab on">我的</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="cap">02 · 发现新版本（available，自动弹出）</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="backdrop"></div>
+      <div class="sheet">
+        <div class="grabber"></div>
+        <h2>发现新版本 0.39</h2>
+        <p class="sub">240 KB · 2026-12-05</p>
+        <div class="upd-notes">
+          <div>新增：启动时自动检查更新</div>
+          <div>新增：应用内下载与安装，不再跳浏览器</div>
+          <div>修复：周视图翻页在月末的边界问题</div>
+          <div>优化：基金估值离线缓存的过期提示</div>
+        </div>
+        <button class="btn btn-primary">下载并安装</button>
+        <button class="btn btn-secondary">本版本不再提醒</button>
+        <button class="btn btn-ghost">稍后</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="cap">03 · 下载中（downloading）</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="backdrop"></div>
+      <div class="sheet">
+        <div class="grabber"></div>
+        <h2>发现新版本 0.39</h2>
+        <p class="sub">240 KB · 2026-12-05</p>
+        <div class="upd-notes">
+          <div>新增：启动时自动检查更新</div>
+          <div>新增：应用内下载与安装，不再跳浏览器</div>
+        </div>
+        <div class="upd-progress">
+          <div class="upd-track"><i id="updBar" style="width:46%"></i></div>
+          <div class="upd-meta"><span>46%</span><span>110 KB / 240 KB</span></div>
+        </div>
+        <button class="btn btn-primary" disabled>正在下载 46%</button>
+        <button class="btn btn-secondary">取消下载</button>
+        <button class="btn btn-ghost">稍后</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="cap">04 · 校验中（verifying）</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="backdrop"></div>
+      <div class="sheet">
+        <div class="grabber"></div>
+        <h2>发现新版本 0.39</h2>
+        <p class="sub">240 KB · 2026-12-05</p>
+        <div class="upd-notes">
+          <div>新增：启动时自动检查更新</div>
+          <div>新增：应用内下载与安装，不再跳浏览器</div>
+        </div>
+        <div class="upd-progress">
+          <div class="upd-track"><i id="updBar" style="width:100%"></i></div>
+          <div class="upd-meta"><span>100%</span><span>240 KB / 240 KB</span></div>
+        </div>
+        <button class="btn btn-primary" disabled>正在校验…</button>
+        <button class="btn btn-secondary">本版本不再提醒</button>
+        <button class="btn btn-ghost">稍后</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="cap">05 · 可以安装（ready）</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="backdrop"></div>
+      <div class="sheet">
+        <div class="grabber"></div>
+        <h2>发现新版本 0.39</h2>
+        <p class="sub">240 KB · 2026-12-05</p>
+        <div class="upd-notes">
+          <div>新增：启动时自动检查更新</div>
+          <div>新增：应用内下载与安装，不再跳浏览器</div>
+        </div>
+        <button class="btn btn-primary">安装</button>
+        <button class="btn btn-secondary">本版本不再提醒</button>
+        <button class="btn btn-ghost">稍后</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="cap">06 · 下载失败（failed，双来源）</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="backdrop"></div>
+      <div class="sheet">
+        <div class="grabber"></div>
+        <h2>发现新版本 0.39</h2>
+        <p class="sub">240 KB · 2026-12-05</p>
+        <div class="upd-notes">
+          <div>新增：启动时自动检查更新</div>
+          <div>新增：应用内下载与安装，不再跳浏览器</div>
+        </div>
+        <p class="upd-error">下载失败，请换一个来源重试</p>
+        <button class="btn btn-primary">从阿里云 OSS 下载（国内直连）</button>
+        <button class="btn btn-secondary">从 GitHub 下载（可能无法连接）</button>
+        <button class="btn btn-ghost">关闭</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="cap">07 · 360×800 · 安装权限未开（need_permission）</p>
+    <div class="phone small">
+      <div class="status"><span>9:41</span><span>LilCount</span></div>
+      <div class="large-title">我的</div>
+      <div class="backdrop"></div>
+      <div class="sheet">
+        <div class="grabber"></div>
+        <h2>发现新版本 0.39</h2>
+        <p class="sub">240 KB · 2026-12-05</p>
+        <div class="upd-notes">
+          <div>新增：启动时自动检查更新</div>
+          <div>新增：应用内下载与安装，不再跳浏览器</div>
+          <div>修复：周视图翻页在月末的边界问题</div>
+        </div>
+        <p class="upd-error">需要允许安装应用</p>
+        <button class="btn btn-primary">去开启</button>
+        <button class="btn btn-secondary">本版本不再提醒</button>
+        <button class="btn btn-ghost">稍后</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  var lb = document.getElementById("tLight"), db = document.getElementById("tDark");
+  function theme(v) {
+    document.documentElement.setAttribute("data-scheme", v);
+    lb.classList.toggle("on", v === "light");
+    db.classList.toggle("on", v === "dark");
+  }
+  lb.addEventListener("click", function () { theme("light"); });
+  db.addEventListener("click", function () { theme("dark"); });
+  if (/[?&]theme=dark/.test(location.search)) theme("dark");
+  (function () {
+    if (!/[?&]only=/.test(location.search)) return;
+    var n = parseInt(location.search.match(/only=(\d+)/)[1], 10);
+    var secs = document.querySelectorAll(".grid > section");
+    for (var i = 0; i < secs.length; i++) if (i !== n - 1) secs[i].style.display = "none";
+  })();
+</script>
+</body>
+</html>
