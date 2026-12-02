@@ -23,7 +23,8 @@
     chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-6 4 3 6-7"/><path d="M4 20h16"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
     wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="17" height="12" rx="2.5"/><path d="M3.5 10h17"/><path d="M16.5 14.2h.01"/></svg>',
-    receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>'
+    receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>',
+    update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg>'
   };
 
   var CATS = [
@@ -677,6 +678,7 @@
   $("icoYear").innerHTML = I.chart;
   $("icoShare").innerHTML = I.export;
   $("icoShortcut").innerHTML = I.plus;
+  $("icoUpdate").innerHTML = I.update;
 
   $("mPrev").addEventListener("click", function () {
     ledgerMode = "month";
@@ -1043,6 +1045,8 @@
     if (!confirm("清空所有账目？这个操作没法撤销。")) return;
     S.ledger = [];
     save();
+    /* 忽略版本单独存在 lilcount.updateIgnored，清空数据时一并删掉（与 lilcount.quotes 同处理） */
+    try { localStorage.removeItem("lilcount.updateIgnored"); } catch (e) {}
     renderLedger();
     audio.thud(); haptic(18); toast("已清空");
   });
@@ -1374,7 +1378,11 @@
     if (!document.hidden) checkDayRollover();
   });
   window.addEventListener("focus", checkDayRollover);
-  window.__resume = checkDayRollover;
+  window.__resume = function () {
+    checkDayRollover();
+    /* 从系统设置/安装器回来：只同步下载状态，不查更新（spec §3.1） */
+    syncUpdateState();
+  };
   setInterval(checkDayRollover, 60000);
 
   function resetView() {
@@ -1730,6 +1738,337 @@
   });
   loadFundLog();
 
+  /* ---------------- 更新 ----------------
+     只在冷启动查一次（进程活着期间不查：不加 setInterval、不在 onResume/__resume 里查）；
+     下载、SHA-256 校验、安装全在原生，网页只发指令、画进度（spec §3）。 */
+  /* 发布侧：update.json 放 OSS 桶根（spec §8.4）；换桶时只改这一处 */
+  var UPDATE_JSON_URL = "https://lilcount.oss-cn-hangzhou.aliyuncs.com/update.json";
+  var UPDATE_IGNORE_KEY = "lilcount.updateIgnored";
+
+  var upd = {
+    state: "idle",   /* idle | available | downloading | verifying | ready | need_permission | failed */
+    info: null,      /* 解析后的 update.json */
+    ignored: null,   /* lilcount.updateIgnored 的内容 */
+    manual: false,   /* 本次是手动检查（手动检查即使命中忽略也要弹） */
+    done: 0,
+    total: 0,
+    err: "",
+    installTried: false
+  };
+
+  function updateIgnoredRecord() {
+    try {
+      var raw = localStorage.getItem(UPDATE_IGNORE_KEY);
+      var o = raw ? JSON.parse(raw) : null;
+      return o && typeof o.code === "number" ? o : null;
+    } catch (e) { return null; }
+  }
+
+  function fmtSize(n) {
+    var v = Number(n) || 0;
+    if (v >= 1048576) return (v / 1048576).toFixed(1) + " MB";
+    return Math.round(v / 1024) + " KB";
+  }
+
+  /* update.json → 内部结构；任何字段不对就当失败（spec §3.2） */
+  function parseUpdateJson(raw) {
+    if (raw == null || String(raw).indexOf("__ERR__") === 0) return null;
+    var o;
+    try { o = JSON.parse(String(raw)); } catch (e) { return null; }
+    if (!o || typeof o !== "object") return null;
+    var code = o.versionCode;
+    if (typeof code !== "number" || !isFinite(code) || code <= 0 || Math.floor(code) !== code) return null;
+    if (typeof o.versionName !== "string" || !o.versionName) return null;
+    var ossUrl = o.oss && typeof o.oss.url === "string" ? o.oss.url : "";
+    var githubUrl = o.github && typeof o.github.url === "string" ? o.github.url : "";
+    if (!ossUrl && !githubUrl) return null;
+    var notes = [];
+    if (Array.isArray(o.notes)) {
+      o.notes.forEach(function (x) { if (typeof x === "string" && x) notes.push(x); });
+    }
+    return {
+      versionCode: code,
+      versionName: o.versionName,
+      date: typeof o.date === "string" ? o.date : "",
+      size: Number(o.size) > 0 ? Number(o.size) : 0,
+      notes: notes,
+      sha256: typeof o.sha256 === "string" ? o.sha256.toLowerCase() : "",
+      ossUrl: ossUrl,
+      githubUrl: githubUrl
+    };
+  }
+
+  function localVersionName() {
+    var v = nativeCall("appVersion");
+    return v == null ? "" : String(v);
+  }
+
+  function localVersionCode() {
+    var c = parseInt(nativeCall("appVersionCode"), 10);
+    return isFinite(c) && c > 0 ? c : 0;
+  }
+
+  /* 「我的」底部版本行 + 「检查更新」行副标题 */
+  function paintVersionHints() {
+    var v = localVersionName();
+    var vh = $("versionHint");
+    if (vh) vh.textContent = "LilCount" + (v ? " " + v : "") + " · 记账";
+    var uh = $("updateHint");
+    if (!uh) return;
+    if (upd.state === "ready" && upd.info) uh.textContent = "待安装 " + upd.info.versionName;
+    else uh.textContent = "当前" + (v ? " " + v : "");
+  }
+
+  function updSecondaryLabel() {
+    if (upd.manual && upd.ignored && upd.info && upd.ignored.code === upd.info.versionCode) return "恢复提醒";
+    return "本版本不再提醒";
+  }
+
+  function updErrText() {
+    if (upd.state === "need_permission") return "需要允许安装应用";
+    if (upd.state !== "failed") return "";
+    if (upd.err === "sha") return "安装包校验失败，请重试";
+    if (upd.err === "nospace") return "手机空间不足，清理后再试";
+    return "下载失败，请换一个来源重试";
+  }
+
+  function updSourceUrl(preferGithub) {
+    if (!upd.info) return "";
+    if (preferGithub) return upd.info.githubUrl || upd.info.ossUrl;
+    return upd.info.ossUrl || upd.info.githubUrl;
+  }
+
+  /* 依据 upd.state 刷新弹层（结构固定，只换文案 / 显隐） */
+  function renderUpdate() {
+    var info = upd.info;
+    if (!info || !$("sheetUpdate")) return;
+
+    $("updTitle").textContent = "发现新版本 " + info.versionName;
+    $("updSub").textContent = fmtSize(info.size) + (info.date ? " · " + info.date : "");
+
+    /* 更新说明：逐行文本，禁止 innerHTML 直插（spec §3.7） */
+    var notes = $("updNotes");
+    notes.innerHTML = "";
+    info.notes.forEach(function (line) {
+      var div = document.createElement("div");
+      div.textContent = line;
+      notes.appendChild(div);
+    });
+    notes.hidden = info.notes.length === 0;
+
+    var showProgress = upd.state === "downloading" || upd.state === "verifying" || upd.state === "ready";
+    var pct = upd.total > 0 ? Math.round(upd.done / upd.total * 100) : 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    if (upd.state === "ready") pct = 100;
+    $("updProgressWrap").hidden = !showProgress;
+    $("updBar").style.width = pct + "%";
+    $("updPct").textContent = pct + "%";
+    $("updSize").textContent = fmtSize(upd.done) + " / " + fmtSize(upd.total);
+
+    var errText = updErrText();
+    $("updError").textContent = errText;
+    $("updError").hidden = !errText;
+
+    var primary = $("updPrimary"), secondary = $("updSecondary"), close = $("updClose");
+    primary.disabled = false;
+    close.textContent = "稍后";
+    if (upd.state === "downloading") {
+      primary.textContent = "正在下载 " + pct + "%";
+      primary.disabled = true;
+      secondary.textContent = "取消下载";
+    } else if (upd.state === "verifying") {
+      primary.textContent = "正在校验…";
+      primary.disabled = true;
+      secondary.textContent = updSecondaryLabel();
+    } else if (upd.state === "ready") {
+      primary.textContent = "安装";
+      secondary.textContent = updSecondaryLabel();
+    } else if (upd.state === "need_permission") {
+      primary.textContent = "去开启";
+      secondary.textContent = updSecondaryLabel();
+    } else if (upd.state === "failed") {
+      primary.textContent = "从阿里云 OSS 下载（国内直连）";
+      secondary.textContent = "从 GitHub 下载（可能无法连接）";
+      close.textContent = "关闭";
+    } else {
+      primary.textContent = "下载并安装";
+      secondary.textContent = updSecondaryLabel();
+    }
+  }
+
+  /* 冷启动 / 手动检查共用。manual=true 时失败与「已是最新」才 toast（spec §3.1）；
+     quiet=true 时只记录结果不弹层（快捷方式「记一笔」启动）。 */
+  function checkUpdate(manual, quiet) {
+    var info = parseUpdateJson(nativeCall("checkUpdate", UPDATE_JSON_URL));
+    if (!info) {
+      if (manual) toast("检查失败，稍后再试");
+      return false;
+    }
+    if (!(info.versionCode > localVersionCode())) {
+      if (manual) toast("已是最新版本");
+      return false;
+    }
+    upd.info = info;
+    upd.manual = !!manual;
+    upd.ignored = updateIgnoredRecord();
+    upd.state = "available";
+    upd.done = 0;
+    upd.total = 0;
+    upd.err = "";
+    upd.installTried = false;
+    /* 自动检查命中忽略版本：静默，下次更高版本自然恢复（spec §3.3） */
+    var hiding = !manual && upd.ignored && upd.ignored.code === info.versionCode;
+    if (hiding || quiet) {
+      paintVersionHints();
+      return false;
+    }
+    renderUpdate();
+    openSheet("sheetUpdate");
+    syncUpdateState();   /* 上次已下好没装的包，直接进 ready */
+    paintVersionHints();
+    return true;
+  }
+
+  function beginDownload(url, sha256, size) {
+    if (!upd.info || !url) return;
+    upd.state = "downloading";
+    upd.done = 0;
+    upd.total = Number(size) > 0 ? Number(size) : 0;
+    upd.err = "";
+    upd.installTried = false;
+    renderUpdate();
+    var r = nativeCall("startDownload", JSON.stringify({
+      url: url,
+      sha256: sha256 || "",
+      size: upd.total,
+      name: upd.info.versionName
+    }));
+    var s = r == null ? "" : String(r);
+    if (!s || s.indexOf("__ERR__") === 0) {
+      upd.state = "failed";
+      upd.err = s.replace("__ERR__", "") || "network";
+    }
+    renderUpdate();
+    paintVersionHints();
+  }
+
+  function cancelUpdate() {
+    nativeCall("cancelDownload");
+    upd.state = "available";
+    upd.done = 0;
+    upd.err = "";
+    upd.installTried = false;
+    renderUpdate();
+    paintVersionHints();
+  }
+
+  /* 安装：need_permission 引导去设置，回来由 __resume → syncUpdateState 恢复「安装」 */
+  function doInstall() {
+    var r = nativeCall("installApk");
+    var s = r == null ? "" : String(r);
+    if (s === "need_permission") {
+      upd.state = "need_permission";
+    } else {
+      /* ok 或安装器拉不起来：都停在可安装状态，用户可再点一次（spec §3.5） */
+      upd.state = "ready";
+    }
+    renderUpdate();
+    paintVersionHints();
+  }
+
+  function ignoreVersion() {
+    if (!upd.info) return;
+    try {
+      localStorage.setItem(UPDATE_IGNORE_KEY, JSON.stringify({
+        code: upd.info.versionCode,
+        name: upd.info.versionName,
+        at: Date.now()
+      }));
+    } catch (e) {}
+    upd.ignored = updateIgnoredRecord();
+    renderUpdate();
+    dismiss();
+  }
+
+  function restoreNotice() {
+    try { localStorage.removeItem(UPDATE_IGNORE_KEY); } catch (e) {}
+    upd.ignored = null;
+    renderUpdate();
+    toast("已恢复提醒");
+  }
+
+  /* 原生状态 → 界面。state 只能是 idle|downloading|verifying|ready|failed */
+  function applyNativeState(st) {
+    var name = String(st.state || "");
+    if (name !== "downloading" && name !== "verifying" && name !== "ready" && name !== "failed") return;
+    if (Number(st.total) > 0) upd.total = Number(st.total);
+    var done = Number(st.done) || 0;
+    upd.state = name;
+    upd.done = name === "downloading" ? Math.max(upd.done, done) : done;
+    if (name === "ready") upd.done = upd.total || upd.done;
+    upd.err = name === "failed" ? String(st.err || "network") : "";
+    renderUpdate();
+    paintVersionHints();
+  }
+
+  /* 只同步下载/安装状态，不查更新；重新打开弹层与 __resume 各调一次，不用定时器 */
+  function syncUpdateState() {
+    var raw = nativeCall("downloadState");
+    if (raw == null || String(raw).indexOf("__ERR__") === 0) return;
+    var st;
+    try { st = JSON.parse(String(raw)); } catch (e) { return; }
+    if (!st || !st.state || st.state === "idle") return;
+    applyNativeState(st);
+  }
+
+  window.__updateProgress = function (payload) {
+    try {
+      var st = typeof payload === "string" ? JSON.parse(payload) : payload;
+      if (!st || !st.state) return;
+      applyNativeState(st);
+      /* 校验通过自动拉起系统安装器（用户已明确点过「下载并安装」） */
+      if (upd.state === "ready" && !upd.installTried) {
+        upd.installTried = true;
+        doInstall();
+      }
+    } catch (e) {}
+  };
+
+  function bindUpdate() {
+    $("rowUpdate").addEventListener("click", function () {
+      haptic(6); audio.key();
+      checkUpdate(true);
+    });
+    $("updPrimary").addEventListener("click", function () {
+      if (!upd.info) return;
+      haptic(6); audio.key();
+      if (upd.state === "ready") { doInstall(); return; }
+      if (upd.state === "need_permission") { nativeCall("openInstallPermission"); return; }
+      if (upd.state === "downloading" || upd.state === "verifying") return;
+      beginDownload(updSourceUrl(false), upd.info.sha256, upd.info.size);
+    });
+    $("updSecondary").addEventListener("click", function () {
+      if (!upd.info) return;
+      haptic(6);
+      if (upd.state === "downloading") { cancelUpdate(); return; }
+      if (upd.state === "failed") { beginDownload(updSourceUrl(true), upd.info.sha256, upd.info.size); return; }
+      if (upd.manual && upd.ignored && upd.ignored.code === upd.info.versionCode) { restoreNotice(); return; }
+      ignoreVersion();
+    });
+    /* 关闭弹层不中断下载，下载在原生线程继续（spec §3.4） */
+    $("updClose").addEventListener("click", dismiss);
+  }
+
+  /* 冷启动只查一次；快捷方式「记一笔」启动（open=ledger）不自动弹，结果只记录 */
+  function coldStartUpdateCheck() {
+    var quiet = false;
+    try {
+      quiet = /[?&]open=ledger/.test(String(window.location.search || ""));
+    } catch (e) {}
+    checkUpdate(false, quiet);
+  }
+
   /* ---------------- 启动 ---------------- */
   bindAmountInput();
   renderCats();
@@ -1741,4 +2080,7 @@
   renderStats();
   renderFundPage();
   resetView();
+  bindUpdate();
+  paintVersionHints();
+  coldStartUpdateCheck();
 })();
