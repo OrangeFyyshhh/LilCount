@@ -49,5 +49,11 @@
             android:name=".CrashActivity"
             android:exported="false"
             android:label="LilCount 崩溃信息" />
+
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="com.orangefish.lilcount.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

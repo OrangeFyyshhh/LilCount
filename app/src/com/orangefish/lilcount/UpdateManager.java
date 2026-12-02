@@ -1,0 +1,374 @@
+package com.orangefish.lilcount;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.util.Log;
+import android.webkit.WebView;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+
+/**
+ * 应用内更新的原生实现（spec §8.2）：
+ * 拉 update.json、流式下载 + SHA-256、清理临时文件、拉起系统安装器。
+ * 网页只发指令与画进度，下载与校验都在这里完成，不占 WebView 线程。
+ */
+public class UpdateManager {
+
+    private static final String TAG = "LilCount";
+    private static final String DIR = "update";
+    private static final String PREFS = "update";
+    private static final String PENDING = "pending";
+    /** 进度回调上限：最多 200ms 一次（spec §3.4） */
+    private static final long CALLBACK_GAP = 200;
+
+    private final Activity activity;
+    private volatile WebView web;
+
+    private volatile String state = "idle";   // idle | downloading | verifying | ready | failed
+    private volatile long done = 0;
+    private volatile long total = 0;
+    private volatile String err = "";
+    private volatile boolean cancelled = false;
+    private volatile File target;
+    private volatile Thread worker;
+    private long lastCallback;
+
+    public UpdateManager(Activity activity, WebView web) {
+        this.activity = activity;
+        this.web = web;
+        restorePending();
+    }
+
+    /* ---------------- update.json ---------------- */
+
+    /** 独立实现，不复用 Bridge.httpGet（那个写死了东财 Referer） */
+    static String fetchJson(String url) {
+        if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+            return "__ERR__badurl";
+        }
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(10000);
+            c.setRequestProperty("User-Agent", "LilCount-Update");
+            c.setRequestProperty("Cache-Control", "no-cache");
+            int code = c.getResponseCode();
+            if (code >= 400) return "__ERR__http" + code;
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+                // update.json 只有几百字节，跑飞就停
+                if (bo.size() > 64 * 1024) break;
+            }
+            in.close();
+            return new String(bo.toByteArray(), "UTF-8");
+        } catch (Throwable t) {
+            return "__ERR__" + t.getMessage();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /* ---------------- 下载 ---------------- */
+
+    String startDownload(String json) {
+        String url;
+        String sha;
+        String name;
+        long size;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            url = o.optString("url", "");
+            sha = o.optString("sha256", "").toLowerCase();
+            name = o.optString("name", "");
+            size = o.optLong("size", 0);
+        } catch (Throwable t) {
+            return "__ERR__badjson";
+        }
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return "__ERR__badurl";
+
+        cancel();                      // 同时只允许一个下载
+        File dir = dir();
+        if (!dir.exists() && !dir.mkdirs()) return "__ERR__nodir";
+        cleanup(null);                 // 上一次残留的半截文件
+        File apk = new File(dir, "LilCount-" + safeName(name) + ".apk");
+
+        if (size > 0 && dir.getUsableSpace() < size + 2L * 1024 * 1024) {
+            state = "failed";
+            err = "nospace";
+            done = 0;
+            notifyJs(true);
+            return "__ERR__nospace";
+        }
+
+        cancelled = false;
+        target = apk;
+        done = 0;
+        total = size;
+        err = "";
+        state = "downloading";
+        final String fUrl = url, fSha = sha;
+        final File fApk = apk;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                download(fUrl, fSha, fApk);
+            }
+        }, "lilcount-update");
+        t.setDaemon(true);
+        worker = t;
+        t.start();
+        notifyJs(true);
+        return "ok";
+    }
+
+    private void download(String url, String sha, File apk) {
+        HttpURLConnection c = null;
+        FileOutputStream out = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", "LilCount-Update");
+            c.setInstanceFollowRedirects(true);
+            int code = c.getResponseCode();
+            if (code >= 400) {
+                fail("network");
+                return;
+            }
+            long len = c.getContentLength();
+            if (len > 0) {
+                total = len;
+                notifyJs(true);
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            out = new FileOutputStream(apk);
+            InputStream in = c.getInputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (cancelled) break;
+                out.write(buf, 0, n);
+                md.update(buf, 0, n);
+                done += n;
+                notifyJs(false);
+            }
+            out.flush();
+            out.close();
+            out = null;
+            in.close();
+            if (cancelled) {
+                delete(apk);
+                return;
+            }
+            if (done <= 0) {
+                fail("network");
+                return;
+            }
+            state = "verifying";
+            notifyJs(true);
+            if (sha.length() > 0 && !hex(md.digest()).equals(sha)) {
+                delete(apk);
+                fail("sha");
+                return;
+            }
+            total = done;
+            state = "ready";
+            prefs().edit().putString(PENDING, apk.getName()).apply();
+            notifyJs(true);
+        } catch (Throwable t) {
+            boolean noSpace = String.valueOf(t.getMessage()).toUpperCase().contains("ENOSPC")
+                    || String.valueOf(t.getMessage()).toLowerCase().contains("no space");
+            delete(apk);
+            if (cancelled) {
+                state = "idle";
+                return;
+            }
+            fail(noSpace ? "nospace" : "network");
+        } finally {
+            if (out != null) {
+                try {
+                    out.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (c != null) c.disconnect();
+        }
+    }
+
+    String downloadState() {
+        return "{\"state\":\"" + state + "\",\"done\":" + done +
+                ",\"total\":" + total + ",\"err\":\"" + jsonEscape(err) + "\"}";
+    }
+
+    /** 「取消下载」：删临时文件，回到可下载状态（spec §3.4） */
+    String cancel() {
+        cancelled = true;
+        Thread t = worker;
+        worker = null;
+        if (t != null) t.interrupt();
+        File f = target;
+        target = null;
+        if (f != null) delete(f);
+        prefs().edit().remove(PENDING).apply();
+        state = "idle";
+        done = 0;
+        total = 0;
+        err = "";
+        return "ok";
+    }
+
+    /* ---------------- 安装 ---------------- */
+
+    /** ok / need_permission / __ERR__<原因> */
+    String install() {
+        File f = target;
+        if (f == null || !f.exists()) return "__ERR__nofile";
+        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
+            return "need_permission";
+        }
+        try {
+            Uri uri = UpdateProvider.uriFor(f);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(i);
+            return "ok";
+        } catch (Throwable t) {
+            Log.e(TAG, "install", t);
+            return "__ERR__" + t.getMessage();
+        }
+    }
+
+    /** 打开「安装未知应用」的系统设置页 */
+    String openPermission() {
+        if (Build.VERSION.SDK_INT < 26) return "ok";
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+            i.setData(Uri.parse("package:" + activity.getPackageName()));
+            activity.startActivity(i);
+            return "ok";
+        } catch (Throwable t) {
+            Log.e(TAG, "openPermission", t);
+            return "__ERR__" + t.getMessage();
+        }
+    }
+
+    /* ---------------- 生命周期 ---------------- */
+
+    /** 网页销毁后不再回调（下载线程自己会跑完） */
+    void detach() {
+        web = null;
+    }
+
+    /* ---------------- 内部 ---------------- */
+
+    private void restorePending() {
+        String pending = prefs().getString(PENDING, "");
+        File keep = null;
+        if (pending.length() > 0) {
+            File f = new File(dir(), pending);
+            if (f.exists() && f.length() > 0) {
+                keep = f;
+                target = f;
+                done = total = f.length();
+                state = "ready";
+            } else {
+                prefs().edit().remove(PENDING).apply();
+            }
+        }
+        cleanup(keep);
+    }
+
+    /** 清理 filesDir/update 下的临时文件，keep 是当前仍待安装的那一个 */
+    private void cleanup(File keep) {
+        File[] files = dir().listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (keep != null && keep.getAbsolutePath().equals(f.getAbsolutePath())) continue;
+            delete(f);
+        }
+    }
+
+    private void fail(String why) {
+        state = "failed";
+        err = why;
+        done = 0;
+        prefs().edit().remove(PENDING).apply();
+        notifyJs(true);
+    }
+
+    private void notifyJs(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now - lastCallback < CALLBACK_GAP) return;
+        lastCallback = now;
+        final WebView w = web;
+        if (w == null) return;
+        final String js = "window.__updateProgress && window.__updateProgress(" + downloadState() + ")";
+        activity.runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    w.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private File dir() {
+        return new File(activity.getFilesDir(), DIR);
+    }
+
+    private SharedPreferences prefs() {
+        return activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+    }
+
+    private static void delete(File f) {
+        try {
+            if (f != null && f.exists()) f.delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String safeName(String name) {
+        String s = name == null ? "" : name.replaceAll("[^0-9A-Za-z._-]", "");
+        if (s.length() == 0) s = "new";
+        if (s.length() > 40) s = s.substring(0, 40);
+        return s;
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            int v = b & 0xff;
+            if (v < 16) sb.append('0');
+            sb.append(Integer.toHexString(v));
+        }
+        return sb.toString();
+    }
+
+    private static String jsonEscape(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '"' || ch == '\\') sb.append('\\').append(ch);
+            else if (ch < 0x20) sb.append(' ');
+            else sb.append(ch);
+        }
+        return sb.toString();
+    }
+}

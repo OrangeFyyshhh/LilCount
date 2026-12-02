@@ -6,6 +6,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -45,6 +46,7 @@ public class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.local/";
     private WebView web;
     private boolean pendingLedger = false;
+    private UpdateManager updater;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -135,7 +137,9 @@ public class MainActivity extends Activity {
             }
         });
         setContentView(web);
-        web.loadUrl(ORIGIN + "index.html");
+        updater = new UpdateManager(this, web);
+        /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
+        web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
     }
 
     private static String mime(String name) {
@@ -270,6 +274,61 @@ public class MainActivity extends Activity {
         public String platform() {
             return "android";
         }
+
+        /* ---------------- 应用内更新（spec §8.3，签名固定） ---------------- */
+
+        @JavascriptInterface
+        public String checkUpdate(String url) {
+            return UpdateManager.fetchJson(url);
+        }
+
+        @JavascriptInterface
+        public String appVersion() {
+            try {
+                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return pi.versionName == null ? "" : pi.versionName;
+            } catch (Throwable t) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public int appVersionCode() {
+            try {
+                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= 28) return (int) pi.getLongVersionCode();
+                return pi.versionCode;
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
+
+        @JavascriptInterface
+        public String startDownload(String json) {
+            return updater == null ? "__ERR__noupdater" : updater.startDownload(json);
+        }
+
+        @JavascriptInterface
+        public String downloadState() {
+            return updater == null
+                    ? "{\"state\":\"idle\",\"done\":0,\"total\":0,\"err\":\"\"}"
+                    : updater.downloadState();
+        }
+
+        @JavascriptInterface
+        public String cancelDownload() {
+            return updater == null ? "ok" : updater.cancel();
+        }
+
+        @JavascriptInterface
+        public String installApk() {
+            return updater == null ? "__ERR__noupdater" : updater.install();
+        }
+
+        @JavascriptInterface
+        public String openInstallPermission() {
+            return updater == null ? "__ERR__noupdater" : updater.openPermission();
+        }
     }
 
     @Override
@@ -281,6 +340,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (updater != null) {
+            updater.detach();
+            updater = null;
+        }
         if (web != null) {
             web.destroy();
             web = null;

@@ -309,6 +309,19 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
   border-left:3px solid transparent;border-right:3px solid transparent;border-bottom:4px solid var(--label3)}
 .months .m span{font-family:var(--serif);font-size:9px;color:var(--label3);text-align:center}
 .share-preview{width:100%;border-radius:0;background:var(--bg-elev2);margin:8px 0 12px}
+/* ── 更新弹层（spec §5）：只用既有 token，不新增色值 / 圆角 / 投影 ── */
+#sheetUpdate{max-height:88vh}
+.upd-notes{margin:0 0 14px;background:var(--bg-elev2);padding:12px 14px;font-size:13px;
+  line-height:1.6;color:var(--label2);max-height:132px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.upd-notes div{white-space:pre-wrap;word-break:break-word}
+.upd-notes div + div{margin-top:6px}
+.upd-progress{margin:0}
+.upd-track{height:4px;background:var(--sep);overflow:hidden}
+#updBar{display:block;height:100%;width:0%;background:var(--blue);transition:width .2s linear}
+.upd-meta{display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--label3)}
+.upd-error{font-size:12px;color:var(--pink);margin:10px 0 0;line-height:1.5}
+#sheetUpdate .btn-primary{margin-top:16px}
+#sheetUpdate .btn + .btn{margin-top:10px}
 /* 360 宽：金额降一档（spec §0.1 / §5），间距收紧一点但不裁切 */
 @media (max-width:380px){
   .hero .big{font-size:52px}
@@ -458,8 +471,18 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
         <li class="row" id="rowImport"><span class="ico" id="icoImport"></span><div class="txt"><div class="t1">导入备份</div></div><span class="chev">›</span></li>
         <li class="row" id="rowClear"><span class="ico" id="icoTrash"></span><div class="txt"><div class="t1" style="color:var(--pink)">清空所有数据</div></div></li>
       </ul>
+      <ul class="list">
+        <li class="row" id="rowUpdate">
+          <span class="ico" id="icoUpdate"></span>
+          <div class="txt">
+            <div class="t1">检查更新</div>
+            <div class="t2" id="updateHint"></div>
+          </div>
+          <span class="chev">›</span>
+        </li>
+      </ul>
       <p class="hint">数据只存在这台手机上。换手机前记得导出。</p>
-      <p class="hint" style="margin-top:18px;text-align:center">LilCount 0.38 · 记账</p>
+      <p class="hint" style="margin-top:18px;text-align:center" id="versionHint">LilCount · 记账</p>
     </section>
   </main>
 
@@ -565,6 +588,28 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
   <img class="share-preview" id="shareImg" alt="">
   <button class="btn btn-primary" id="shareSave">存到相册</button>
   <button class="btn btn-secondary" id="shareClose" style="margin-top:10px">关闭</button>
+</div>
+
+<div class="sheet" id="sheetUpdate">
+  <div class="grabber"></div>
+  <h2 id="updTitle">发现新版本</h2>
+  <p class="sub" id="updSub"></p>
+
+  <div class="upd-notes" id="updNotes"></div>
+
+  <div class="upd-progress" id="updProgressWrap" hidden>
+    <div class="upd-track"><i id="updBar"></i></div>
+    <div class="upd-meta">
+      <span class="num" id="updPct">0%</span>
+      <span class="num" id="updSize">0 KB / 0 KB</span>
+    </div>
+  </div>
+
+  <p class="upd-error" id="updError" hidden></p>
+
+  <button class="btn btn-primary" id="updPrimary">下载并安装</button>
+  <button class="btn btn-secondary" id="updSecondary">本版本不再提醒</button>
+  <button class="btn btn-ghost" id="updClose">稍后</button>
 </div>
 
 <div class="toast" id="toast"></div>
