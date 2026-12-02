@@ -141,6 +141,8 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 - **界面一律以包自身版本为准**：标题、`#updateHint` 的「待安装」都用包版本。
 - 远端版本高于待安装包时，不得让用户误以为在装新版：主按钮文案必须写明「先装已下载的 <包 versionName>」，或提示已下载的是旧包。
 - 安装器成功拉起后，原生清空待安装记录并删除该 APK；用户取消系统安装时保留记录，下次仍可安装。
+- **不得只依赖安装器回执**：`ACTION_VIEW` 安装器在多数 ROM 上不回 `RESULT_OK`。必须以「当前已装 `versionCode` ≥ 记录里的 `versionCode`」作为兜底判定，在 App 回到前台时清理；回执只作为加速路径。
+- 记录里的 `versionCode` 必须 > 0；`startDownload` 收到缺 `versionCode` 的入参时返回 `__ERR__nover`，不下载、不落记录。
 
 ### 3.5 校验与安装
 
@@ -259,6 +261,8 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 20. 更新说明含 HTML 片段时按纯文本显示，不执行、不注入。
 21. 已有 0.39 待安装包、远端为 0.40 时：标题同时出现两个版本号，主按钮为「安装已下载的 0.39」；点击安装的是 0.39，不得出现「发现新版本 0.40」配「安装」的组合。
 22. 安装器成功拉起后，`downloadState()` 回到 `idle`，`filesDir/update/` 下不再有该 APK；用户取消安装则包与记录都保留。
+25. 不经过任何安装器回执（模拟 `RESULT_CANCELED` 或无回调），只要当前已装 `versionCode` 达到记录值，回到前台后 `downloadState()` 即为 `idle`。
+26. 当前已装 `versionCode` 仍低于记录值时，回到前台后记录与 APK 都保留，界面仍显示「待安装 <包版本>」。
 23. `update.json` 缺少 `sha256`、长度不足 64 或含非十六进制字符时，不进入 `downloading`，也不出现「安装」按钮。
 24. 断网冷启动：首屏出现后 1 秒内点击 tab 与「记一笔」均有响应；更新检查不得阻塞主线程，超时后静默失败。
 
