@@ -45,7 +45,7 @@ input,textarea{font:inherit;color:inherit;border-radius:0}
 .num{font-family:var(--serif);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 svg{display:block}
 
-#app{min-height:100%;display:flex;flex-direction:column;padding-bottom:calc(72px + var(--safe-b))}
+#app{min-height:100%;display:flex;flex-direction:column;padding-bottom:calc(80px + var(--safe-b))}
 .nav{position:sticky;top:0;z-index:30;padding:calc(var(--safe-t) + 14px) 20px 10px;
   background:var(--nav-bg);border-bottom:1px solid var(--sep)}
 .nav-row{display:flex;align-items:center;justify-content:space-between;height:26px}
@@ -187,15 +187,28 @@ main{flex:1;position:relative}
 .card-action:active{background:var(--bg-elev3)}
 .card-action .chev{margin-left:auto;color:var(--label3)}
 
-.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;justify-content:space-around;align-items:center;
-  padding:4px 8px calc(5px + var(--safe-b));background:var(--bar-bg);border-top:1px solid var(--sep)}
-.tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:2px 0;
-  color:var(--label3);font-size:10px;letter-spacing:.06em;transition:color .16s}
-.tab svg{width:22px;height:22px;transition:transform .2s var(--spring)}
+/* ── 底部横置轮盘（tab-wheel spec §5）：选中项恒居中，弧线几何由 JS 每帧写 transform；
+   模糊用 data-far 属性选择器，只在静止态生效，拖动中一律 filter:none（Android WebView 性能） ── */
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--bar-bg);
+  border-top:1px solid var(--sep);padding-bottom:var(--safe-b)}
+.wheel{position:relative;height:70px;overflow:hidden;touch-action:pan-y;
+  user-select:none;-webkit-user-select:none}
+.tab{position:absolute;left:50%;top:50%;width:46px;height:49px;margin:-24.5px 0 0 -23px;
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  color:var(--label3);background:none;transform-origin:50% 50%;will-change:transform}
+.tab-ico{width:25px;height:25px;display:grid;place-items:center;flex:none}
+.tab-ico svg{width:26px;height:26px}
+.tab-txt{font-size:13px;letter-spacing:.06em;line-height:16px;margin-top:2px;white-space:nowrap}
+.tab-mark{display:block;width:18px;height:1px;background:var(--label);margin-top:1px;opacity:var(--mk,0)}
 .tab.on{color:var(--label)}
-.tab.on svg{transform:none}
-.tab.on::after{content:"";display:block;width:4px;height:4px;border-radius:50%;background:var(--green);margin:0 auto}
-.tab:active svg{transform:scale(.92)}
+.tab[data-far="1"]{filter:blur(.6px)}
+.tab[data-far="2"]{filter:blur(1px)}
+.tab[data-far="3"]{filter:blur(1.4px)}
+.wheel.dragging .tab{filter:none}
+.wheel.dragging .tab-mark{opacity:.22}
+.wheel:focus-visible{outline:1px solid var(--sep);outline-offset:-2px}
+/* 挂载前不显示四项：它们都是 absolute 居中，未写 transform 时会叠在一起 */
+.wheel:not(.ready) .tab{visibility:hidden}
 
 .backdrop{position:fixed;inset:0;z-index:50;background:rgba(28,27,24,.36);opacity:0;pointer-events:none;
   transition:opacity .24s}
@@ -278,8 +291,30 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 .avg-card .big{font-family:var(--serif);font-size:42px;font-weight:400;letter-spacing:-.02em;
   line-height:1;margin:0;color:var(--label)}
 .avg-cap{font-size:10px;color:var(--label3);letter-spacing:.06em;margin-top:8px}
-.chartbox{margin-top:12px}
+.chartbox{margin-top:12px;position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .chartbox svg{width:100%;height:92px;display:block}
+/* ── 折线时间轴气泡（stats-scrub spec §5）：--bg-elev2 纸片 + 1px --sep，无圆角、无投影 ── */
+.trend-bubble{position:absolute;left:0;top:0;display:flex;align-items:baseline;gap:6px;
+  padding:5px 8px 6px;border:1px solid var(--sep);background:var(--bg-elev2);line-height:1;
+  opacity:0;pointer-events:none;transition:opacity .16s var(--spring);white-space:nowrap;z-index:1}
+.trend-bubble.on{opacity:1}
+/* 只有「已钉住换一天 / resize 重定位」才允许有 transform 过渡，拖动预览必须跟手 */
+.trend-bubble.snap{transition:opacity .16s var(--spring),transform .24s var(--spring)}
+.trend-bubble .d{font-size:9px;color:var(--label2);letter-spacing:.08em;font-family:var(--sans)}
+.trend-bubble .s{font-size:9px;color:var(--label3)}
+.trend-bubble .v{font-family:var(--serif);font-size:15px;color:var(--label);font-variant-numeric:tabular-nums}
+.trend-bubble .v.void{font-family:var(--sans);font-size:10px;color:var(--label2)}
+.trend-bubble .tail{position:absolute;display:block;width:1px;height:6px;background:var(--label3)}
+.trend-bubble.tail-down .tail{bottom:-6px}
+.trend-bubble.tail-up .tail{top:-6px}
+#trendSel{opacity:0;transition:opacity .16s var(--spring)}
+#trendSel.on{opacity:1}
+#trendGuide{stroke:var(--label3);stroke-width:1;stroke-dasharray:2 3;opacity:.45;
+  vector-effect:non-scaling-stroke}
+#trendGuide.pinned{stroke-dasharray:none;opacity:.55}
+#trendDot{fill:var(--bg);stroke:var(--green);stroke-width:1.4;vector-effect:non-scaling-stroke}
+#trendDot.pinned{fill:var(--green);stroke:var(--bg);stroke-width:1.2}
+.chartbox .hit{fill:transparent;pointer-events:all}
 .seg{display:flex;align-items:flex-end;gap:20px;background:none;border:0;border-bottom:1px solid var(--sep);
   border-radius:0;padding:0;margin:0 0 14px}
 .seg button{flex:0 0 auto;height:auto;padding:0 0 7px;border-radius:0;font-size:13px;font-weight:400;
@@ -311,7 +346,13 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 .months .m i.clipped::after{content:"";position:absolute;left:50%;top:-3px;transform:translateX(-50%);
   border-left:3px solid transparent;border-right:3px solid transparent;border-bottom:4px solid var(--label3)}
 .months .m span{font-family:var(--serif);font-size:9px;color:var(--label3);text-align:center}
-.share-preview{width:100%;border-radius:0;background:var(--bg-elev2);margin:8px 0 12px}
+/* ── 分享卡（paper-plane spec §2.1 / §5.2）：canvas 折纸，无圆角、无投影 ──
+   舞台宽度受「高度上限」反推：宽 = min(452px, 52vh) × 0.8，保证等比且不横向溢出 */
+.share-stage{width:100%;max-width:min(100%, calc(min(452px, 52vh) * 0.8));margin:4px auto 6px}
+#shareCanvas{display:block;width:100%;height:auto;aspect-ratio:1080/1350;touch-action:none;
+  user-select:none;-webkit-user-select:none}
+.share-tip{font-size:11px;color:var(--label3);letter-spacing:.06em;text-align:center;
+  margin:0 0 12px;min-height:15px}
 /* ── 更新弹层（spec §5）：只用既有 token，不新增色值 / 圆角 / 投影 ── */
 #sheetUpdate{max-height:88vh}
 .upd-notes{margin:0 0 14px;background:var(--bg-elev2);padding:12px 14px;font-size:13px;
@@ -407,7 +448,15 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
       <div class="card avg-card">
         <div class="big num" id="avgVal">¥0.00</div>
         <div class="avg-cap" id="avgCap">日均支出 · 共 ¥0.00</div>
-        <div class="chartbox"><svg id="trend" viewBox="0 0 320 132" preserveAspectRatio="none"></svg></div>
+        <div class="chartbox" id="trendBox">
+          <svg id="trend" viewBox="0 0 320 132" preserveAspectRatio="none"></svg>
+          <div class="trend-bubble" id="trendBubble" aria-hidden="true">
+            <span class="d" id="trendBubbleDate"></span>
+            <span class="s">·</span>
+            <span class="v" id="trendBubbleVal"></span>
+            <i class="tail" id="trendBubbleTail"></i>
+          </div>
+        </div>
         <div class="chart-x" id="trendX"></div>
       </div>
       <div class="stats-row">
@@ -490,22 +539,36 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
   </main>
 
   <nav class="tabbar" id="tabbar">
-    <button class="tab on" data-tab="ledger">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>
-      账本
-    </button>
-    <button class="tab" data-tab="stats">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>
-      统计
-    </button>
-    <button class="tab" data-tab="fund">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-      查询
-    </button>
-    <button class="tab" data-tab="me">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>
-      我的
-    </button>
+    <div class="wheel" id="tabWheel" role="tablist" aria-label="主导航" tabindex="0" data-active="ledger">
+      <button class="tab on" data-tab="ledger" type="button" aria-label="账本" aria-current="true">
+        <span class="tab-ico">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>
+        </span>
+        <span class="tab-txt">账本</span>
+        <span class="tab-mark" aria-hidden="true"></span>
+      </button>
+      <button class="tab" data-tab="stats" type="button" aria-label="统计" aria-current="false">
+        <span class="tab-ico">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>
+        </span>
+        <span class="tab-txt">统计</span>
+        <span class="tab-mark" aria-hidden="true"></span>
+      </button>
+      <button class="tab" data-tab="fund" type="button" aria-label="查询" aria-current="false">
+        <span class="tab-ico">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        </span>
+        <span class="tab-txt">查询</span>
+        <span class="tab-mark" aria-hidden="true"></span>
+      </button>
+      <button class="tab" data-tab="me" type="button" aria-label="我的" aria-current="false">
+        <span class="tab-ico">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>
+        </span>
+        <span class="tab-txt">我的</span>
+        <span class="tab-mark" aria-hidden="true"></span>
+      </button>
+    </div>
   </nav>
 </div>
 
@@ -586,10 +649,13 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 
 <div class="sheet" id="sheetShare">
   <div class="grabber"></div>
-  <h2 id="shareTitle">本月账单卡</h2>
-  <p class="sub" id="shareSub">生成一张图，存进相册</p>
-  <img class="share-preview" id="shareImg" alt="">
-  <button class="btn btn-primary" id="shareSave">存到相册</button>
+  <h2 id="shareTitle">分享卡</h2>
+  <p class="sub" id="shareSub">本月账单 · 点一下折成纸飞机</p>
+  <div class="share-stage" id="shareStage">
+    <canvas id="shareCanvas" width="1080" height="1350"></canvas>
+  </div>
+  <p class="share-tip" id="shareTip">点一下，折成纸飞机</p>
+  <button class="btn btn-primary" id="shareSave">折成纸飞机</button>
   <button class="btn btn-secondary" id="shareClose" style="margin-top:10px">关闭</button>
 </div>
 
