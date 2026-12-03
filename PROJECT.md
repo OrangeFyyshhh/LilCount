@@ -195,10 +195,10 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - 桌面小组件需要用户自己在桌面长按 → 微件 → 拖出来；拖出后数据才会刷新
 - 截图 OCR 同步方案已放弃（用户改为「金额 + 盈亏」手输，离线可用）；`readText`/导入入口仍在代码里但 UI 已撤
 - 可继续做：快捷模板（早餐 8 元这类点一下就记）、预算与超支提醒、统计里加收入分类、分享卡多做几种版式
-- **自动更新发版流程**：`app.js` 的 `UPDATE_JSON_URL` 指向
-  `https://gitee.com/<owner>/lil-count/raw/master/update.json`；每次发版把新的
-  `update.json`（含新 `sha256`）与 `dl/LilCount-<ver>.apk` 推到 Gitee 仓库 `master`，
-  先改 `AndroidManifest.xml` 版本号再用 `build.ps1` 出签名包。国内直连已验证；GitHub 只做兜底源，阿里云 OSS 暂不上传。
+- **发版默认双发（见 `AGENTS.md` §11）**：同一个 APK 同时发 GitHub Release（`v<ver>` 标签 + 安装包，归档用）与
+  Gitee `master`（`update.json` + `dl/LilCount-<ver>.apk`，App 实际更新源）。`app.js` 的 `UPDATE_JSON_URL` 指向
+  `https://gitee.com/<owner>/lil-count/raw/master/update.json`。先改 `AndroidManifest.xml` 版本号再用 `build.ps1` 出签名包，
+  两边 `sha256` 必须一致。国内直连走 Gitee 已验证；阿里云 OSS 暂不上传。
 - 自动更新未覆盖的真机项：下载/取消/断网/SHA 失败、装完重进 App 后 `pending_v2` 与 APK 的清理、360×800 布局。
   安装器拉起与权限引导的根因已修（`REQUEST_INSTALL_PACKAGES` + `install()` 的 `SecurityException` → `need_permission`），
   还差一次真机复验（需要真实的新版本包）。

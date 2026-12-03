@@ -2,7 +2,7 @@
 
 > **谁来这干活都先读这一份。** 细则在 `docs/agent/`；改代码前必读 §5 红线。
 > 项目是什么、版本轨迹、踩坑记录都在 `PROJECT.md`；构建命令在 `README.md`。
-> **推送到 GitHub / Gitee / 阿里云 OSS 前，必读 §10 脱敏规则。**
+> **推送到 GitHub / Gitee / 阿里云 OSS 前，必读 §10 脱敏规则。发版默认双发 GitHub Release + Gitee，见 §11。**
 
 ---
 
@@ -218,3 +218,41 @@ git grep -n -I -E '(api[_-]?key|secret|token|passw(or)?d|口令|密钥)\s*[:=]\s
 - **不清理历史提交**，除非用户明确要求；历史里的泄漏按 §10.5 先吊销轮换。
 - **项目没有 Linux 协作者**。不讨论 Linux / proot / WSL 构建，不补 `dl/` 工具链，不开非 Windows worker。
 - 以上定案写在 `AGENTS.md` 里，后续会话直接执行，不再向用户确认。
+
+---
+
+## 11. 发版规则（已定案，不再询问）
+
+**默认双发：GitHub Release + Gitee，两边都要有，缺一不可。** 这是既有约定，不需要每次再问用户。
+
+### 11.1 双发的分工
+
+| 渠道 | 放什么 | 作用 |
+|---|---|---|
+| **GitHub Release** | `v<版本号>` 标签 + `LilCount-<版本号>.apk` | 项目主仓库归档、对外可追溯；国内直连不通，**不作为 App 的更新源** |
+| **Gitee `master`** | `update.json` + `dl/LilCount-<版本号>.apk` | **App 实际更新源**（`app.js` 的 `UPDATE_JSON_URL`），国内直连可用 |
+
+两边必须是**同一个 APK 文件**（同一份 `sha256`），不许各自重打。
+
+### 11.2 一次发版的固定顺序
+
+1. 改 `app/AndroidManifest.xml` 的 `versionCode` / `versionName`（**必须先经用户同意**，见 §2.5）。
+2. `build.ps1 -Version <版本号>` 出签名包 → `out/LilCount-<版本号>.apk`。
+3. `node --check app/assets/app.js` + jsdom 脚本 + 真机冒烟；确认包内 `UPDATE_JSON_URL` 指向 Gitee。
+4. 算 `sha256` 与 `size`，写 `update.json`（`oss.url` 填 Gitee APK 地址，`github.url` 填 GitHub Release 资源地址）。
+5. 推到 Gitee `master`：`update.json` + `dl/LilCount-<版本号>.apk`。
+6. 发 GitHub Release：打 `v<版本号>` 标签，附同一个 APK，说明按 §11.3 写。
+7. 两边都复核：Gitee 上 `update.json` 的 `sha256` == 实际 APK；GitHub Release 资源 `sha256` 也 == 同一个值。
+8. 真机装上一版 → 冷启动应弹新版本 → 下载安装走通。
+
+### 11.3 Release 说明格式
+
+- 标题：`LilCount <版本号> - <一句话主题>`（与历史 Release 一致）。
+- 正文写：改了什么、升级注意事项；末尾附 `文件 / 大小 / SHA-256 / 签名证书指纹 / 包名 / versionCode / versionName`。
+- **不写**：本机路径、账号、keystore 口令、内网地址、未公开计划（§10.4）。
+
+### 11.4 失败与回滚
+
+- 只推成功一边 = 未完成发版，必须补齐另一边。
+- 发错了包：Gitee 用新提交覆盖 `dl/` 与 `update.json`；GitHub 删除该 Release 资源后重传，**不改写已发布标签的历史提交**（除非用户明确要求）。
+- 任何一边发现敏感信息，按 §10.5 先停手、再吊销轮换。
