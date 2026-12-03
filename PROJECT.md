@@ -152,7 +152,7 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - 0.37：**新应用图标**——纸面手账 + 钱袋/金币的 1:1 插画，补齐 mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi 五套密度；切换到新的仓库外 release keystore（旧 0.36 安装需先导出数据、卸载后重装）
 - 0.38：**账本三栏按月 + 5 天柱状图**——收入/存钱改为「当月 1 日至选中日」累计（本月模式为整月），修掉选中 11/28 却看到 11/29 存钱的串日问题；结余保持历史累计。周视图 7 格改 5 格、选中日居中第 3 格、箭头按 5 天翻页，柱宽与字号同步放大。S3 评审 approve（0 blocker / 0 major）
 - 未发版（代码已合入 main）：**应用内自动检查更新**——冷启动查一次 `update.json`，有新版弹应用内更新层；
-  下载、SHA-256 校验、安装全在原生完成，失败态给 OSS / GitHub 双来源按钮。「本版本不再提醒」存
+  下载、SHA-256 校验、安装全在原生完成，失败态给 Gitee / GitHub 双来源按钮（文案按 URL 推导，不硬编码厂商名）。「本版本不再提醒」存
   `lilcount.updateIgnored`，不新增权限、不动 `lilcount.v1`。经过 3 轮评审（3 major → 1 blocker → 1 minor）
   全部修完，S3 终审 approve（0 blocker / 0 major / 0 minor）；真机与签名出包待用户验收。
 
@@ -195,8 +195,10 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - 桌面小组件需要用户自己在桌面长按 → 微件 → 拖出来；拖出后数据才会刷新
 - 截图 OCR 同步方案已放弃（用户改为「金额 + 盈亏」手输，离线可用）；`readText`/导入入口仍在代码里但 UI 已撤
 - 可继续做：快捷模板（早餐 8 元这类点一下就记）、预算与超支提醒、统计里加收入分类、分享卡多做几种版式
-- **自动更新发版前置**：把 `update.json` 传到 OSS 并确认 `app.js` 的 `UPDATE_JSON_URL` 与桶名一致
-  （当前返回 404，不改会静默失败）；发版时改 `AndroidManifest.xml` 版本号并用 `build.ps1` 出签名包。
+- **自动更新发版流程**：`app.js` 的 `UPDATE_JSON_URL` 指向
+  `https://gitee.com/<owner>/lil-count/raw/master/update.json`；每次发版把新的
+  `update.json`（含新 `sha256`）与 `dl/LilCount-<ver>.apk` 推到 Gitee 仓库 `master`，
+  先改 `AndroidManifest.xml` 版本号再用 `build.ps1` 出签名包。国内直连已验证；GitHub 只做兜底源，阿里云 OSS 暂不上传。
 - 自动更新未覆盖的真机项：下载/取消/断网/SHA 失败、装完重进 App 后 `pending_v2` 与 APK 的清理、360×800 布局。
   安装器拉起与权限引导的根因已修（`REQUEST_INSTALL_PACKAGES` + `install()` 的 `SecurityException` → `need_permission`），
   还差一次真机复验（需要真实的新版本包）。

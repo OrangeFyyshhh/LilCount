@@ -2,7 +2,7 @@
 
 > **谁来这干活都先读这一份。** 细则在 `docs/agent/`；改代码前必读 §5 红线。
 > 项目是什么、版本轨迹、踩坑记录都在 `PROJECT.md`；构建命令在 `README.md`。
-> **推送到 GitHub / 阿里云 OSS 前，必读 §10 脱敏规则。**
+> **推送到 GitHub / Gitee / 阿里云 OSS 前，必读 §10 脱敏规则。**
 
 ---
 
@@ -149,7 +149,7 @@ Agent id：`pi`、`codex`、`hermes`（`orca agent installed` 可查）。
 
 **默认原则：没被用户明确批准公开的，一律视为私有。** 拿不准就按私有处理，先问用户，不要“觉得没事就提交”。
 
-仓库有两处出口，规则同时生效：**GitHub**（源码、提交、Issue、Release、Actions 日志）与**阿里云 OSS**（APK、`update.json`）。OSS 只传构建产物，**任何情况下都不上传源码、日志、`.git`、keystore、`.orca-outbox/`**。
+仓库有三处出口，规则同时生效：**GitHub**（源码、提交、Issue、Release、Actions 日志）、**Gitee**（APK、`update.json`，当前更新主源）与**阿里云 OSS**（尚未启用，将来只放构建产物）。Gitee / OSS 只传构建产物，**任何情况下都不上传源码、日志、`.git`、keystore、`.orca-outbox/`**。
 
 ### 10.1 绝不入库 / 绝不上传
 
@@ -157,7 +157,7 @@ Agent id：`pi`、`codex`、`hermes`（`orca agent installed` 可查）。
 |---|---|
 | 模型与云厂商凭据 | 各家 LLM 的 API Key（OpenAI / Anthropic / DeepSeek / Moonshot / 智谱 / 通义 / MiniMax / 火山方舟 / SiliconFlow 等）、`apiKey` / `api_key` / `accessKey` / `secretKey` / `token` 的值、带 Key 的 `baseUrl`、`config.json` / `.env` 里的凭据块 |
 | 云账号凭据 | 阿里云 `AK` / `SK`（`LTAI…`）、OSS `ossutil` 配置、腾讯云 `SecretId` / `SecretKey`、AWS `AKIA…`、备案与实名信息 |
-| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）、`gh` 的 `hosts.yml`、SSH 私钥、`~/.git-credentials` |
+| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）、Gitee 私人令牌 / `checkGitee` 账号口令、`gh` 的 `hosts.yml`、SSH 私钥、`~/.git-credentials`、Windows `cmdkey` 里的 git 凭据 |
 | 签名材料 | keystore 文件本体、口令、`LILCOUNT_KS_PASS` / `KSPASS` 的值、证书私钥 |
 | 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）、用户名、机器名、hostname、内网 IP、MAC 地址、ADB 设备序列号、剪贴板内容、浏览器 profile 路径 |
 | 个人身份 | 真实姓名、手机号、身份证、邮箱（GitHub noreply 除外）、住址、学校/单位、社交账号、照片、聊天记录 |
@@ -195,7 +195,7 @@ Agent id：`pi`、`codex`、`hermes`（`orca agent installed` 可查）。
 2. 判断范围：`git log -S '<片段>' --all`、`git log --all -- '*.env' '*.keystore'`，确认是工作区、某次提交、还是整段历史。
 3. 私密信息（API Key / AK / 口令）**先去厂商后台吊销并轮换**，再谈清理；清理不能替代轮换。
 4. 未推送的：改工作区 + `git commit --amend` 或重建该提交；已推送的：需要用户同意后改写历史（`git filter-repo`）并强推，同时通知所有 clone。
-5. OSS 上的：删除对象并检查是否被 CDN / 浏览器缓存；`update.json` 里若含敏感字段，立即覆盖。
+5. Gitee / OSS 上的：删除对象或改提交并强推，检查是否被 CDN / 浏览器缓存；`update.json` 里若含敏感字段，立即覆盖。
 6. 在 `PROJECT.md §10` 记一条踩坑（写“某类信息曾泄漏、已如何处置”，**不写密钥本身**），评审清单 G 项会核查。
 
 ### 10.6 提交前自检（协调者在 `git commit` / `git push` 前跑）

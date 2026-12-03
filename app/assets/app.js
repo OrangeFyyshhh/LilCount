@@ -1761,8 +1761,8 @@
   /* ---------------- 更新 ----------------
      只在冷启动查一次（进程活着期间不查：不加 setInterval、不在 onResume/__resume 里查）；
      下载、SHA-256 校验、安装全在原生，网页只发指令、画进度（spec §3）。 */
-  /* 发布侧：update.json 放 OSS 桶根（spec §8.4）；换桶时只改这一处 */
-  var UPDATE_JSON_URL = "https://lilcount.oss-cn-hangzhou.aliyuncs.com/update.json";
+  /* 发布侧：update.json 放 Gitee 仓库根（spec §8.4）；换源时只改这一处 */
+  var UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
   var UPDATE_IGNORE_KEY = "lilcount.updateIgnored";
 
   var upd = {
@@ -1874,6 +1874,14 @@
     return upd.info.ossUrl || upd.info.githubUrl;
   }
 
+  /* 来源按 URL 认，不写死厂商名；换了源只需要改 update.json 与 UPDATE_JSON_URL */
+  function updSourceLabel(url) {
+    if (/gitee\.com/i.test(url)) return "从 Gitee 下载（国内直连）";
+    if (/github/i.test(url)) return "从 GitHub 下载（可能无法连接）";
+    if (/oss|aliyuncs/i.test(url)) return "从阿里云 OSS 下载（国内直连）";
+    return "换个来源重试";
+  }
+
   /* 依据 upd.state 刷新弹层（结构固定，只换文案 / 显隐）。
      有待安装包时标题 / 主按钮以包版本为准（spec §7.21）；无 info 时也渲染 pending。 */
   function renderUpdate() {
@@ -1949,8 +1957,11 @@
       primary.textContent = "去开启";
       secondary.textContent = updSecondaryLabel();
     } else if (upd.state === "failed") {
-      primary.textContent = "从阿里云 OSS 下载（国内直连）";
-      secondary.textContent = "从 GitHub 下载（可能无法连接）";
+      var firstUrl = updSourceUrl(false), secondUrl = updSourceUrl(true);
+      primary.textContent = updSourceLabel(firstUrl);
+      secondary.textContent = updSourceLabel(secondUrl);
+      /* 兜底源与主源同一个地址时不显示重复按钮 */
+      secondary.hidden = !secondUrl || secondUrl === firstUrl;
       close.textContent = "关闭";
     } else {
       primary.textContent = "下载并安装";

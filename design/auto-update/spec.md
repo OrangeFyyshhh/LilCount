@@ -1,4 +1,4 @@
-# 应用内自动检查更新（GitHub Release + 阿里云 OSS 双通道）
+# 应用内自动检查更新（Gitee 主源 + GitHub 兜底）
 
 > 版本基线：0.38。本 spec 只定义更新检查、下载、安装的界面与行为，**不改版本号、不改包名**。
 > 发布时由用户决定 `versionCode` / `versionName`；实现阶段不得擅自修改 `AndroidManifest.xml` 的版本行。
@@ -103,7 +103,7 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 ### 3.1 检查时机（严格按此，不得加定时器）
 
 - **只在冷启动检查一次**。App 进程活着（前台 / 后台）期间**不再检查**：不加 `setInterval`、不在 `onResume`、不在 `__resume` 里查更新。
-- 冷启动流程：Web 首屏渲染完成 → **让出一帧**（`setTimeout(…, 0)` 或 `requestAnimationFrame`）→ 调 `Native.checkUpdate(ossUrl)` → 拿到 JSON 后比对 → 有新版弹层。
+- 冷启动流程：Web 首屏渲染完成 → **让出一帧**（`setTimeout(…, 0)` 或 `requestAnimationFrame`）→ 调 `Native.checkUpdate(giteeUrl)` → 拿到 JSON 后比对 → 有新版弹层。
 - **首次绘制之前不得发起任何网络请求**。`checkUpdate` 必须异步（原生线程 + 回调回推），JS 主线程不得被 DNS / 连接 / 读取阻塞；离线冷启动必须立即可交互。
 - 手动入口（「检查更新」行）不受上述限制，每次点击都查。
 - 请求失败静默：自动检查失败不弹任何东西、不写 `toast`。
@@ -126,7 +126,8 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 
 - 点「下载并安装」→ `Native.startDownload(json)`，`json = {url, sha256, size, name}`。
 - `json` 还必须带 `versionCode` 与 `versionName`，原生要把它们与包一起持久化（见 §3.4.1）。
-- URL 取 `update.json` 的 `oss.url`；`oss.url` 缺失才退到 `github.url`。
+- URL 取 `update.json` 的 `oss.url`（现指向 Gitee 上的 APK）；`oss.url` 缺失才退到 `github.url`。
+  字段名沿用 `oss` / `github` 是既定 `update.json` 结构，**不按厂商名硬编码文案**：按钮文案由 URL 主机推导（Gitee / GitHub / 阿里云 OSS）。
 - 原生后台线程流式写入 `getFilesDir()/update/LilCount-<version>.apk`，边写边算 SHA-256。
 - 原生每 200ms 最多回调一次 `window.__updateProgress({state,done,total})`；网页只更新进度，不反推。
 - 网页每次重新打开弹层、或 `window.__resume()` 时调 `Native.downloadState()` 同步一次；**不用定时器轮询**。
@@ -162,7 +163,7 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 | `verifying` | 下载完成 | 进度 100%；主按钮禁用，文案 `正在校验…` |
 | `ready` | 校验通过 | 主按钮「安装」；次按钮「本版本不再提醒」 |
 | `need_permission` | 安装权限未开 | `#updError` 提示；主按钮「去开启」 |
-| `failed` | 网络 / 校验 / 空间失败 | `#updError` 显示原因；主按钮「从阿里云 OSS 下载（国内直连）」；次按钮「从 GitHub 下载（可能无法连接）」；关闭「关闭」 |
+| `failed` | 网络 / 校验 / 空间失败 | `#updError` 显示原因；主按钮按主源显示「从 Gitee 下载（国内直连）」；次按钮按兜底源显示「从 GitHub 下载（可能无法连接）」，两源同址时隐藏次按钮；关闭「关闭」 |
 | `latest` | 手动检查无新版 | 不弹层，`toast("已是最新版本")` |
 
 失败态的主/次按钮直接使用 §4 文案，点击后重新进入 `downloading`，不会跳浏览器。
@@ -183,11 +184,11 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 | `#updPrimary`（verifying） | `正在校验…` |
 | `#updPrimary`（ready） | `安装` |
 | `#updPrimary`（need_permission） | `去开启` |
-| `#updPrimary`（failed） | `从阿里云 OSS 下载（国内直连）` |
+| `#updPrimary`（failed） | `从 Gitee 下载（国内直连）` |
 | `#updSecondary`（未忽略） | `本版本不再提醒` |
 | `#updSecondary`（已忽略，手动检查） | `恢复提醒` |
 | `#updSecondary`（downloading） | `取消下载` |
-| `#updSecondary`（failed） | `从 GitHub 下载（可能无法连接）` |
+| `#updSecondary`（failed） | `从 GitHub 下载（可能无法连接）`；与主源同址时隐藏 |
 | `#updClose` | `稍后` / `关闭` |
 | `#updError` 网络失败 | `下载失败，请换一个来源重试` |
 | `#updError` 校验失败 | `安装包校验失败，请重试` |
@@ -234,7 +235,7 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 | 更新说明为空 | 隐藏 `#updNotes`，不留空白块 |
 | 更新说明超长 | 区块内滚动，最多 6 行高度 |
 | 超大版本号 / 非数字 | 按失败处理，不弹层 |
-| OSS 与 GitHub 都失败 | `failed` 态保留两个按钮，用户可反复重试或关闭 |
+| Gitee 与 GitHub 都失败 | `failed` 态保留两个按钮，用户可反复重试或关闭 |
 | 横竖屏切换 | 弹层随 `configChanges` 保持打开；进度不丢（以原生状态为准） |
 
 ## 7. 验收标准（逐条可判真假）
@@ -250,7 +251,7 @@ update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width
 9. 下载中关闭弹层，再打开「检查更新」（或等 `__resume`）时进度仍在，且没有重新从 0 开始。
 10. 下载中点「取消下载」后，`filesDir/update/` 内对应临时文件不存在，界面回到 `available`。
 11. 篡改 `update.json` 的 `sha256` 后下载，状态为 `failed`，文案为 `安装包校验失败，请重试`，且临时文件被删除。
-12. 下载失败时，弹层只显示两个来源按钮：主按钮 `从阿里云 OSS 下载（国内直连）`、次按钮 `从 GitHub 下载（可能无法连接）`；点击不会打开浏览器。
+12. 下载失败时，弹层只显示两个来源按钮：主按钮 `从 Gitee 下载（国内直连）`、次按钮 `从 GitHub 下载（可能无法连接）`；点击不会打开浏览器。
 13. 校验通过后自动拉起系统安装器；未开启安装权限时显示 `需要允许安装应用`，主按钮为 `去开启`。
 14. 「我的」底部显示真实 `versionName`，与 `AndroidManifest.xml` 一致；不再出现写死的 `0.38`。
 15. 深浅色下弹层背景、进度条、失败文案颜色分别取自 `--bg`、`--blue`、`--pink`，无新增色值。
@@ -332,7 +333,7 @@ window.__updateProgress = function (json) {}
 
 ### 8.4 发布侧（不在代码内）
 
-`update.json` 放在 OSS 桶根，结构固定：
+`update.json` 放在 Gitee 仓库根（`master` 分支），结构固定：
 
 ```json
 {
@@ -341,13 +342,14 @@ window.__updateProgress = function (json) {}
   "date": "2026-12-05",
   "size": 240000,
   "notes": ["新增检查更新", "修复若干问题"],
-  "oss":    { "url": "https://<bucket>.<region>.aliyuncs.com/dl/LilCount-0.39.apk" },
+  "oss":    { "url": "https://gitee.com/<owner>/lil-count/raw/master/dl/LilCount-0.39.apk" },
   "github": { "url": "https://github.com/OrangeFyyshhh/LilCount/releases/download/v0.39/LilCount-0.39.apk" }
 }
 ```
 
 `sha256` 由构建后生成并写进 `update.json`；`url` 与 `sha256` 必须指向同一个 APK。
-客户端默认请求 OSS 上的 `update.json`；GitHub 只作为备用下载源。
+客户端默认请求 `https://gitee.com/<owner>/lil-count/raw/master/update.json`；GitHub 只作为备用下载源。
+阿里云 OSS 暂不上传，`oss.url` 将来换回 OSS 时无需改代码（按钮文案按 URL 推导）。
 
 ### 8.5 不涉及
 
