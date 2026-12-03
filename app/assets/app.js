@@ -315,12 +315,15 @@
       for (var k = 0; k < items.length; k++) if (items[k].dataset.tab === name) return k;
       return 0;
     }
-    function feedback() {
+    /* 拖动跨格 / 落位共用同一条反馈：90ms 内不重复（spec §3.5 / §7.10）。
+       noHaptic=true 用于落位：applyTab() 自己已经震过了，避免重复震动。 */
+    function feedback(noHaptic) {
       var t = now();
-      if (t - keyAt < 90) return;
+      if (t - keyAt < 90) return false;
       keyAt = t;
       audio.key();
-      haptic(6);
+      if (!noHaptic) haptic(6);
+      return true;
     }
     /* 向外扇开的倾角：ad=0→0 / 1→8 / 2→13 / ≥3→18，档间线性 */
     function tiltOf(ad) {
@@ -366,18 +369,31 @@
       raf = 0;
     }
 
-    /* 落位：切换页面 + 反馈音（同一格不再响） */
+    function releaseMoveClasses() {
+      host.classList.remove("dragging");
+      host.classList.remove("settling");
+    }
+
+    /* 落位：切换页面 + 反馈音；noCommit=false 时才 applyTab（pointercancel 只回位） */
     function commit() {
       committed = target;
       var changed = applyTab(tabName(committed));
-      if (changed && !mute) audio.key();
+      if (changed && !mute) feedback(true);   /* 复用 feedback()：落位也走 90ms 限流 */
       mute = false;
     }
 
-    function settleTo(t) {
+    function settleTo(t, opts) {
+      var o = opts || {};
       target = clamp(Math.round(t), 0, items.length - 1);
       stopSettle();
-      if (Math.abs(target - pos) < 0.004) { pos = target; place(); commit(); return; }
+      function land() {
+        pos = target;
+        place();
+        raf = 0;
+        releaseMoveClasses();               /* 只有落位静止后才恢复 data-far 模糊 */
+        if (!o.noCommit) commit();
+      }
+      if (Math.abs(target - pos) < 0.004) { land(); return; }
       var last = now(), t0 = last;
       function tick() {
         var t2 = now();
@@ -385,13 +401,7 @@
         last = t2;
         pos += (target - pos) * (1 - Math.exp(-dt / 60));   /* τ=60ms，≈275ms 收敛到 2px 内 */
         /* 硬上限 320ms：三段位移的指数尾巴会超过 spec 的 160–320ms，到点直接落位 */
-        if (Math.abs(target - pos) < 0.004 || t2 - t0 >= 320) {
-          pos = target;
-          place();
-          raf = 0;
-          commit();
-          return;
-        }
+        if (Math.abs(target - pos) < 0.004 || t2 - t0 >= 320) { land(); return; }
         place();
         raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(tick);
       }
@@ -402,7 +412,7 @@
       var t = clamp(i | 0, 0, items.length - 1);
       stopSettle();
       committed = t;
-      if (!animate) { pos = target = t; place(); return; }
+      if (!animate) { pos = target = t; place(); releaseMoveClasses(); return; }
       settleTo(t);
     }
 
@@ -457,18 +467,24 @@
       if (!drag || drag.id !== e.pointerId) return;
       var d = drag;
       drag = null;
-      host.classList.remove("dragging");
       try { if (host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
-      if (d.abandon) { settleTo(Math.round(pos)); return; }
+      /* 吸附期间也要不模糊：.dragging 留到落位，另加 .settling 覆盖「点击滑过去」这条路径（spec §5.4） */
+      host.classList.add("settling");
+      if (cancelled || d.abandon) {
+        /* pointercancel / 纵向滚动：回 committed（当前页），不切换、不发声（spec §6 / §8.5） */
+        settleTo(committed, { noCommit: true });
+        return;
+      }
       if (!d.active) {
-        /* 点击：两侧项滚过去（有过程感），当前项无动作也不发声 */
-        if (!cancelled && d.tab >= 0 && d.tab !== committed) { settleTo(d.tab); return; }
-        if (Math.abs(pos - committed) > 0.004) { settleTo(committed); return; }
+        /* 点击：两侧项滑过去（有过程感），当前项无动作也不发声 */
+        if (d.tab >= 0 && d.tab !== committed) { settleTo(d.tab); return; }
+        if (Math.abs(pos - committed) > 0.004) { settleTo(committed, { noCommit: true }); return; }
+        releaseMoveClasses();
         return;
       }
       var t = Math.round(pos);
       /* 甩动多走一格：取最后一次移动的速度，但只在手指抬起前 100ms 内仍算「在动」 */
-      if (!cancelled && Math.abs(d.vx) > 0.45 && now() - d.tLast < 100) t += d.vx < 0 ? 1 : -1;
+      if (Math.abs(d.vx) > 0.45 && now() - d.tLast < 100) t += d.vx < 0 ? 1 : -1;
       settleTo(t);
     }
     host.addEventListener("pointerup", function (e) { endDrag(e, false); });
@@ -494,17 +510,17 @@
     pos = target = committed = tabIndex(currentTab);
     place();
     host.classList.add("ready");
-    /* 老浏览器缺 PointerEvent 时，退回按 click 判定（不影响纵向滚动） */
-    if (!window.PointerEvent) {
-      for (var j = 0; j < items.length; j++) {
-        (function (el, idx) {
-          el.addEventListener("click", function () {
-            if (idx === committed) return;
-            mute = false;
-            settleTo(idx);
-          });
-        })(items[j], j);
-      }
+    /* 键盘 Enter / Space 会合成 click（detail=0）：兜底切页，指针点击仍走 pointer 判定；
+       老浏览器缺 PointerEvent 时退回任意 click 都处理（spec §3.7）。 */
+    for (var j = 0; j < items.length; j++) {
+      (function (el, idx) {
+        el.addEventListener("click", function (e) {
+          if (window.PointerEvent && e.detail !== 0) return;
+          if (idx === committed) return;
+          mute = false;
+          settleTo(idx);
+        });
+      })(items[j], j);
     }
     return { setIndex: setIndex, place: place, indexOf: tabIndex };
   }
@@ -1348,14 +1364,17 @@
     }
   }
 
-  /* 气泡定位：横向在舞台内夹紧，纵向优先放点上方，放不下翻到下方（spec §3.3） */
+  /* 气泡定位：横向在舞台内夹紧，纵向优先放点上方，放不下翻到下方（spec §3.3）。
+     尺寸以 getBoundingClientRect() 实测为准（取整的 offsetWidth 会让 360 右缘溢出 0.2px）。 */
   function placeTrendBubble(i, pointerX) {
     var bub = $("trendBubble");
     var r = trendRect(), p = statsPts[i];
     if (!bub || !r || !r.width || !p) return;
     var sx = r.width / 320, sy = r.height / 132;
-    var bw = bub.offsetWidth || (bub.getBoundingClientRect ? bub.getBoundingClientRect().width : 0) || 120;
-    var bh = bub.offsetHeight || (bub.getBoundingClientRect ? bub.getBoundingClientRect().height : 0) || 28;
+    var box = null;
+    try { box = bub.getBoundingClientRect(); } catch (e) { box = null; }
+    var bw = (box && box.width) || bub.offsetWidth || 120;
+    var bh = (box && box.height) || bub.offsetHeight || 28;
     var px = pointerX === undefined || pointerX === null ? p[0] * sx : pointerX;
     px = Math.max(0, Math.min(r.width, px));
     var py = p[1] * sy;
@@ -1371,15 +1390,19 @@
     if (tail) tail.style.left = Math.max(1, Math.min(bw - 2, px - left)).toFixed(1) + "px";
   }
 
-  function showTrendBubble(i, mode, pointerX) {
+  /* prevSel：这次之前已钉住的索引。只有「已钉住换到另一天」才加 .snap（transform 240ms），
+     首次点击钉住只做 160ms opacity，transform 直接写终值（spec §5 动效表）。 */
+  function showTrendBubble(i, mode, pointerX, prevSel) {
     if (!statsDays.length) return;
     var bub = $("trendBubble"), sel = $("trendSel"), p = statsPts[i];
     if (!bub || !sel || !p) return;
     var pinned = mode === "pinned";
+    var before = prevSel === undefined ? trendSel : prevSel;
+    var snap = pinned && before !== null && before !== i;
     if (i !== trendScrollLock) { trendText(i); trendScrollLock = i; }
     bub.classList.add("on");
     bub.classList.toggle("pinned", pinned);
-    bub.classList.toggle("snap", pinned);      /* 只给已钉住态加过渡，预览必须跟手 */
+    bub.classList.toggle("snap", snap);
     placeTrendBubble(i, pointerX);
     sel.classList.add("on");
     var g = $("trendGuide"), dot = $("trendDot");
@@ -1397,15 +1420,16 @@
 
   function hideTrendBubble() {
     var bub = $("trendBubble"), sel = $("trendSel");
-    if (bub) { bub.classList.remove("on"); bub.classList.remove("snap"); }
+    if (bub) { bub.classList.remove("on"); bub.classList.remove("snap"); bub.classList.remove("pinned"); }
     if (sel) sel.classList.remove("on");
     trendScrollLock = -1;
   }
 
   function selectTrendDay(i) {
     if (!statsDays.length) return;
+    var prev = trendSel;
     trendSel = Math.max(0, Math.min(statsDays.length - 1, i));
-    showTrendBubble(trendSel, "pinned");
+    showTrendBubble(trendSel, "pinned", undefined, prev);
     haptic(4);
   }
 
@@ -1414,13 +1438,22 @@
     hideTrendBubble();
   }
 
-  function resetTrendScrub() {
-    trendPress = null;
-    clearTrendSelection();
+  /* 按真实 pointerId 释放捕获（spec §3.7：pointerup / cancel / lost / blur 都幂等释放） */
+  function releaseTrendCapture(id) {
+    if (id === undefined || id === null) return;
+    var svg = $("trend");
+    if (!svg || !svg.releasePointerCapture) return;
     try {
-      var svg = $("trend");
-      if (svg && svg.releasePointerCapture && svg.hasPointerCapture && svg.hasPointerCapture(1)) svg.releasePointerCapture(1);
+      if (svg.hasPointerCapture && !svg.hasPointerCapture(id)) return;
+      svg.releasePointerCapture(id);
     } catch (e) {}
+  }
+
+  function resetTrendScrub() {
+    var id = trendPress ? trendPress.id : null;
+    trendPress = null;
+    releaseTrendCapture(id);
+    clearTrendSelection();
     var bub = $("trendBubble");
     if (bub) { bub.classList.remove("pinned"); bub.classList.remove("snap"); }
   }
@@ -1455,8 +1488,7 @@
     if (!trendPress || trendPress.id !== e.pointerId) return;
     var press = trendPress;
     trendPress = null;
-    var svg = $("trend");
-    try { if (svg && svg.releasePointerCapture) svg.releasePointerCapture(e.pointerId); } catch (err) {}
+    releaseTrendCapture(press.id);
     if (press.scrubbing) { hideTrendBubble(); return; }   /* 松手不留下选中态 */
     var dx = e.clientX - press.x0, dy = e.clientY - press.y0;
     if (Math.max(Math.abs(dx), Math.abs(dy)) <= TREND_SLOP) { selectTrendDay(trendHitTest(e.clientX)); return; }
@@ -1466,9 +1498,9 @@
   function trendCancel(e) {
     if (!trendPress) return;
     if (e && e.pointerId !== undefined && trendPress.id !== e.pointerId) return;
-    var wasScrub = trendPress.scrubbing;
+    var id = trendPress.id, wasScrub = trendPress.scrubbing;
     trendPress = null;
-    try { var svg = $("trend"); if (svg && svg.releasePointerCapture) svg.releasePointerCapture(e && e.pointerId); } catch (err) {}
+    releaseTrendCapture(id);
     if (wasScrub) hideTrendBubble();
     if (trendSel !== null) showTrendBubble(trendSel, "pinned");   /* 未开始的选中保留 */
   }
@@ -1494,8 +1526,9 @@
     });
     window.addEventListener("blur", function () {
       if (!trendPress) return;
-      var wasScrub = trendPress.scrubbing;
+      var id = trendPress.id, wasScrub = trendPress.scrubbing;
       trendPress = null;
+      releaseTrendCapture(id);          /* blur 也释放捕获，不留下悬空的指针 */
       if (wasScrub) hideTrendBubble();
       if (trendSel !== null) showTrendBubble(trendSel, "pinned");
     });
@@ -1684,7 +1717,7 @@
   var shareMounted = false;
   var shareRaf = 0, shareTimers = [], shareDrag = null;
   var shareGeo = { w: 350, h: 437, cardW: 300, cardH: 375, cardX: 25, cardY: 31 };
-  var ST = { crease: 0, foldH: 0, foldV: 0, plane: 0, fly: 0, flyX: 0, rot: 0 };
+  var ST = { crease: 0, foldH: 0, foldV: 0, unfold: 0, plane: 0, fly: 0, flyX: 0, rot: 0 };
 
   function tok(name, fallback) {
     var v = "";
@@ -1811,8 +1844,9 @@
 
     var now = new Date();
     var monthAll = monthRecords(now);
-    /* 口径与统计页一致：卡面只算支出（收入/存钱不计入主金额与分类条） */
-    var recs = monthAll.filter(function (r) { return !isSave(r) && !isIncome(r); });
+    /* 口径按 0.38.1 既有行为：主金额与分类条 = 支出 + 收入（存钱不计入），「存入」单列存钱合计。
+       注意：统计页仍只算支出，两边口径不同是设计意图（spec §6 已澄清）。 */
+    var recs = monthAll.filter(function (r) { return !isSave(r); });
     var total = sumOf(recs);
     var saveSum = sumOf(monthAll.filter(isSave));
 
@@ -2212,11 +2246,23 @@
     if (!g) return;
     g.clearRect(0, 0, shareGeo.w, shareGeo.h);
     if (shareState === "card") shareDrawCard(g);
-    else if (shareState === "folding") shareDrawFold(g);
-    else {
+    else if (shareState === "folding") {
+      /* 第四段（展开）：纸叠 alpha 1→0，同时飞机 alpha 0→1、scale 0.86→1。
+         两者共存在同一帧里，才有「纸叠展开成飞机」的中间帧（spec §3.2 / §7.3）。 */
+      var u = Math.max(0, Math.min(1, ST.unfold));
+      if (u < 1) {
+        g.save();
+        g.globalAlpha = 1 - u;
+        shareDrawFold(g);
+        g.restore();
+      }
+      if (u > 0) {
+        shareDrawPlane(g, shareGeo.w / 2, shareGeo.h / 2 - 20, 0.86 + 0.14 * u, 0, u, false);
+      }
+    } else {
+      /* plane / flying / done：飞机完全不透明（展开段已经把 alpha 拉到 1） */
       shareDrawPlane(g, shareGeo.w / 2 + ST.flyX, shareGeo.h / 2 - 20 + ST.fly,
-        1 + ST.plane * 0.02, ST.rot, shareState === "plane" || shareState === "flying" || shareState === "done" ? (ST.plane || 1) : 0,
-        ST.fly === 0);
+        1 + ST.plane * 0.02, ST.rot, 1, ST.fly === 0);
     }
   }
 
@@ -2263,7 +2309,7 @@
     shareState = "folding";
     shareClearTimers();
     shareCancelAnim();
-    ST.crease = 0; ST.foldH = 0; ST.foldV = 0; ST.plane = 0; ST.fly = 0; ST.flyX = 0; ST.rot = 0;
+    ST.crease = 0; ST.foldH = 0; ST.foldV = 0; ST.unfold = 0; ST.plane = 0; ST.fly = 0; ST.flyX = 0; ST.rot = 0;
     shareSetTip("沿中线压一道折痕");
     shareSetMain("折成纸飞机", true);
     /* 四段各落在 160–320ms：折痕 180 / 第一折 260 / 第二折 240 / 展开 300，总约 1.26s */
@@ -2274,10 +2320,13 @@
           shareSetTip("再对折一次");
           shareAnim(240, function (p) { ST.foldV = shareEase(p); }, function () {
             shareAfter(function () {
-              shareState = "plane";
-              shareSetTip("折好了 · 上滑放飞");
-              shareSetMain("上滑放飞");
-              shareAnim(300, function (p) { ST.plane = shareEase(p); });
+              /* 第四段：纸叠淡出 + 飞机从中心展开（300ms）；动画结束才进 plane */
+              shareAnim(300, function (p) { ST.unfold = shareEase(p); }, function () {
+                shareState = "plane";
+                shareSetTip("折好了 · 上滑放飞");
+                shareSetMain("上滑放飞");
+                shareAnim(300, function (p) { ST.plane = shareEase(p); });
+              });
             }, 160);
           });
         }, 120);
@@ -2322,7 +2371,7 @@
     shareCancelAnim();
     shareDrag = null;
     shareState = "card";
-    ST.crease = 0; ST.foldH = 0; ST.foldV = 0; ST.plane = 0; ST.fly = 0; ST.flyX = 0; ST.rot = 0;
+    ST.crease = 0; ST.foldH = 0; ST.foldV = 0; ST.unfold = 0; ST.plane = 0; ST.fly = 0; ST.flyX = 0; ST.rot = 0;
     shareSetTip("点一下，折成纸飞机");
     shareSetMain("折成纸飞机");
   }
