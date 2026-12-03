@@ -35,7 +35,7 @@
 
 ```html
 <div class="share-stage" id="shareStage">
-  <canvas id="shareCanvas" width="1080" height="1350"></canvas>
+  <canvas id="shareCanvas"></canvas>
 </div>
 <p class="share-tip" id="shareTip">点一下，折成纸飞机</p>
 <button class="btn btn-primary" id="shareSave">折成纸飞机</button>
@@ -89,7 +89,7 @@ card --点击/按钮--> folding --约1.4s--> plane --上滑>46px--> flying --0.6
 | `flying` | 忽略输入 | 飞机飞出屏幕顶部 |
 | `done` | 主按钮「再来一次」 | toast + 提示「已存进相册」 |
 
-### 3.2 折叠（三段，全部 canvas 2D）
+### 3.2 折叠（四段，全部 canvas 2D）
 
 | 段落 | 时长 | 内容 |
 |---|---|---|
@@ -189,7 +189,7 @@ WebView 的 3D transform 在 `overflow:hidden` 容器里会撕裂（本项目实
 | 场景 | 行为 |
 |---|---|
 | 本月零支出 | 卡片正常出图，分类区显示「这个月还没花钱」，折纸与放飞不受影响 |
-| 只有收入/存钱 | 同上，主金额仍显示 `¥0.00`（沿用现有口径） |
+| 只有收入/存钱 | 同上；主金额按 0.38.1 既有口径 = 支出 + 收入（存钱不计入主金额），分类条同口径 |
 | 超长金额（`¥1,234,567.89`） | 主金额字号降到 96px，仍不换行、不越出 984 基线 |
 | 断网 | 分享卡不依赖网络，正常 |
 | 无原生壳（`window.Native` 缺失） | `nativeCall("saveImage")` 返回 `null` → 走「存不进去」提示；折纸动画照常 |
@@ -203,7 +203,8 @@ WebView 的 3D transform 在 `overflow:hidden` 容器里会撕裂（本项目实
 
 ## 7. 验收标准
 
-1. `#sheetShare` 打开后 300ms 内显示完整卡片，`#shareCanvas` 的 CSS 宽高比 = 1080:1350 = 0.8。
+1. `#sheetShare` 打开后 300ms 内显示完整卡片，`#shareCanvas` 的 CSS 宽高比 = 1080:1350 = 0.8；
+   位图按 `devicePixelRatio` 分配（≤2），不要求属性等于 1080×1350——导出走离屏 1080×1350 canvas。
 2. 点击卡片任意位置 → 进入 `folding`，卡片开始折，不会直接存相册。
 3. 折叠共四段，总时长 1.2–1.6s，每段都有可见中间帧（不是瞬切）。
 4. 折叠完成后显示纸飞机：机翼、机身、虚线折痕、椭圆投影都在。

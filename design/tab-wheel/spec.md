@@ -311,7 +311,7 @@ tilt_i = sign(i − pos) × TILT(|i − pos|)
 | 平板/横屏（宽 > 520） | `s` 按比例放大，项间距变大但 4 项仍居中；不额外加项 |
 | `safe-b` = 0（多数 Android） | 底栏 71px；`safe-b` > 0 时整条上移，轮盘内容不压缩 |
 | 拖动到首/末项继续拖 | `pos` 夹住不越界，无回弹动画；松手吸附回 0 / 3 |
-| 拖动中触发返回键 | 视为 `pointercancel`：吸附到最近整数，**不切页**；随后 `__back()` 正常执行 |
+| 拖动中触发返回键 | 视为 `pointercancel`：位置吸附回 `committed`（当前页），**不切页、不发声**；随后 `__back()` 正常执行 |
 | 弹层打开时 | 轮盘仍显示（`z-index:40` < backdrop 50），被遮罩覆盖、不可点；关闭弹层后恢复 |
 | 页面切换中 | 页面淡入 160ms（既有 `pageIn`）与轮盘吸附并行，互不阻塞 |
 | 快速连点两个不同 tab | 后一次点击覆盖 `target`，只提交最后一次落位；不排队 |
@@ -423,7 +423,7 @@ function wheelDragEnd(e, cancelled) { ... }
 |---|---|---|
 | `pointerdown` | `#tabWheel` | `setPointerCapture`；记录起点、起始 `pos`；不 `preventDefault`（保住纵向滚动） |
 | `pointermove` | `#tabWheel` | 先做 6px / 1.15 倍方向判定；成拖动后 1:1 改 `pos`，每整数格发一次反馈 |
-| `pointerup` / `pointercancel` | `#tabWheel` | `releasePointerCapture`；`pointercancel` 按「吸附、不切页」处理 |
+| `pointerup` / `pointercancel` | `#tabWheel` | `releasePointerCapture`；`pointercancel` 按「回 `committed`、不切页、不发声」处理 |
 | `dragstart` | `#tabWheel` | `preventDefault()`（WebView 里防图片/文字拖拽） |
 | `keydown` | `#tabWheel` | `←`/`→` → ±1 项（见 §3.7） |
 | `resize` / `orientationchange` | `window` | 重算 `s`、`R` 并 `place()`；**不要**重建 DOM |
