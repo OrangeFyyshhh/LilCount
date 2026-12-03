@@ -32,7 +32,7 @@
 ```powershell
 $env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
 $env:LILCOUNT_KS_PASS  = "<keystore 口令>"
-.\build.ps1                    # 默认 LilCount 0.38
+.\build.ps1                    # 默认 LilCount 0.38.1
 .\build.ps1 -Version 0.39
 ```
 
@@ -50,7 +50,7 @@ $env:LILCOUNT_KS_PASS  = "<keystore 口令>"
 ```powershell
 $env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
 $env:LILCOUNT_KS_PASS  = "<keystore 口令>"
-.\build.ps1 -Version 0.38
+.\build.ps1 -Version 0.38.1
 ```
 
 签名密钥和口令只从环境变量或命令行参数读取，仓库内不保存任何密钥文件。证书指纹

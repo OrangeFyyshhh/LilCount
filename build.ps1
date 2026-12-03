@@ -5,8 +5,8 @@
 # 产物：out\<Name>-<Version>.apk
 #
 # 用法：
-#   .\build.ps1                     # 默认 LilCount 0.38
-#   .\build.ps1 -Version 0.39
+#   .\build.ps1                     # 默认 LilCount 0.38.1
+#   .\build.ps1 -Version 0.38.1
 #   .\build.ps1 -Name test -Version 0.1 -Keystore <共享 keystore 路径>
 #
 # 注意：PATH 上的 java 可能是 Java 8（跑不了 d8.jar），本脚本一律用 $Jdk\bin\java.exe。
@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     [string]$Name = "LilCount",
-    [string]$Version = "0.38",
+    [string]$Version = "0.38.1",
     [string]$AndroidSdk = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }),
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "" }),
     [string]$Keystore = $env:LILCOUNT_KEYSTORE,
