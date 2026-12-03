@@ -427,7 +427,7 @@ function wheelDragEnd(e, cancelled) { ... }
 | `dragstart` | `#tabWheel` | `preventDefault()`（WebView 里防图片/文字拖拽） |
 | `keydown` | `#tabWheel` | `←`/`→` → ±1 项（见 §3.7） |
 | `resize` / `orientationchange` | `window` | 重算 `s`、`R` 并 `place()`；**不要**重建 DOM |
-| `click` | `.tab` | **不再单独绑**（统一走 pointer 判定），避免与拖动重复触发 |
+| `click` | `.tab` | 指针点击**不单独处理**（统一走 pointer 判定）；只接键盘合成 click（`e.detail === 0`）→ `settleTo(idx)`，避免与拖动重复触发 |
 
 内存：所有监听器在 IIFE 生命周期内，无需解绑；`requestAnimationFrame` 句柄保存在轮盘闭包里，吸附结束时置 0。
 
