@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LilCount · 底部横置轮盘（tab-wheel）spec 稿</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#8A8578;font-family:"PingFang SC","Noto Sans SC",-apple-system,sans-serif;
+  color:#1C1B18;padding:24px 24px 56px}
+.toolbar{max-width:1360px;margin:0 auto 18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  font-size:13px;color:#fff}
+.toolbar strong{font-weight:600;letter-spacing:.02em;margin-right:10px}
+.toolbar button{font:inherit;font-size:12px;padding:6px 12px;border:1px solid rgba(255,255,255,.55);
+  background:none;color:#fff;cursor:pointer;border-radius:0}
+.toolbar button.on{background:#fff;color:#1C1B18;border-color:#fff}
+.toolbar .note{opacity:.72;font-size:12px;margin-left:4px}
+.grid{max-width:1360px;margin:0 auto;display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap}
+figure{margin:0}
+figcaption{font-size:12px;color:#fff;margin-bottom:8px;letter-spacing:.03em;display:flex;align-items:center;
+  gap:8px;max-width:394px}
+figcaption button{font:inherit;font-size:11px;padding:3px 8px;border:1px solid rgba(255,255,255,.5);
+  background:none;color:#fff;cursor:pointer;border-radius:0;flex:none}
+.legend{max-width:1360px;margin:26px auto 0;font-size:12px;line-height:2;color:#fff;opacity:.88}
+.legend code{font-family:ui-monospace,Consolas,monospace;background:rgba(0,0,0,.22);padding:1px 5px}
+.legend b{font-weight:600}
+
+/* 手机 390×844 / 360×800：只用既有 token 的值 */
+.phone{position:relative;overflow:hidden;outline:1px solid rgba(0,0,0,.3);background:var(--bg)}
+.phone[data-scheme="light"]{
+  --bg:#F7F4EE;--bg-elev2:#EFEBE3;--bg-elev3:#E6E1D6;
+  --label:#1C1B18;--label2:#5C574E;--label3:#9A9488;
+  --sep:rgba(28,27,24,.14);--hairline:rgba(28,27,24,.08);
+  --bar-bg:#F7F4EE;--green:#2F5D50;--teal:#3A5B7D;--pink:#A8492F;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --safe-b:0px;
+}
+.phone[data-scheme="dark"]{
+  --bg:#15140F;--bg-elev2:#1E1C16;--bg-elev3:#26231B;
+  --label:#F2EDE1;--label2:#BDB6A6;--label3:#847D6F;
+  --sep:rgba(242,237,225,.15);--hairline:rgba(242,237,225,.08);
+  --bar-bg:#15140F;--green:#7FB59C;--teal:#7C9FC4;--pink:#C8714F;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --safe-b:0px;
+}
+.status{height:28px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 20px;font-size:11px;color:var(--label3);letter-spacing:.02em}
+.nav{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 20px;
+  border-bottom:1px solid var(--sep)}
+.wordmark{font-family:var(--serif);font-size:17px;font-weight:600;letter-spacing:.06em;color:var(--label)}
+.snd{width:30px;height:30px;display:grid;place-items:center;color:var(--label3)}
+.snd svg{width:18px;height:18px}
+.main{position:absolute;left:0;right:0;top:80px;bottom:71px;overflow-y:auto;padding:0 20px 9px}
+.page{display:none}
+.page.on{display:block}
+.big{display:flex;align-items:flex-start;gap:5px;font-family:var(--serif);font-size:60px;line-height:1;
+  margin:14px 0 0;letter-spacing:-.02em;color:var(--label)}
+.big .cur{font-family:system-ui,sans-serif;font-size:22px;line-height:1.9;color:var(--label3)}
+.big .dec{font-size:.63em;line-height:1.55;color:var(--label2)}
+.sub{font-size:11px;color:var(--label3);margin-top:8px;letter-spacing:.04em}
+.trio{display:flex;margin-top:12px;border-top:1px solid var(--sep);border-bottom:1px solid var(--sep)}
+.trio div{flex:1;padding:7px 0 6px}
+.trio div+div{border-left:1px solid var(--sep);padding-left:14px}
+.trio b{display:block;font-size:10px;font-weight:400;color:var(--label3);letter-spacing:.08em}
+.trio i{display:block;font-style:normal;font-family:var(--serif);font-size:17px;margin-top:4px}
+.rows{margin-top:14px}
+.r{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--sep);font-size:15px}
+.r span:first-child{font-size:10px;color:var(--label3);font-variant-numeric:tabular-nums;width:38px;flex:none}
+.r .w{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r .w small{display:block;font-size:10px;color:var(--label3);margin-top:3px}
+.r .v{font-family:var(--serif);font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{padding:10px 0;font-size:12px;color:var(--label3)}
+.readout{margin-top:6px;width:100%;max-width:394px;font-size:11px;line-height:1.75;color:#1C1B18;
+  background:rgba(255,255,255,.72);padding:5px 8px;font-family:ui-monospace,Consolas,monospace;letter-spacing:0}
+
+/* 底部横置轮盘：spec §2 / §5，这 6 条规则要进 app */
+.tabbar{position:absolute;left:0;right:0;bottom:0;z-index:40;background:var(--bar-bg);
+  border-top:1px solid var(--sep);padding-bottom:var(--safe-b)}
+.wheel{position:relative;height:70px;width:100%;overflow:hidden;touch-action:pan-y;
+  -webkit-user-select:none;user-select:none}
+.tab{position:absolute;left:50%;top:50%;width:46px;height:49px;margin:0;padding:0;border:0;
+  background:none;cursor:pointer;display:flex;flex-direction:column;align-items:center;
+  color:var(--label3);font:inherit;will-change:transform,opacity;-webkit-tap-highlight-color:transparent;
+  transform-origin:50% 50%;transition:color .16s linear}
+.tab.hot{color:var(--label)}
+.tab-ico{width:26px;height:26px;display:grid;place-items:center}
+.tab-ico svg{width:26px;height:26px}
+.tab-txt{margin-top:3px;height:16px;line-height:16px;font-size:13px;letter-spacing:.06em;white-space:nowrap}
+.tab-mark{width:18px;height:1px;margin-top:2px;background:var(--label);opacity:var(--mk,0)}
+.tab:active .tab-ico svg{transform:scale(.94)}
+.tab:focus-visible{outline:0}
+.tab:focus-visible .tab-txt{text-decoration:underline;text-underline-offset:3px}
+.tab[data-far="1"]{filter:blur(.6px)}
+.tab[data-far="2"]{filter:blur(1px)}
+.tab[data-far="3"]{filter:blur(1.4px)}
+.wheel.dragging .tab{filter:none !important}
+.wheel.dragging .tab-mark{opacity:.22 !important}
+.phone.heat .tab{outline:1px dashed rgba(0,120,255,.55);outline-offset:-1px}
+.phone.guide .wheel::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;
+  background:rgba(0,120,255,.45);pointer-events:none}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <strong>LilCount · 底部横置轮盘（tab-wheel）spec 稿</strong>
+  <button id="btnHeat">点击热区</button>
+  <button id="btnGuide">中轴辅助线</button>
+  <button id="btnReset">复位</button>
+  <span class="note">横向拖 / 点任一项 / 键盘 ←→；四块屏各自可切主题</span>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<p class="legend">
+  <b>几何</b>：弧半径 <code>R = 1.85 × 视口宽</code>，相邻项弧长 <code>s = 0.14 × 视口宽</code>（390 → R 721.5 / s 54.60；360 → R 666 / s 50.40）<br>
+  &nbsp;&nbsp;第 k 项：θ = asin(k·s/R)，x = R·sinθ，纵向下沉 y = R·(1−cosθ)×0.55，封顶 12px；转角按 ad 取 ±8° / ±13° / ±18°<br>
+  &nbsp;&nbsp;最远项 x = 163.8 / 151.2px；实测最外侧盒边余量 7.3 / 5.8px（pos=0），360 最紧 4.95px —— <b>4 项常驻窗内，不裁切</b><br>
+  <b>静止</b>：ad=0 → 26px 图标 / 13px 文字 / --label / 下方 18×1px 实线；ad=1 → 0.88x / 0.80 / 0.6px 模糊；ad=2 → 0.84x / 0.58 / 1px；ad=3 → 0.81x / 0.42 / 1.4px<br>
+  <b>拖动</b>：1:1 跟手；|dx| &gt; 6px 且大于 |dy| 的 1.15 倍才成拖动；拖动中关模糊、下划线降到 22%<br>
+  <b>反馈</b>：拖动每跨过一格 tick 一次（≥90ms 限流）；松手落位那一格也 tick（90ms 内已响过则跳过）<br>
+  <b>松手</b>：<code>pos += (target−pos)·(1−exp(−dt/60))</code>，误差 &lt;2px 约 275ms，落位后才 <code>switchTab()</code><br>
+  本文件的 JS 只做演示，<b>不可直接搬进 app.js</b>；真实接缝见 spec §8。
+</p>
+
+<script src="tab-wheel.js"></script>
+</body>
+</html>

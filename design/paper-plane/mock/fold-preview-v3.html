@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LilCount · 分享卡折成纸飞机 v3</title>
+<style>
+  :root{
+    --paper:#F7F4EE;--paper2:#EFEBE3;--ink:#1C1B18;--ink2:#5C574E;--ink3:#9A9488;
+    --sep:rgba(28,27,24,.14);
+    --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,"Noto Sans SC",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:#E9E4DA;color:var(--ink);font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;padding:26px 18px 56px}
+  .head{max-width:920px;margin:0 auto 18px}
+  .head h1{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 6px}
+  .head p{font-size:12px;color:#6E675B;margin:0;line-height:1.7}
+  .head b{color:var(--ink);font-weight:500}
+  .wrap{max-width:920px;margin:0 auto;display:flex;gap:30px;align-items:flex-start;flex-wrap:wrap}
+
+  .phone{position:relative;width:390px;height:844px;background:var(--paper);flex:0 0 auto;
+    overflow:hidden;box-shadow:0 30px 60px -26px rgba(28,27,24,.40),0 0 0 1px rgba(28,27,24,.10)}
+  .phone.dark{background:#15140F;color:#F2EDE1}
+  .statusbar{height:44px;display:flex;align-items:flex-end;justify-content:space-between;
+    padding:0 22px 4px;font-size:11px;color:var(--ink2)}
+  .phone.dark .statusbar{color:#BDB6A6}
+  .signals{display:flex;gap:4px;align-items:flex-end}
+  .signals i{display:block;width:3px;background:currentColor;opacity:.7}
+  .signals i:nth-child(1){height:4px}.signals i:nth-child(2){height:6px}
+  .signals i:nth-child(3){height:8px}.signals i:nth-child(4){height:10px}
+  .navrow{display:flex;align-items:center;justify-content:space-between;padding:10px 20px 8px;
+    border-bottom:1px solid var(--sep)}
+  .phone.dark .navrow{border-color:rgba(242,237,225,.15)}
+  .wordmark{font-family:var(--serif);font-size:17px;font-weight:600;letter-spacing:.06em}
+  .pagebody{padding:14px 20px}
+  .pagebody .bigt{font-family:var(--serif);font-size:30px;font-weight:600;margin:4px 0 8px}
+  .menu{border-top:1px solid var(--sep);margin-top:10px}
+  .menu div{padding:12px 0;border-bottom:1px solid var(--sep);font-size:14px;
+    display:flex;justify-content:space-between;align-items:center}
+  .phone.dark .menu,.phone.dark .menu div{border-color:rgba(242,237,225,.15)}
+  .menu div span:last-child{color:var(--ink3);font-size:11px}
+
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--paper);
+    border-top:1px solid var(--sep);padding:6px 20px 24px}
+  .phone.dark .sheet{background:#15140F;border-color:rgba(242,237,225,.15)}
+  .grabber{width:32px;height:2px;background:var(--ink3);margin:8px auto 12px}
+  .sheet h2{font-family:var(--serif);font-size:22px;font-weight:600;margin:0 0 3px}
+  .sheet .sub{font-size:11px;color:var(--ink3);letter-spacing:.04em;margin:0 0 10px;min-height:15px}
+  .phone.dark .sheet .sub{color:#847D6F}
+
+  .stage{position:relative;width:100%;height:452px}
+  .stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+  .stage.flying canvas{cursor:grabbing}
+
+  .btn{width:100%;height:46px;margin-top:6px;border:1px solid var(--sep);background:transparent;
+    color:inherit;font:inherit;font-size:15px;letter-spacing:.02em;cursor:pointer;transition:background .16s}
+  .btn:hover{background:var(--paper2)}
+  .phone.dark .btn:hover{background:#1E1C16}
+
+  .toast{position:absolute;left:50%;bottom:96px;transform:translate(-50%,10px);
+    background:var(--ink);color:var(--paper);font-size:12px;letter-spacing:.06em;
+    padding:9px 16px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;white-space:nowrap}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  .phone.dark .toast{background:#F2EDE1;color:#15140F}
+
+  .side{flex:1 1 300px;min-width:270px}
+  .side .lbl{font-size:10px;letter-spacing:.16em;color:#6E675B;margin:0 0 9px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
+  .chip{font:inherit;font-size:12px;padding:7px 12px;border:1px solid rgba(28,27,24,.18);
+    background:transparent;color:var(--ink2);cursor:pointer;transition:all .16s}
+  .chip:hover{background:#F2EEE6}
+  .chip.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .side .note{font-size:11px;line-height:1.9;color:#6E675B;border-top:1px solid rgba(28,27,24,.14);
+    padding-top:14px}
+  .side .note b{color:var(--ink);font-weight:500}
+  .steps{list-style:none;margin:0 0 20px;padding:0;font-size:11px;color:#6E675B;line-height:1.95}
+  .steps li{display:flex;gap:9px}
+  .steps em{font-style:normal;color:var(--ink);width:14px;flex:none}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <h1>分享卡 · 折成纸飞机</h1>
+  <p>点卡片 → 折两折 → 变纸飞机 → <b>按住上滑</b> → 飞出屏幕 → 存相册。可以直接玩。</p>
+</div>
+
+<div class="wrap">
+  <div class="phone" id="phone">
+    <div class="statusbar"><span id="clock">9:41</span>
+      <span class="signals"><i></i><i></i><i></i><i></i></span></div>
+    <div class="navrow"><span class="wordmark">LilCount</span>
+      <span style="font-size:12px;color:var(--ink3)">我的</span></div>
+    <div class="pagebody">
+      <div class="bigt">记录</div>
+      <div class="menu">
+        <div><span>年度总结</span><span>2026</span></div>
+        <div><span>分享卡</span><span id="menuHint">点一下折成纸飞机</span></div>
+        <div><span>桌面快捷方式</span><span></span></div>
+        <div><span>导出数据</span><span></span></div>
+      </div>
+    </div>
+
+    <div class="sheet">
+      <div class="grabber"></div>
+      <h2>分享卡</h2>
+      <div class="sub" id="sub">2026 年 12 月账单 · 点一下折成纸飞机</div>
+      <div class="stage" id="stage"><canvas id="cv"></canvas></div>
+      <button class="btn" id="mainBtn">收起来，折成纸飞机</button>
+    </div>
+
+    <div class="toast" id="toast">已存进相册</div>
+  </div>
+
+  <div class="side">
+    <p class="lbl">动作</p>
+    <div class="chips">
+      <button class="chip" id="replay">重放</button>
+      <button class="chip" id="themeBtn">墨夜</button>
+      <button class="chip" id="jumpPlane">直接看飞机</button>
+      <button class="chip" id="savePng">存一张原图</button>
+    </div>
+    <p class="lbl">分镜</p>
+    <ul class="steps">
+      <li><em>1</em>点卡片：中间压出折痕</li>
+      <li><em>2</em>下半张绕折痕翻上去，露出纸背</li>
+      <li><em>3</em>再对折一次，收成一小叠</li>
+      <li><em>4</em>纸叠展开成纸飞机，折痕还在</li>
+      <li><em>5</em>按住上滑：飞机抬头飞出屏幕</li>
+      <li><em>6</em>落地：原尺寸 PNG 写入相册</li>
+    </ul>
+    <p class="note" id="note"></p>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var W = 1080, H = 1350;
+  var VW = 342, VH = 452;
+  var CARD_W = 300, CARD_H = 375;
+  var CARD_X = (VW - CARD_W) / 2, CARD_Y = 30;
+
+  var C = {
+    paper: "#F7F4EE", ink: "#1C1B18", ink2: "#5C574E", ink3: "#9A9488",
+    green: "#2F5D50", teal: "#3A5B7D", red: "#A8492F", gold: "#A1741F"
+  };
+  var SERIF = '"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif';
+  var SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,"Noto Sans SC",sans-serif';
+
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function ease(p) { return p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2; }
+  function spaced(ctx, text, x, y, sp) {
+    var cx = x;
+    for (var i = 0; i < text.length; i++) {
+      ctx.fillText(text.charAt(i), cx, y);
+      cx += ctx.measureText(text.charAt(i)).width + sp;
+    }
+  }
+
+  var dark = false;
+
+  /* ================= 卡面 ================= */
+  function paintCard() {
+    var cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    var g = cv.getContext("2d");
+    var ink = dark ? "#F2EDE1" : C.ink;
+    var ink2 = dark ? "#BDB6A6" : C.ink2;
+    var ink3 = dark ? "#847D6F" : C.ink3;
+    var paper = dark ? "#15140F" : C.paper;
+
+    var bg = g.createLinearGradient(0, 0, W * .6, H);
+    if (dark) { bg.addColorStop(0, "#191710"); bg.addColorStop(.55, "#15140F"); bg.addColorStop(1, "#12110C"); }
+    else { bg.addColorStop(0, "#FAF7F1"); bg.addColorStop(.5, "#F7F4EE"); bg.addColorStop(1, "#F2EEE6"); }
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.030)" : "rgba(28,27,24,.026)";
+    g.lineWidth = 1;
+    for (var y = 0; y < H; y += 34) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(W, y + .5); g.stroke(); }
+
+    var tile = document.createElement("canvas");
+    tile.width = tile.height = 180;
+    var tg = tile.getContext("2d"), img = tg.createImageData(180, 180), rr = rng(20261204);
+    for (var i = 0; i < img.data.length; i += 4) {
+      var v = rr(), a = v > .82 ? 16 : v > .55 ? 7 : 2;
+      img.data[i] = dark ? 242 : 28; img.data[i + 1] = dark ? 237 : 27; img.data[i + 2] = dark ? 225 : 24;
+      img.data[i + 3] = a;
+    }
+    tg.putImageData(img, 0, 0);
+    g.fillStyle = g.createPattern(tile, "repeat");
+    g.fillRect(0, 0, W, H);
+
+    var r2 = rng(77123);
+    for (var k = 0; k < 86; k++) {
+      var fx = r2() * W, fy = r2() * H, s = 1.6 + Math.pow(r2(), 2.6) * 7.2;
+      g.save(); g.translate(fx, fy); g.rotate(r2() * 6.283);
+      g.globalAlpha = .12 + r2() * .34; g.fillStyle = C.gold;
+      g.fillRect(-s * .5, -s * .16, s, s * .32);
+      g.restore();
+    }
+    var vg = g.createRadialGradient(W / 2, H / 2, H * .34, W / 2, H / 2, H * .86);
+    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, dark ? "rgba(0,0,0,.34)" : "rgba(28,27,24,.05)");
+    g.fillStyle = vg; g.fillRect(0, 0, W, H);
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.10)" : "rgba(28,27,24,.10)";
+    g.lineWidth = 1.5; g.strokeRect(48.75, 48.75, W - 97.5, H - 97.5);
+
+    g.textBaseline = "alphabetic";
+    g.fillStyle = ink2; g.font = "500 30px " + SANS;
+    spaced(g, "LILCOUNT", 96, 152, 9);
+    g.fillStyle = dark ? "#D9B169" : C.gold; g.font = "400 30px " + SERIF;
+    g.fillText("2026 · 12", 812, 152);
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.13)" : "rgba(28,27,24,.13)";
+    g.lineWidth = 1; g.beginPath(); g.moveTo(96, 200.5); g.lineTo(W - 96, 200.5); g.stroke();
+
+    g.fillStyle = ink3; g.font = "400 30px " + SANS;
+    spaced(g, "本月支出", 96, 300, 10);
+    g.fillStyle = ink; g.font = "400 130px " + SERIF;
+    g.fillText("¥3,482.60", 92, 440);
+    g.fillStyle = dark ? "#8FC0A8" : C.green; g.font = "400 36px " + SERIF;
+    g.fillText("存入 ¥1,200.00", 96, 512);
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.13)" : "rgba(28,27,24,.13)";
+    g.beginPath(); g.moveTo(96, 590.5); g.lineTo(W - 96, 590.5); g.stroke();
+
+    g.fillStyle = ink3; g.font = "400 28px " + SANS;
+    spaced(g, "花在哪", 96, 660, 8);
+    g.textAlign = "right"; g.font = "400 24px " + SANS;
+    g.fillText("占比", 984, 660); g.textAlign = "left";
+
+    var cats = [["餐饮", "¥1,240.00", .356, C.red], ["房租", "¥1,100.00", .316, C.green],
+                ["交通", "¥486.00", .140, C.teal], ["日用", "¥356.60", .102, C.gold]];
+    cats.forEach(function (c, idx) {
+      var yy = 750 + idx * 110;
+      g.fillStyle = ink; g.font = "400 40px " + SANS; g.fillText(c[0], 96, yy);
+      g.textAlign = "right"; g.font = "400 38px " + SERIF; g.fillText(c[1], 984, yy);
+      g.textAlign = "left";
+      g.fillStyle = dark ? "rgba(242,237,225,.10)" : "rgba(28,27,24,.10)";
+      g.fillRect(96, yy + 20, W - 192, 5);
+      g.fillStyle = c[3]; g.globalAlpha = dark ? .85 : .92;
+      g.fillRect(96, yy + 20, (W - 192) * c[2], 5); g.globalAlpha = 1;
+    });
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.13)" : "rgba(28,27,24,.13)";
+    g.beginPath(); g.moveTo(96, 1150.5); g.lineTo(W - 96, 1150.5); g.stroke();
+
+    g.fillStyle = ink3; g.font = "400 26px " + SANS;
+    g.fillText("共 42 笔 · 数据只在这台手机上", 96, 1200);
+    g.fillStyle = dark ? "#D9B169" : C.gold; g.font = "500 20px " + SANS;
+    spaced(g, "LILCOUNT · 2026", 96, 1244, 6);
+
+    g.save(); g.translate(984 - 42, 1168 + 42); g.rotate(-.028);
+    g.fillStyle = dark ? "#C0563A" : C.red; g.fillRect(-42, -42, 84, 84);
+    g.fillStyle = paper; g.font = "400 44px " + SERIF;
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("记", 0, 3);
+    g.restore();
+    g.textAlign = "left"; g.textBaseline = "alphabetic";
+
+    return cv;
+  }
+
+  function paintPaper() {
+    var cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    var g = cv.getContext("2d");
+    var bg = g.createLinearGradient(0, 0, W * .6, H);
+    if (dark) { bg.addColorStop(0, "#191710"); bg.addColorStop(.55, "#15140F"); bg.addColorStop(1, "#12110C"); }
+    else { bg.addColorStop(0, "#FAF7F1"); bg.addColorStop(.5, "#F7F4EE"); bg.addColorStop(1, "#F2EEE6"); }
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.strokeStyle = dark ? "rgba(242,237,225,.030)" : "rgba(28,27,24,.026)";
+    g.lineWidth = 1;
+    for (var y = 0; y < H; y += 34) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(W, y + .5); g.stroke(); }
+    var tile = document.createElement("canvas");
+    tile.width = tile.height = 180;
+    var tg = tile.getContext("2d"), img = tg.createImageData(180, 180), rr = rng(20261204);
+    for (var i = 0; i < img.data.length; i += 4) {
+      var v = rr(), a = v > .82 ? 16 : v > .55 ? 7 : 2;
+      img.data[i] = dark ? 242 : 28; img.data[i + 1] = dark ? 237 : 27; img.data[i + 2] = dark ? 225 : 24;
+      img.data[i + 3] = a;
+    }
+    tg.putImageData(img, 0, 0);
+    g.fillStyle = g.createPattern(tile, "repeat");
+    g.fillRect(0, 0, W, H);
+    return cv;
+  }
+
+  var cardCv = paintCard();
+  var paperCv = paintPaper();
+
+  /* ================= 折纸模型 =================
+     纸张用 {w,h} 表示当前这张纸的像素宽度/高度，折一次尺寸减半。
+     foldH(angle): 下半张绕 y = h/2 的折线翻上去（angle 0→π）。
+     foldV(angle): 右半张绕 x = w/2 的折线翻到左边。
+     折叠过程中，翻起来的那半张投影高度 = (h/2)·|cos angle|，
+     并且当 angle>90° 时看到的是纸背。
+  */
+  var foldStage = document.createElement("canvas");
+  foldStage.width = W; foldStage.height = H;
+  var fs = foldStage.getContext("2d");
+
+  function drawBack(g, x, y, w, h) {
+    g.fillStyle = dark ? "#1E1C16" : "#F2EDE1";
+    g.fillRect(x, y, w, h);
+  }
+
+  /* 把 src 的上半（0,0,w,h/2）画到 (dx,dy,w,h/2)，并把下半张按角度翻上来 */
+  function foldHoriz(src, srcW, srcH, angle, dx, dy, dw, dh) {
+    fs.clearRect(0, 0, foldStage.width, foldStage.height);
+    var half = dh / 2;
+    var c = Math.cos(angle);
+    var s = Math.abs(c);
+
+    /* 保留的上半张 */
+    fs.drawImage(src, 0, 0, srcW, srcH / 2, dx, dy, dw, half);
+
+    if (s < 0.004) {
+      /* 90°：只剩一条线 */
+      return;
+    }
+
+    /* 翻起来的那半张：投影高度 half*s */
+    var flapH = half * s;
+    var flapY = c > 0 ? dy + half : dy + half - flapH;   /* c>0 在折线下方，c<0 翻到上方 */
+
+    fs.save();
+    fs.beginPath(); fs.rect(dx, flapY, dw, flapH); fs.clip();
+
+    /* 源：下半张 */
+    fs.save();
+    fs.translate(dx, dy + half);
+    fs.scale(1, c > 0 ? c : c);   /* 负数=翻面 */
+    fs.drawImage(src, 0, srcH / 2, srcW, srcH / 2, 0, 0, dw, half);
+    fs.restore();
+
+    /* 翻过 90°：纸背盖上来 */
+    var back = clamp((Math.abs(angle) - Math.PI / 2) / (Math.PI / 4), 0, 1);
+    if (back > 0.01) {
+      /* 翻面后是纸背；宣纸薄，正面仍透出一点点墨 */
+      fs.globalAlpha = back * 0.90;
+      drawBack(fs, dx, flapY, dw, flapH);
+      fs.globalAlpha = back * 0.13;
+      fs.save();
+      fs.translate(dx, dy + half);
+      fs.scale(1, c);
+      fs.drawImage(src, 0, srcH / 2, srcW, srcH / 2, 0, 0, dw, half);
+      fs.restore();
+      fs.globalAlpha = 1;
+    }
+
+    /* 折线处的阴影 */
+    var sh = Math.sin(clamp(angle / Math.PI, 0, 1) * Math.PI);
+    if (sh > 0.02) {
+      var gg = fs.createLinearGradient(0, flapY, 0, flapY + flapH);
+      if (c > 0) {
+        gg.addColorStop(0, "rgba(28,27,24,0)");
+        gg.addColorStop(1, "rgba(28,27,24," + (0.26 * sh).toFixed(3) + ")");
+      } else {
+        gg.addColorStop(0, "rgba(28,27,24," + (0.26 * sh).toFixed(3) + ")");
+        gg.addColorStop(1, "rgba(28,27,24,0)");
+      }
+      fs.fillStyle = gg;
+      fs.fillRect(dx, flapY, dw, flapH);
+    }
+    fs.restore();
+
+    /* 折痕 */
+    fs.fillStyle = dark ? "rgba(242,237,225,.24)" : "rgba(28,27,24,.24)";
+    fs.fillRect(dx, dy + half - 0.8, dw, 1.6);
+  }
+
+  function foldVert(src, srcW, srcH, angle, dx, dy, dw, dh) {
+    var out = document.createElement("canvas");
+    out.width = Math.round(dw); out.height = Math.round(dh);
+    var og = out.getContext("2d");
+    var half = dw / 2;
+    var c = Math.cos(angle);
+    var s = Math.abs(c);
+
+    og.drawImage(src, 0, 0, srcW / 2, srcH, 0, 0, half, dh);
+    if (s < 0.004) return out;
+
+    var flapW = half * s;
+    var flapX = c > 0 ? half : half - flapW;
+
+    og.save();
+    og.beginPath(); og.rect(flapX, 0, flapW, dh); og.clip();
+    og.save();
+    og.translate(half, 0);
+    og.scale(c, 1);
+    og.drawImage(src, srcW / 2, 0, srcW / 2, srcH, 0, 0, half, dh);
+    og.restore();
+
+    var back = clamp((Math.abs(angle) - Math.PI / 2) / (Math.PI / 4), 0, 1);
+    if (back > 0.01) {
+      og.globalAlpha = back * 0.90;
+      drawBack(og, flapX, 0, flapW, dh);
+      og.globalAlpha = back * 0.13;
+      og.save();
+      og.translate(half, 0);
+      og.scale(c, 1);
+      og.drawImage(src, srcW / 2, 0, srcW / 2, srcH, 0, 0, half, dh);
+      og.restore();
+      og.globalAlpha = 1;
+    }
+
+    var sh = Math.sin(clamp(angle / Math.PI, 0, 1) * Math.PI);
+    if (sh > 0.02) {
+      var gv = og.createLinearGradient(flapX, 0, flapX + flapW, 0);
+      if (c > 0) {
+        gv.addColorStop(0, "rgba(28,27,24,0)");
+        gv.addColorStop(1, "rgba(28,27,24," + (0.26 * sh).toFixed(3) + ")");
+      } else {
+        gv.addColorStop(0, "rgba(28,27,24," + (0.26 * sh).toFixed(3) + ")");
+        gv.addColorStop(1, "rgba(28,27,24,0)");
+      }
+      og.fillStyle = gv;
+      og.fillRect(flapX, 0, flapW, dh);
+    }
+    og.restore();
+
+    og.fillStyle = dark ? "rgba(242,237,225,.24)" : "rgba(28,27,24,.24)";
+    og.fillRect(half - 0.8, 0, 1.6, dh);
+    return out;
+  }
+
+  /* ================= 舞台 ================= */
+  var canvas = document.getElementById("cv");
+  var ctx = canvas.getContext("2d");
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(VW * dpr);
+  canvas.height = Math.round(VH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  var T = { foldH: 0, foldV: 0, plane: 0, fly: 0, flyX: 0 };
+  var state = "card";
+
+  function drawCardOnly() {
+    ctx.clearRect(0, 0, VW, VH);
+    ctx.save();
+    ctx.shadowColor = "rgba(28,27,24,.22)";
+    ctx.shadowBlur = 22; ctx.shadowOffsetY = 8;
+    ctx.drawImage(cardCv, CARD_X, CARD_Y, CARD_W, CARD_H);
+    ctx.restore();
+  }
+
+  /*
+    统一在「纸张坐标」里算：当前纸张的显示尺寸是 curW × curH。
+    折一次后纸张变小，折的过程中折线和翻页都在当前纸张的边界内。
+  */
+  /*
+    屏幕上的纸张状态 = 一张离屏画布 sheet（尺寸 curW × curH）。
+    折一次就生成下一张更小的纸，最后再把 sheet 贴到舞台中央。
+    这样每一步只处理「当前这张纸」，不会有跨坐标系的错位。
+  */
+  function makeSheet(w, h) {
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * 2));
+    c.height = Math.max(1, Math.round(h * 2));
+    return c;
+  }
+
+  function drawFold() {
+    ctx.clearRect(0, 0, VW, VH);
+
+    var curW = CARD_W;
+    var curH = CARD_H;
+    var sheet = makeSheet(curW, curH);
+    var sg = sheet.getContext("2d");
+    sg.drawImage(cardCv, 0, 0, sheet.width, sheet.height);
+
+    /* ---------- 第一折：下半张绕水平中线翻上去 ---------- */
+    if (T.foldH > 0.001) {
+      var a = T.foldH * Math.PI;
+      var cA = Math.cos(a);
+      var sA = Math.abs(cA);
+      var half = sheet.height / 2;
+      var next = makeSheet(curW, curH / 2);
+      var ng = next.getContext("2d");
+
+      /* 留下的上半张 */
+      ng.drawImage(sheet, 0, 0, sheet.width, half, 0, 0, next.width, next.height);
+
+      if (sA > 0.004) {
+        var flapH = next.height * sA;              /* 投影高度 */
+        var fy = cA > 0 ? next.height : next.height - flapH;
+
+        ng.save();
+        ng.beginPath(); ng.rect(0, fy, next.width, flapH); ng.clip();
+
+        /* 下半张镜像投影 */
+        ng.save();
+        ng.translate(0, next.height);
+        ng.scale(1, cA);
+        ng.drawImage(sheet, 0, half, sheet.width, half, 0, 0, next.width, next.height);
+        ng.restore();
+
+        /* 翻过 90° 后看到纸背（薄纸透出一点墨） */
+        var back = clamp((Math.abs(a) - Math.PI / 2) / (Math.PI / 4), 0, 1);
+        if (back > 0.01) {
+          ng.globalAlpha = back * 0.90;
+          drawBack(ng, 0, fy, next.width, flapH);
+          ng.globalAlpha = back * 0.13;
+          ng.save();
+          ng.translate(0, next.height);
+          ng.scale(1, cA);
+          ng.drawImage(sheet, 0, half, sheet.width, half, 0, 0, next.width, next.height);
+          ng.restore();
+          ng.globalAlpha = 1;
+        }
+
+        /* 折线阴影 */
+        var shA = Math.sin(clamp(T.foldH, 0, 1) * Math.PI);
+        if (shA > 0.02) {
+          var ga = ng.createLinearGradient(0, fy, 0, fy + flapH);
+          if (cA > 0) {
+            ga.addColorStop(0, "rgba(28,27,24," + (0.30 * shA).toFixed(3) + ")");
+            ga.addColorStop(1, "rgba(28,27,24,0)");
+          } else {
+            ga.addColorStop(0, "rgba(28,27,24,0)");
+            ga.addColorStop(1, "rgba(28,27,24," + (0.30 * shA).toFixed(3) + ")");
+          }
+          ng.fillStyle = ga;
+          ng.fillRect(0, fy, next.width, flapH);
+        }
+        ng.restore();
+      }
+
+      ng.fillStyle = dark ? "rgba(242,237,225,.26)" : "rgba(28,27,24,.26)";
+      ng.fillRect(0, next.height - 1, next.width, 2);
+
+      sheet = next;
+      curH = curH / 2;
+    }
+
+    /* ---------- 第二折：右半张绕竖中线翻到左边 ---------- */
+    if (T.foldV > 0.001) {
+      var b = T.foldV * Math.PI;
+      var cB = Math.cos(b);
+      var sB = Math.abs(cB);
+      var halfW = sheet.width / 2;
+      var nextV = makeSheet(curW / 2, curH);
+      var nv = nextV.getContext("2d");
+
+      /* 留下的左半张 */
+      nv.drawImage(sheet, 0, 0, halfW, sheet.height, 0, 0, nextV.width, nextV.height);
+
+      if (sB > 0.004) {
+        var flapW = nextV.width * sB;
+        var fx = cB > 0 ? nextV.width : nextV.width - flapW;
+
+        nv.save();
+        nv.beginPath(); nv.rect(fx, 0, flapW, nextV.height); nv.clip();
+
+        nv.save();
+        nv.translate(nextV.width, 0);
+        nv.scale(cB, 1);
+        nv.drawImage(sheet, halfW, 0, halfW, sheet.height, 0, 0, nextV.width, nextV.height);
+        nv.restore();
+
+        var backV = clamp((Math.abs(b) - Math.PI / 2) / (Math.PI / 4), 0, 1);
+        if (backV > 0.01) {
+          nv.globalAlpha = backV * 0.90;
+          drawBack(nv, fx, 0, flapW, nextV.height);
+          nv.globalAlpha = backV * 0.13;
+          nv.save();
+          nv.translate(nextV.width, 0);
+          nv.scale(cB, 1);
+          nv.drawImage(sheet, halfW, 0, halfW, sheet.height, 0, 0, nextV.width, nextV.height);
+          nv.restore();
+          nv.globalAlpha = 1;
+        }
+
+        var shB = Math.sin(clamp(T.foldV, 0, 1) * Math.PI);
+        if (shB > 0.02) {
+          var gb = nv.createLinearGradient(fx, 0, fx + flapW, 0);
+          if (cB > 0) {
+            gb.addColorStop(0, "rgba(28,27,24," + (0.30 * shB).toFixed(3) + ")");
+            gb.addColorStop(1, "rgba(28,27,24,0)");
+          } else {
+            gb.addColorStop(0, "rgba(28,27,24,0)");
+            gb.addColorStop(1, "rgba(28,27,24," + (0.30 * shB).toFixed(3) + ")");
+          }
+          nv.fillStyle = gb;
+          nv.fillRect(fx, 0, flapW, nextV.height);
+        }
+        nv.restore();
+      }
+
+      nv.fillStyle = dark ? "rgba(242,237,225,.26)" : "rgba(28,27,24,.26)";
+      nv.fillRect(nextV.width - 1, 0, 2, nextV.height);
+
+      sheet = nextV;
+      curW = curW / 2;
+    }
+
+    /* 贴到舞台：折得越小越往中间收 */
+    var dw = curW;
+    var dh = curH;
+    var dx = CARD_X + (CARD_W - dw) / 2;
+    var dy = CARD_Y + (CARD_H - dh) / 2;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(28,27,24," + (0.20 - 0.10 * (T.foldH + T.foldV) / 2).toFixed(3) + ")";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
+    ctx.drawImage(sheet, 0, 0, sheet.width, sheet.height, dx, dy, dw, dh);
+    ctx.restore();
+  }
+
+  /* ================= 纸飞机 ================= */
+  /* ================= 纸飞机 ================= */
+  var PATH_CX = 125, PATH_CY = 85;
+  var PLANE = {
+    wing: [[18, 118], [206, 20], [232, 40], [146, 132]],
+    body: [[146, 132], [232, 40], [190, 140], [158, 143]]
+  };
+
+  function poly(g, pts, k) {
+    g.beginPath();
+    pts.forEach(function (p, i) {
+      if (i) g.lineTo(p[0] * k, p[1] * k); else g.moveTo(p[0] * k, p[1] * k);
+    });
+    g.closePath();
+  }
+
+  function drawPlane(g, cx, cy, scale, rot, alpha, shadow) {
+    if (alpha <= 0.01) return;
+    var k = 0.80 * scale;
+    g.save();
+    g.globalAlpha = alpha;
+    g.translate(cx, cy);
+    g.rotate(rot);
+
+    if (shadow) {
+      g.save();
+      g.globalAlpha = alpha * 0.16;
+      g.filter = "blur(7px)";
+      g.fillStyle = dark ? "#000" : "#1C1B18";
+      g.beginPath();
+      g.ellipse(6, 60 * k, 76 * k, 12 * k, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+
+    g.translate(-PATH_CX * k, -PATH_CY * k);
+
+    poly(g, PLANE.wing, k);
+    var gr = g.createLinearGradient(20 * k, 120 * k, 220 * k, 30 * k);
+    if (dark) { gr.addColorStop(0, "#26231B"); gr.addColorStop(.55, "#1E1C16"); gr.addColorStop(1, "#2A2620"); }
+    else { gr.addColorStop(0, "#FBF8F2"); gr.addColorStop(.55, "#F2EDE1"); gr.addColorStop(1, "#E8E2D4"); }
+    g.fillStyle = gr; g.fill();
+
+    g.save();
+    poly(g, PLANE.wing, k);
+    g.clip();
+    g.globalAlpha = alpha * (dark ? 0.30 : 0.26);
+    g.drawImage(paperCv, 0, 0, W, H, 0, 0, 250 * k, 170 * k);
+    g.restore();
+    g.globalAlpha = alpha;
+
+    poly(g, PLANE.body, k);
+    var gr2 = g.createLinearGradient(150 * k, 135 * k, 220 * k, 50 * k);
+    if (dark) { gr2.addColorStop(0, "#201E18"); gr2.addColorStop(1, "#2B2721"); }
+    else { gr2.addColorStop(0, "#E4DED0"); gr2.addColorStop(1, "#F5F1E8"); }
+    g.fillStyle = gr2; g.fill();
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.30)" : "rgba(28,27,24,.34)";
+    g.lineWidth = Math.max(0.7, 0.9 * k);
+    g.beginPath(); g.moveTo(18 * k, 118 * k); g.lineTo(146 * k, 132 * k); g.stroke();
+    g.strokeStyle = dark ? "rgba(242,237,225,.18)" : "rgba(28,27,24,.20)";
+    g.setLineDash([3 * k, 4 * k]);
+    g.beginPath(); g.moveTo(18 * k, 118 * k); g.lineTo(110 * k, 96 * k); g.lineTo(146 * k, 132 * k); g.stroke();
+    g.beginPath(); g.moveTo(206 * k, 20 * k); g.lineTo(120 * k, 92 * k); g.stroke();
+    g.setLineDash([]);
+
+    g.strokeStyle = dark ? "rgba(242,237,225,.38)" : "rgba(28,27,24,.42)";
+    g.lineWidth = Math.max(0.9, 1.2 * k);
+    poly(g, PLANE.wing, k); g.stroke();
+    poly(g, PLANE.body, k); g.stroke();
+
+    g.restore();
+  }
+
+  function drawPlaneFrame(scale, alpha, rot) {
+    ctx.clearRect(0, 0, VW, VH);
+    drawPlane(ctx, VW / 2 + T.flyX, VH / 2 - 20 + T.fly, scale, rot, alpha, T.fly === 0);
+  }
+
+  function render() {
+    if (state === "card") drawCardOnly();
+    else if (state === "folding") drawFold();
+    else drawPlaneFrame(1 + T.plane * 0.02, T.plane, T.plane * 0.001);
+  }
+
+  /* ================= 动画 ================= */
+  var raf = 0;
+  function stopAnim() { if (raf) { cancelAnimationFrame(raf); raf = 0; } }
+  function animate(ms, step, done) {
+    stopAnim();
+    var t0 = performance.now();
+    function tick(now) {
+      var p = clamp((now - t0) / ms, 0, 1);
+      step(p);
+      render();
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else { raf = 0; if (done) done(); }
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  var pending = [];
+  function later(fn, ms) { pending.push(setTimeout(fn, ms)); }
+  function clearLater() { pending.forEach(clearTimeout); pending = []; }
+
+  var sub = document.getElementById("sub");
+  var mainBtn = document.getElementById("mainBtn");
+  var toast = document.getElementById("toast");
+
+  function reset() {
+    clearLater(); stopAnim();
+    state = "card";
+    T.foldH = 0; T.foldV = 0; T.plane = 0; T.fly = 0; T.flyX = 0;
+    sub.textContent = "2026 年 12 月账单 · 点一下折成纸飞机";
+    mainBtn.textContent = "收起来，折成纸飞机";
+    document.getElementById("menuHint").textContent = "点一下折成纸飞机";
+    toast.classList.remove("on");
+    render();
+  }
+
+  function fold() {
+    if (state !== "card") return;
+    state = "folding";
+    sub.textContent = "沿中线压一道折痕";
+    later(function () { sub.textContent = "下半张翻上去"; }, 240);
+    later(function () { sub.textContent = "再对折一次"; }, 900);
+
+    animate(520, function (p) { T.foldH = ease(p); }, function () {
+      later(function () {
+        animate(480, function (p) { T.foldV = ease(p); }, function () {
+          later(function () {
+            state = "plane";
+            sub.textContent = "折好了 · 按住上滑";
+            mainBtn.textContent = "上滑放飞";
+            animate(320, function (p) { T.plane = ease(p); });
+          }, 140);
+        });
+      }, 120);
+    });
+  }
+
+  function fly() {
+    if (state !== "plane") return;
+    state = "flying";
+    document.getElementById("stage").classList.add("flying");
+    sub.textContent = "飞走了";
+    animate(620, function (p) {
+      var e = p * p;
+      T.fly = -VH * 1.2 * e;
+      T.flyX = 54 * p;
+    }, function () {
+      state = "done";
+      toast.classList.add("on");
+      sub.textContent = "已存进相册";
+      mainBtn.textContent = "再来一次";
+      document.getElementById("menuHint").textContent = "已存进相册";
+      render();
+    });
+    render();
+  }
+
+  /* ================= 交互 ================= */
+  var drag = null;
+  function pt(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width * VW, y: (e.clientY - r.top) / r.height * VH };
+  }
+
+  canvas.addEventListener("pointerdown", function (e) {
+    var p = pt(e);
+    if (state === "card") { drag = { y0: p.y, id: e.pointerId }; return; }
+    if (state === "plane") {
+      canvas.setPointerCapture(e.pointerId);
+      drag = { y0: p.y, id: e.pointerId, plane: true };
+    }
+  });
+  canvas.addEventListener("pointermove", function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var p = pt(e);
+    if (state === "plane") {
+      var dy = Math.min(0, p.y - drag.y0);
+      T.fly = dy * 0.45;
+      drawPlaneFrame(1, 1, dy * 0.0009);
+    }
+  });
+  function endDrag(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var p = pt(e);
+    var dy = p.y - drag.y0;
+    var wasPlane = state === "plane";
+    drag = null;
+    if (state === "card") { fold(); return; }
+    if (wasPlane) {
+      T.fly = 0;
+      if (dy < -46) fly(); else render();
+    }
+  }
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  mainBtn.addEventListener("click", function () {
+    if (state === "card") fold();
+    else if (state === "plane") fly();
+    else if (state === "done") reset();
+  });
+
+  document.getElementById("replay").addEventListener("click", function () { reset(); later(fold, 300); });
+  document.getElementById("jumpPlane").addEventListener("click", function () {
+    reset();
+    state = "plane"; T.plane = 1;
+    sub.textContent = "折好了 · 按住上滑";
+    mainBtn.textContent = "上滑放飞";
+    render();
+  });
+  document.getElementById("themeBtn").addEventListener("click", function (e) {
+    dark = !dark;
+    document.getElementById("phone").classList.toggle("dark", dark);
+    e.currentTarget.textContent = dark ? "素纸" : "墨夜";
+    cardCv = paintCard();
+    paperCv = paintPaper();
+    render();
+  });
+  document.getElementById("savePng").addEventListener("click", function () {
+    var a = document.createElement("a");
+    a.href = cardCv.toDataURL("image/png");
+    a.download = "LilCount-2026-12.png";
+    a.click();
+  });
+
+  document.getElementById("note").innerHTML =
+    "<b>落地说明</b>：折纸是 canvas 2D 逐帧画的（不是 CSS 3D），在 WebView 里稳定。" +
+    "折的只是预览；存相册时传给原生的始终是 1080×1350 的原始卡面，飞出屏幕只是动画。";
+
+  (function clock() {
+    var d = new Date();
+    document.getElementById("clock").textContent = d.getHours() + ":" + ("0" + d.getMinutes()).slice(-2);
+  })();
+
+  var q = new URLSearchParams(location.search);
+  var s = q.get("s");
+  if (q.get("dark") === "1") document.getElementById("themeBtn").click();
+  if (s === "foldH") { state = "folding"; T.foldH = 0.55; }
+  if (s === "foldH2") { state = "folding"; T.foldH = 0.92; }
+  if (s === "foldV") { state = "folding"; T.foldH = 1; T.foldV = 0.55; }
+  if (s === "foldV2") { state = "folding"; T.foldH = 1; T.foldV = 0.92; }
+  if (s === "plane" || s === "fly") {
+    state = s === "fly" ? "flying" : "plane";
+    T.plane = 1;
+    if (s === "fly") { T.fly = -VH * 0.5; T.flyX = 30; }
+  }
+  render();
+})();
+</script>
+</body>
+</html>

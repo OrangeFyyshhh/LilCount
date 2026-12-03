@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LilCount · 统计折线拖拽（演示稿）</title>
+<style>
+/* ─────────────────────────────────────────────────────────────
+   演示稿：token 与组件规则照抄 app/assets/index.html 的素纸体系。
+   本文件里的 JS 只用于演示，不可直接搬进 app.js。
+   不允许新增十六进制色值；颜色全部走 token。
+   ───────────────────────────────────────────────────────────── */
+/* 以下十六进制值逐字来自 app/assets/index.html 的 token 定义，不是新增色值。 */
+:root{
+  --bg:#F7F4EE;--bg-elev:#F7F4EE;--bg-elev2:#EFEBE3;--bg-elev3:#E6E1D6;
+  --label:#1C1B18;--label2:#5C574E;--label3:#9A9488;
+  --sep:rgba(28,27,24,.14);--hairline:rgba(28,27,24,.08);
+  --blue:#2F5D50;--green:#2F5D50;--teal:#3A5B7D;--pink:#A8492F;--orange:#A1741F;--purple:#6A4F70;
+  --c1:#A8492F;--c2:#2F5D50;--c3:#3A5B7D;--c4:#A1741F;--c5:#6A4F70;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,"Noto Sans SC",sans-serif;
+  --soft:rgba(28,27,24,.045);--soft2:rgba(28,27,24,.07);
+  --radius-l:0px;--radius-m:0px;
+  --ease-out:cubic-bezier(.32,.72,0,1);--spring:cubic-bezier(.32,.72,0,1);
+}
+html[data-scheme="dark"]{
+  --bg:#15140F;--bg-elev:#15140F;--bg-elev2:#1E1C16;--bg-elev3:#26231B;
+  --label:#F2EDE1;--label2:#BDB6A6;--label3:#847D6F;
+  --sep:rgba(242,237,225,.15);--hairline:rgba(242,237,225,.08);
+  --blue:#7FB59C;--green:#7FB59C;--teal:#7C9FC4;--pink:#C8714F;--orange:#C79A45;--purple:#9C82A6;
+  --c1:#C8714F;--c2:#6FA890;--c3:#7C9FC4;--c4:#C39A45;--c5:#9C82A6;
+  --soft:rgba(242,237,225,.05);--soft2:rgba(242,237,225,.08);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{background:var(--bg-elev3);color:var(--label);font-family:var(--sans);font-size:16px;line-height:1.4;
+  -webkit-font-smoothing:antialiased;padding:18px 0 48px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block}
+.num{font-family:var(--serif);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+/* ── 演示台控件 ── */
+.lab{max-width:820px;margin:0 auto 14px;padding:0 12px}
+.lab h1{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 2px;letter-spacing:.02em}
+.lab p{margin:0;color:var(--label2);font-size:11px;letter-spacing:.04em;line-height:1.6}
+.lab .warn{color:var(--pink);margin-top:4px}
+.ctrls{max-width:820px;margin:0 auto 16px;padding:0 12px;display:flex;flex-wrap:wrap;gap:8px}
+.ctl{display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--sep);
+  background:var(--bg);font-size:11px;letter-spacing:.04em;color:var(--label2)}
+.ctl b{font-weight:500;color:var(--label3);font-size:9px;letter-spacing:.1em}
+.ctl button{padding:3px 7px;font-size:11px;color:var(--label3);border:1px solid transparent}
+.ctl button.on{color:var(--label);border-color:var(--label);background:var(--bg-elev2)}
+.ctl button:active{background:var(--bg-elev3)}
+.frames{max-width:820px;margin:0 auto 16px;padding:0 12px;display:flex;flex-wrap:wrap;gap:6px}
+.frames button{padding:5px 9px;font-size:11px;border:1px solid var(--sep);background:var(--bg);color:var(--label2)}
+.frames button.on{border-color:var(--label);color:var(--label);background:var(--bg-elev2)}
+
+/* ── 手机框 ── */
+.phone{width:390px;max-width:100%;height:844px;margin:0 auto;background:var(--bg);color:var(--label);
+  outline:1px solid var(--sep);position:relative;overflow:hidden;display:flex;flex-direction:column}
+.phone .page-scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 20px 24px;overscroll-behavior:contain}
+
+.large-title{font-family:var(--serif);font-size:30px;font-weight:600;letter-spacing:.01em;
+  margin:22px 0 10px;display:flex;align-items:center;gap:10px}
+.ssub{font-size:11px;color:var(--label3);letter-spacing:.06em;margin:-2px 0 12px}
+.seg{display:flex;align-items:flex-end;gap:20px;background:none;border:0;border-bottom:1px solid var(--sep);
+  border-radius:0;padding:0;margin:0 0 14px}
+.seg button{flex:0 0 auto;height:auto;padding:0 0 7px;border-radius:0;font-size:13px;font-weight:400;
+  color:var(--label3);border-bottom:1px solid transparent;
+  transition:color .16s,border-color .16s,background .12s}
+.seg button.on{color:var(--label);border-color:var(--label);background:none;font-weight:500}
+.seg button:active{background:none;color:var(--label2)}
+.card{background:transparent;border-radius:0;padding:0;box-shadow:none}
+.avg-card{padding-top:12px}
+.avg-card .big{font-family:var(--serif);font-size:42px;font-weight:400;letter-spacing:-.02em;
+  line-height:1;margin:0;color:var(--label)}
+.avg-cap{font-size:10px;color:var(--label3);letter-spacing:.06em;margin-top:8px}
+
+/* ── 图表与交互层（spec §2 / §5） ── */
+.chartbox{position:relative;margin-top:12px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.chartbox svg{width:100%;height:92px;display:block}
+.hit{pointer-events:all}
+.chart-x{display:flex;gap:6px;margin-top:6px;font-size:9px;color:var(--label3);letter-spacing:.08em}
+.chart-x span{flex:1;text-align:center}
+
+.trend-bubble{position:absolute;left:0;top:0;display:flex;align-items:baseline;gap:6px;
+  padding:5px 8px 6px;background:var(--bg-elev2);color:var(--label);
+  border:1px solid var(--sep);border-radius:0;box-shadow:none;white-space:nowrap;
+  opacity:0;pointer-events:none;z-index:2;line-height:1;
+  transition:opacity .16s var(--spring)}
+.trend-bubble.on{opacity:1}
+.trend-bubble.pinned{border-color:var(--label3)}
+/* 只给「已钉住 → 换另一天 / resize」的吸附用；拖动预览永远没有过渡 */
+.trend-bubble.snap{transition:opacity .16s var(--spring),transform .24s var(--spring)}
+.trend-bubble .d{font-family:var(--sans);font-size:9px;line-height:1;color:var(--label2);letter-spacing:.08em}
+.trend-bubble .s{font-family:var(--sans);font-size:9px;line-height:1;color:var(--label3)}
+.trend-bubble .v{font-family:var(--serif);font-size:15px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.trend-bubble .v.void{font-family:var(--sans);font-size:10px;color:var(--label2);letter-spacing:.04em}
+.trend-bubble .tail{position:absolute;width:1px;height:6px;background:var(--label3);
+  left:var(--tail-x,50%);transform:translateX(-.5px)}
+.trend-bubble:not(.tail-up) .tail{bottom:-6px}
+.trend-bubble.tail-up .tail{top:-6px}
+
+.trend-sel{opacity:0;transition:opacity .16s var(--spring)}
+.trend-sel.on{opacity:1}
+.guide.preview{stroke:var(--label3);stroke-width:1;stroke-dasharray:2 3;opacity:.45;fill:none}
+.guide.pinned{stroke:var(--label3);stroke-width:1;opacity:.55;fill:none}
+.seldot.preview{fill:var(--bg);stroke:var(--green);stroke-width:1.4}
+.seldot.pinned{fill:var(--green);stroke:var(--bg);stroke-width:1.2}
+.guide,.seldot{vector-effect:non-scaling-stroke}
+
+.stats-row{display:flex;margin-top:16px;border-top:1px solid var(--sep);border-bottom:1px solid var(--sep)}
+.stat{flex:1;background:none;border-radius:0;padding:10px 0}
+.stat + .stat{border-left:1px solid var(--sep);padding-left:12px}
+.stat .v{font-family:var(--serif);font-size:22px;font-weight:400;letter-spacing:-.01em}
+.stat .l{font-size:10px;color:var(--label3);margin-top:4px;letter-spacing:.06em}
+.listhead{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}
+.listhead h2{font-family:var(--serif);font-size:17px;font-weight:600;margin:0;letter-spacing:.01em}
+.listhead em{font-style:normal;font-size:10px;color:var(--label3);letter-spacing:.08em}
+.catbars{margin-top:2px}
+.cat{display:flex;align-items:center;gap:12px;padding:5px 0;border-bottom:1px solid var(--sep);font-size:13px}
+.cat .nm{width:54px;flex:none;color:var(--label2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cat .track{flex:1;min-width:20px;height:2px;background:var(--sep);position:relative}
+.cat .track i{position:absolute;left:0;top:0;height:2px;background:var(--label3)}
+.cat .amt{flex:0 1 auto;min-width:62px;text-align:right;font-family:var(--serif);font-size:14px;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.cat .pc{width:32px;text-align:right;font-size:10px;color:var(--label3);font-variant-numeric:tabular-nums}
+.cat-dot{display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:1px}
+.mix{display:flex;gap:0;height:5px;margin:2px 0 8px}
+.mix i{display:block;height:100%;border-right:2px solid var(--bg)}
+.mix i:last-child{border-right:0}
+.hint{font-size:11px;color:var(--label3);margin:10px 0 0;line-height:1.6;letter-spacing:.02em}
+
+/* ── 状态说明（浅色 / 深色各一份） ── */
+.notes{max-width:820px;margin:18px auto 0;padding:0 12px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:680px){.notes{grid-template-columns:1fr}}
+.note{border:1px solid var(--sep);background:var(--bg);padding:10px 12px}
+.note h3{font-family:var(--serif);font-size:13px;font-weight:600;margin:0 0 4px;letter-spacing:.04em}
+.note p{margin:0;font-size:11px;line-height:1.7;color:var(--label2);letter-spacing:.02em}
+.note code{font-family:var(--sans);font-size:10px;color:var(--label);background:var(--bg-elev2);padding:0 3px}
+.meta{max-width:820px;margin:12px auto 0;padding:0 12px;font-size:10px;color:var(--label3);letter-spacing:.05em;line-height:1.7}
+</style>
+</head>
+<body>
+
+<div class="lab">
+  <h1>统计 · 折线时间轴拖拽</h1>
+  <p>390×844 基准；可切 360 宽、深浅色、7/30 天。图上可真实拖动 / 点击。</p>
+  <p class="warn">演示稿：这里的 JS 只用于演示，不可直接搬进 app.js；实现以 spec.md 为准。</p>
+</div>
+
+<div class="ctrls">
+  <div class="ctl"><b>主题</b>
+    <button id="thLight" class="on">浅色</button><button id="thDark">深色</button>
+  </div>
+  <div class="ctl"><b>视口</b>
+    <button id="vp390" class="on">390</button><button id="vp360">360</button>
+  </div>
+  <div class="ctl"><b>档位</b>
+    <button id="rg7">近 7 天</button><button id="rg30" class="on">近 30 天</button>
+  </div>
+</div>
+
+<div class="frames" id="frames">
+  <button data-frame="idle" class="on">空闲</button>
+  <button data-frame="scrub7">拖动预览 · 7 天</button>
+  <button data-frame="scrub30">拖动预览 · 30 天</button>
+  <button data-frame="left">贴左边缘</button>
+  <button data-frame="right">贴右边缘</button>
+  <button data-frame="void">无记录日</button>
+  <button data-frame="top">最高点 · 气泡翻下</button>
+  <button data-frame="pinned">选中态 · 钉住</button>
+</div>
+
+<div class="phone" id="phone">
+  <div class="page-scroll" id="scroll">
+    <div class="large-title">统计</div>
+    <div class="ssub" id="avgSub">11月5日 — 12月4日 · 支出</div>
+    <div class="seg" id="segRange">
+      <button data-range="7">近 7 天</button>
+      <button data-range="30" class="on">近 30 天</button>
+    </div>
+
+    <div class="card avg-card">
+      <div class="big num" id="avgVal">¥0.00</div>
+      <div class="avg-cap" id="avgCap">日均支出 · 共 ¥0.00</div>
+
+      <div class="chartbox" id="trendBox">
+        <svg id="trend" viewBox="0 0 320 132" preserveAspectRatio="none"></svg>
+        <div class="trend-bubble" id="trendBubble" aria-hidden="true">
+          <span class="d" id="trendBubbleDate"></span>
+          <span class="s">·</span>
+          <span class="v" id="trendBubbleVal"></span>
+          <i class="tail" id="trendBubbleTail"></i>
+        </div>
+      </div>
+      <div class="chart-x" id="trendX"></div>
+    </div>
+
+    <div class="stats-row">
+      <div class="stat"><div class="v num" id="stCount">0</div><div class="l">笔数</div></div>
+      <div class="stat"><div class="v num" id="stMax">¥0</div><div class="l">单笔最高</div></div>
+      <div class="stat"><div class="v num" id="stStreak">6 天</div><div class="l">连续记账</div></div>
+    </div>
+
+    <div class="listhead"><h2>花在哪</h2><em>占比</em></div>
+    <div class="card catbars" id="stCats"></div>
+    <p class="hint">统计跟着你选的时段走，和账本翻月互不影响。</p>
+    <p class="hint">这是演示数据，用来检查气泡、竖线、点位与防溢出。</p>
+  </div>
+</div>
+
+<div class="notes">
+  <div class="note">
+    <h3>浅色（纸面）</h3>
+    <p id="noteLight"></p>
+  </div>
+  <div class="note">
+    <h3>深色（墨夜）</h3>
+    <p id="noteDark"></p>
+  </div>
+</div>
+<div class="meta" id="meta"></div>
+
+<script>
+/* ⚠ 演示代码：不可直接搬进 app.js。只演示交互与几何，数据与状态都是假的。 */
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var svg = $("trend");
+  var box = $("trendBox");
+  var bubble = $("trendBubble");
+  var bubbleDate = $("trendBubbleDate");
+  var bubbleVal = $("trendBubbleVal");
+  var trendX = $("trendX");
+
+  var W = 320, H = 132, PAD = 4, TOP = 14, BOTTOM = 16, SLOP = 6;
+  var range = 30;
+  var days = [], pts = [];
+  var trendSel = null;
+  var press = null;
+  var frameName = "idle";
+  var noteMode = "idle";
+  var lastKey = "";
+
+  /* 固定“今天”= 2026-12-04，保证不同时间打开演示稿状态一致 */
+  var ANCHOR = new Date(2026, 11, 4);
+  var V7 = [18.5, 84.5, 24, 0, 128.4, 42, 36.2];
+  var V30 = [
+    18.5, 0, 62, 35.6, 0, 120, 48.2, 15, 0, 88,
+    32.4, 0, 55, 210.8, 28, 0, 96.5, 44, 12, 0,
+    150, 38.6, 0
+  ].concat(V7);
+
+  function money(n) {
+    var v = Number(n) || 0;
+    var s = Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (v < 0 ? "-" : "") + "¥" + s;
+  }
+  function dayName(d) { return (d.getMonth() + 1) + "月" + d.getDate() + "日"; }
+  function fmt(d) { return (d.getMonth() + 1) + "/" + d.getDate(); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function rect() { return svg.getBoundingClientRect(); }
+
+  function buildDays() {
+    var n = range, vals = n === 7 ? V7 : V30, arr = [];
+    for (var i = n - 1; i >= 0; i--) {
+      var d = new Date(ANCHOR.getFullYear(), ANCHOR.getMonth(), ANCHOR.getDate() - i);
+      arr.push({ d: d, v: vals[n - 1 - i] });
+    }
+    days = arr;
+  }
+
+  function buildPts() {
+    var n = range;
+    var max = days.reduce(function (a, x) { return Math.max(a, x.v); }, 0);
+    pts = days.map(function (x, i) {
+      var px = PAD + i * (W - PAD * 2) / Math.max(1, n - 1);
+      var py = H - BOTTOM - (max > 0 ? (x.v / max) * (H - TOP - BOTTOM) : 0);
+      return [px, py];
+    });
+  }
+
+  function sum(arr) { return arr.reduce(function (a, x) { return a + x; }, 0); }
+
+  function render() {
+    buildDays();
+    buildPts();
+    var n = range;
+    var total = sum(days.map(function (x) { return x.v; }));
+    var active = days.filter(function (x) { return x.v > 0; }).length;
+    var maxOne = days.reduce(function (a, x) { return Math.max(a, x.v); }, 0);
+
+    $("avgSub").textContent = dayName(days[0].d) + " — " + dayName(days[n - 1].d) + " · 支出";
+    $("avgVal").textContent = money(total / (active || 1));
+    $("avgCap").textContent = "日均支出 · 共 " + money(total);
+    $("stCount").textContent = String(active + (n === 30 ? 8 : 2));
+    $("stMax").textContent = money(maxOne);
+
+    var line = pts.map(function (p, i) {
+      return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1);
+    }).join(" ");
+    var area = line + " L" + pts[pts.length - 1][0].toFixed(1) + " " + (H - BOTTOM) +
+      " L" + pts[0][0].toFixed(1) + " " + (H - BOTTOM) + " Z";
+
+    var dots = "";
+    if (n <= 7) {
+      pts.forEach(function (p) {
+        dots += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) +
+          '" r="2.6" style="fill:var(--green)"/>';
+      });
+    }
+    var gStep = (H - TOP - BOTTOM) / 3, grid = "";
+    for (var gi = 1; gi <= 3; gi++) {
+      grid += '<path class="grid" d="M0 ' + (TOP + gStep * gi).toFixed(1) + 'H' + W +
+        '" style="fill:none;stroke:var(--sep);stroke-width:1;stroke-dasharray:2 4"/>';
+    }
+    var start = pts[0];
+    svg.innerHTML =
+      '<rect class="hit" x="0" y="0" width="' + W + '" height="' + H + '" fill="transparent"/>' +
+      grid +
+      '<path class="area" d="' + area + '" style="fill:var(--green);opacity:.07"/>' +
+      '<path class="line" d="' + line + '" style="fill:none;stroke:var(--green);stroke-width:1.6;' +
+        'stroke-linecap:round;stroke-linejoin:round"/>' + dots +
+      '<g id="trendSel" class="trend-sel">' +
+        '<line id="trendGuide" class="guide preview" x1="' + start[0] + '" y1="' + TOP +
+          '" x2="' + start[0] + '" y2="' + (H - BOTTOM) + '"/>' +
+        '<circle id="trendDot" class="seldot preview" cx="' + start[0] + '" cy="' + start[1] + '" r="3.2"/>' +
+      '</g>';
+
+    trendX.innerHTML = "<span>" + fmt(days[0].d) + "</span><span>" +
+      fmt(days[Math.floor((n - 1) / 2)].d) + "</span><span>" + fmt(days[n - 1].d) + "</span>";
+
+    renderCats();
+    if (trendSel != null && trendSel >= n) clearSel();
+  }
+
+  function renderCats() {
+    var total = sum(days.map(function (x) { return x.v; }));
+    var cats = [
+      { name: "餐饮", pct: .42, col: "var(--c1)" },
+      { name: "购物", pct: .26, col: "var(--c3)" },
+      { name: "交通", pct: .18, col: "var(--c2)" },
+      { name: "好玩", pct: .14, col: "var(--c4)" }
+    ];
+    var box2 = $("stCats");
+    var mix = '<div class="mix">' + cats.map(function (c) {
+      return '<i style="width:' + (c.pct * 100).toFixed(1) + '%;background:' + c.col + '"></i>';
+    }).join("") + '</div>';
+    var rows = cats.map(function (c) {
+      return '<div class="cat"><span class="nm"><i class="cat-dot" style="background:' + c.col + '"></i>' +
+        c.name + '</span><span class="track"><i style="width:' + (c.pct * 100).toFixed(1) +
+        '%;background:' + c.col + '"></i></span><span class="amt">' + money(total * c.pct) +
+        '</span><span class="pc">' + Math.round(c.pct * 100) + '%</span></div>';
+    }).join("");
+    box2.innerHTML = mix + rows;
+  }
+
+  function hitTest(clientX) {
+    var r = rect();
+    var xView = (clientX - r.left) / r.width * W;
+    var step = (W - PAD * 2) / Math.max(1, range - 1);
+    return clamp(Math.round((xView - PAD) / step), 0, range - 1);
+  }
+
+  function showBubble(i, mode, pointerX) {
+    var d = days[i], pt = pts[i];
+    var wasPinned = bubble.classList.contains("pinned");
+    var key = i + "|" + d.v + "|" + mode;
+    if (key !== lastKey) {
+      lastKey = key;
+      bubbleDate.textContent = dayName(d.d);
+      if (d.v > 0) {
+        bubbleVal.textContent = money(d.v);
+        bubbleVal.classList.remove("void");
+      } else {
+        bubbleVal.textContent = "无记录";
+        bubbleVal.classList.add("void");
+      }
+      bubble.classList.toggle("pinned", mode === "pinned");
+      bubble.classList.toggle("snap", mode === "pinned" && wasPinned);
+    }
+    placeBubble(i, pointerX);
+    bubble.classList.add("on");
+
+    var sel = $("trendSel"), guide = $("trendGuide"), dot = $("trendDot");
+    if (!sel) return;
+    sel.classList.add("on");
+    guide.setAttribute("x1", pt[0]); guide.setAttribute("x2", pt[0]);
+    dot.setAttribute("cx", pt[0]); dot.setAttribute("cy", pt[1]);
+    guide.setAttribute("class", "guide " + (mode === "pinned" ? "pinned" : "preview"));
+    dot.setAttribute("class", "seldot " + (mode === "pinned" ? "pinned" : "preview"));
+  }
+
+  function placeBubble(i, pointerX) {
+    var r = rect();
+    var sx = r.width / W, sy = r.height / H;
+    var pt = pts[i];
+    var px = clamp(typeof pointerX === "number" ? pointerX : pt[0] * sx, 0, r.width);
+    var py = pt[1] * sy;
+    /* 用 subpixel 宽度：offsetWidth 取整会让右边缘越界约 0.2px */
+    var br = bubble.getBoundingClientRect();
+    var bw = br.width || bubble.offsetWidth;
+    var bh = br.height || bubble.offsetHeight;
+    var left = clamp(px - bw / 2, 0, Math.max(0, r.width - bw));
+    var top = py - 6 - bh, up = false;
+    if (top < 0) { top = py + 6; up = true; }
+    top = clamp(top, 0, Math.max(0, r.height - bh));
+
+    bubble.style.transform = "translate3d(" + left.toFixed(2) + "px," + top.toFixed(2) + "px,0)";
+    bubble.style.setProperty("--tail-x", clamp(px - left, 1, Math.max(1, bw - 2)).toFixed(2) + "px");
+    bubble.classList.toggle("tail-up", up);
+  }
+
+  function hideBubble() {
+    lastKey = "";
+    bubble.classList.remove("on", "pinned", "snap");
+    bubble.classList.remove("tail-up");
+    var sel = $("trendSel");
+    if (sel) sel.classList.remove("on");
+  }
+
+  function selectDay(i) {
+    trendSel = i;
+    var pt = pts[i];
+    showBubble(i, "pinned", pt[0] * rect().width / W);
+    setNote("pinned", i);
+  }
+
+  function clearSel() {
+    trendSel = null;
+    hideBubble();
+    setNote("idle");
+  }
+
+  function endPress() {
+    if (press) {
+      try { svg.releasePointerCapture(press.id); } catch (e) {}
+    }
+    press = null;
+  }
+
+  function onDown(e) {
+    if (!e.isPrimary) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    endPress();
+    press = { id: e.pointerId, x0: e.clientX, y0: e.clientY, scrubbing: false };
+    try { svg.setPointerCapture(e.pointerId); } catch (e2) {}
+    setFrameUI("");
+  }
+
+  function onMove(e) {
+    if (!press || press.id !== e.pointerId) return;
+    var dx = e.clientX - press.x0, dy = e.clientY - press.y0;
+    if (!press.scrubbing) {
+      if (Math.abs(dx) < SLOP || Math.abs(dx) < Math.abs(dy)) return;
+      press.scrubbing = true;
+      trendSel = null;             /* 拖动一开始就放弃旧选中（spec §3.2） */
+      hideBubble();
+      var sel = $("trendSel");
+      if (sel) sel.classList.remove("on");
+    }
+    var i = hitTest(e.clientX);
+    showBubble(i, "preview", e.clientX - rect().left);
+    setNote("preview", i);
+  }
+
+  function onUp(e) {
+    if (!press || press.id !== e.pointerId) return;
+    var wasScrub = press.scrubbing;
+    var x = e.clientX;
+    var dx = e.clientX - press.x0, dy = e.clientY - press.y0;
+    var moved = Math.max(Math.abs(dx), Math.abs(dy)) > SLOP;
+    endPress();
+    if (wasScrub) {
+      hideBubble();
+      setNote("idle");
+    } else if (moved) {
+      /* 纵向滚动/斜向手势：不是点击，不清旧选中 */
+      setNote("idle");
+    } else {
+      selectDay(hitTest(x));
+    }
+  }
+
+  function onCancel(e) {
+    if (!press || press.id !== e.pointerId) return;
+    var wasScrub = press.scrubbing;
+    endPress();
+    if (wasScrub) { hideBubble(); setNote("idle"); }
+  }
+
+  function onLost() {
+    if (!press) return;
+    var wasScrub = press.scrubbing;
+    press = null;
+    if (wasScrub) { hideBubble(); setNote("idle"); }
+  }
+
+  svg.addEventListener("pointerdown", onDown);
+  svg.addEventListener("pointermove", onMove);
+  svg.addEventListener("pointerup", onUp);
+  svg.addEventListener("pointercancel", onCancel);
+  svg.addEventListener("lostpointercapture", onLost);
+  window.addEventListener("blur", function () {
+    if (!press) return;
+    var wasScrub = press.scrubbing;
+    press = null;
+    if (wasScrub) { hideBubble(); setNote("idle"); }
+  });
+
+  document.addEventListener("click", function (e) {
+    if (trendSel != null && !box.contains(e.target)) clearSel();
+  }, true);
+
+  window.addEventListener("resize", function () {
+    if (press) { press = null; hideBubble(); }
+    else if (trendSel != null) {
+      bubble.classList.add("snap");
+      placeBubble(trendSel, pts[trendSel][0] * rect().width / W);
+    }
+  });
+
+  /* ── 档位 / 主题 / 视口 ── */
+  function setRange(n) {
+    range = n;
+    trendSel = null;
+    press = null;
+    hideBubble();
+    document.querySelectorAll("#segRange button").forEach(function (b) {
+      b.classList.toggle("on", Number(b.dataset.range) === n);
+    });
+    $("rg7").classList.toggle("on", n === 7);
+    $("rg30").classList.toggle("on", n === 30);
+    render();
+    setNote(n === 7 ? "idle7" : "idle");
+  }
+
+  document.querySelectorAll("#segRange button").forEach(function (b) {
+    b.addEventListener("click", function () { setFrameUI(""); setRange(Number(b.dataset.range)); });
+  });
+  $("rg7").addEventListener("click", function () { setFrameUI(""); setRange(7); });
+  $("rg30").addEventListener("click", function () { setFrameUI(""); setRange(30); });
+
+  function setScheme(s) {
+    document.documentElement.setAttribute("data-scheme", s);
+    $("thLight").classList.toggle("on", s === "light");
+    $("thDark").classList.toggle("on", s === "dark");
+    setNote(noteMode);
+  }
+  $("thLight").addEventListener("click", function () { setScheme("light"); });
+  $("thDark").addEventListener("click", function () { setScheme("dark"); });
+
+  function setViewport(w) {
+    $("phone").style.width = w + "px";
+    $("vp390").classList.toggle("on", w === 390);
+    $("vp360").classList.toggle("on", w === 360);
+    if (trendSel != null) placeBubble(trendSel, pts[trendSel][0] * rect().width / W);
+    updateMeta();
+  }
+  $("vp390").addEventListener("click", function () { setViewport(390); });
+  $("vp360").addEventListener("click", function () { setViewport(360); });
+
+  /* ── 静态帧 ── */
+  function frameBtn(name) {
+    document.querySelectorAll("#frames button").forEach(function (b) {
+      b.classList.toggle("on", b.dataset.frame === name);
+    });
+  }
+  function setFrameUI(name) {
+    frameName = name || "";
+    if (!name) {
+      document.querySelectorAll("#frames button").forEach(function (b) { b.classList.remove("on"); });
+    } else {
+      frameBtn(name);
+    }
+  }
+
+  function frame(name) {
+    press = null;
+    trendSel = null;
+    hideBubble();
+    frameBtn(name);
+    frameName = name;
+
+    if (name === "idle") {
+      setNote("idle");
+      return;
+    }
+    if (name === "pinned") {
+      setRange(30);
+      frameBtn(name);
+      selectDay(27);
+      return;
+    }
+    if (name === "scrub7" || name === "top" || name === "void" || name === "left" || name === "right") {
+      setRange(7);
+      frameBtn(name);
+    } else if (name === "scrub30") {
+      setRange(30);
+      frameBtn(name);
+    }
+
+    var i = 0, px = 0;
+    if (name === "scrub7") { i = 4; px = pts[i][0] * rect().width / W; }
+    if (name === "scrub30") { i = 27; px = pts[i][0] * rect().width / W; }
+    if (name === "left") { i = 0; px = pts[i][0] * rect().width / W; }
+    if (name === "right") { i = range - 1; px = pts[i][0] * rect().width / W; }
+    if (name === "void") { i = 3; px = pts[i][0] * rect().width / W; }
+    if (name === "top") {
+      i = days.reduce(function (best, x, k) { return x.v > days[best].v ? k : best; }, 0);
+      px = pts[i][0] * rect().width / W;
+    }
+    showBubble(i, "preview", px);
+    setNote("preview", i);
+  }
+
+  document.querySelectorAll("#frames button").forEach(function (b) {
+    b.addEventListener("click", function () { frame(b.dataset.frame); });
+  });
+
+  /* ── 状态说明 ── */
+  function setNote(mode, i) {
+    noteMode = mode;
+    var base;
+    if (mode === "idle" || mode === "idle7") {
+      base = "无气泡、无竖线、无点位；折线与网格保持原样。点某天 → 选中；横向拖 → 预览。";
+    } else if (mode === "pinned") {
+      base = "选中态：气泡边框 <code>--label3</code>，竖线实线 <code>--label3</code>，点实心 <code>--green</code>，保持到点别处 / 切档 / 离开统计页。";
+    } else if (frameName === "left" || frameName === "right") {
+      base = "贴边：气泡 <code>left</code> 夹在 <code>[0, w-bw]</code>，尾巴 <code>left=clamp(px-left,1,bw-2)</code>，仍指触点；松手即消失。";
+    } else if (frameName === "void") {
+      base = "无记录日：文案「" + dayName(days[i || 0].d) + " · 无记录」，不出现 <code>¥0.00</code>；松手即消失。";
+    } else if (frameName === "top") {
+      base = "最高点：上方放不下，气泡翻到点下方（尾巴朝上），仍完整落在 92px 舞台内。";
+    } else {
+      base = "拖动预览：气泡 <code>--bg-elev2</code> 底 / <code>--label</code> 字 / <code>--sep</code> 1px 边；竖线虚线 45%，点空心 <code>--green</code>。松手即消失。";
+    }
+    var light = base + " 浅色下 <code>--bg-elev2</code> 比纸面深一档，<code>--sep</code> 是 14% 墨色细边。";
+    var dark = base + " 墨夜下 <code>--bg-elev2</code> 比页底亮一档，<code>--sep</code> 是 15% 米白细边。";
+    if (mode === "idle" || mode === "idle7") {
+      light = base + " 无新增色值。";
+      dark = base + " 无新增色值。";
+    }
+    $("noteLight").innerHTML = light;
+    $("noteDark").innerHTML = dark;
+    updateMeta(i);
+  }
+
+  function updateMeta(i) {
+    var r = rect();
+    var idx = typeof i === "number" ? i : trendSel;
+    var s = "舞台 " + Math.round(r.width) + "×" + Math.round(r.height) + " · " + range + " 天 · 点距 " +
+      ((W - PAD * 2) / (range - 1)).toFixed(2) + " viewBox · 半步 " +
+      (((W - PAD * 2) / (range - 1)) / 2 * r.width / W).toFixed(1) + "px";
+    if (idx != null && days[idx]) s += " · 命中 " + (idx + 1) + "/" + range + " · " + dayName(days[idx].d) +
+      " · " + (days[idx].v > 0 ? money(days[idx].v) : "无记录");
+    $("meta").textContent = s;
+  }
+
+  render();
+  setNote("idle");
+  updateMeta();
+
+  /* 直达状态：index.html?frame=void&scheme=dark&w=360&range=7 */
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+    function get(k) { return q.get(k) || hash.get(k); }
+    if (get("scheme") === "dark") setScheme("dark");
+    if (get("w") === "360") setViewport(360);
+    if (get("range") === "7") setRange(7);
+    var f = get("frame");
+    if (f) frame(f);
+  })();
+})();
+</script>
+</body>
+</html>
