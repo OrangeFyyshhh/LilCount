@@ -206,6 +206,9 @@ main{flex:1;position:relative}
 .tab[data-far="3"]{filter:blur(1.4px)}
 .wheel.dragging .tab{filter:none}
 .wheel.dragging .tab-mark{opacity:.22}
+/* 吸附过程同样不模糊：.settling 覆盖「点击滑过去」这条路径，.dragging 保留到落位（spec §5.4） */
+.wheel.settling .tab{filter:none}
+.wheel.settling .tab-mark{opacity:.22}
 .wheel:focus-visible{outline:1px solid var(--sep);outline-offset:-2px}
 /* 挂载前不显示四项：它们都是 absolute 居中，未写 transform 时会叠在一起 */
 .wheel:not(.ready) .tab{visibility:hidden}
@@ -652,7 +655,7 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
   <h2 id="shareTitle">分享卡</h2>
   <p class="sub" id="shareSub">本月账单 · 点一下折成纸飞机</p>
   <div class="share-stage" id="shareStage">
-    <canvas id="shareCanvas" width="1080" height="1350"></canvas>
+    <canvas id="shareCanvas"></canvas>
   </div>
   <p class="share-tip" id="shareTip">点一下，折成纸飞机</p>
   <button class="btn btn-primary" id="shareSave">折成纸飞机</button>
