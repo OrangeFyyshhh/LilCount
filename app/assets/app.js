@@ -237,6 +237,8 @@
     $("backdrop").classList.remove("on");
     var ss = document.querySelectorAll(".sheet");
     for (var i = 0; i < ss.length; i++) ss[i].classList.remove("on");
+    /* 分享卡折叠中断：定时器与动画全部作废，下次打开仍是完整卡片（spec §6） */
+    shareAbort();
   }
   function dismiss() {
     if (sheetOpen) { try { history.back(); } catch (e) { closeSheets(); sheetOpen = false; } }
@@ -248,23 +250,266 @@
   });
   $("backdrop").addEventListener("click", dismiss);
 
-  /* ---------------- 标签栏 ---------------- */
-  var tabs = document.querySelectorAll(".tab");
+  /* ---------------- 标签栏：底部横置轮盘（design/tab-wheel） ----------------
+     选中项恒居中，手指拖的是虚拟位置 pos（0…3 浮点）；松手指数逼近吸附，
+     落位后才切页。几何全部按 spec §5.2 计算，不新增色值。 */
+  var TAB_ORDER = ["ledger", "stats", "fund", "me"];
   var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me") };
   var currentTab = "ledger";
-  function switchTab(name) {
-    if (name === currentTab) return;
-    currentTab = name;
-    for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i].dataset.tab === name);
+  var wheel = null;   /* mountTabWheel() 返回的控制器；结构缺失时为 null */
+
+  function paintTabState(name) {
+    var list = document.querySelectorAll(".tab");
+    for (var i = 0; i < list.length; i++) {
+      var on = list[i].dataset.tab === name;
+      list[i].classList.toggle("on", on);
+      list[i].setAttribute("aria-current", on ? "true" : "false");
+    }
     Object.keys(pages).forEach(function (k) { pages[k].classList.toggle("active", k === name); });
+    var wm = $("tabWheel");
+    if (wm) wm.setAttribute("data-active", name);
+  }
+
+  /* 纯渲染：currentTab / .on / aria / 页面 .active / 各页重绘 */
+  function applyTab(name) {
+    if (name === currentTab) return false;
+    if (currentTab === "stats" && name !== "stats") resetTrendScrub();   /* 离开统计页：清掉选中 */
+    currentTab = name;
+    paintTabState(name);
     haptic(6);
     if (name === "ledger") renderLedger();
     if (name === "stats") renderStats();
     if (name === "fund") renderFundPage();
+    return true;
   }
-  for (var ti = 0; ti < tabs.length; ti++) {
-    (function (t) { t.addEventListener("click", function () { switchTab(t.dataset.tab); }); })(tabs[ti]);
+  /* 外部入口（返回键 / 快捷方式 / 代码）：渲染 + 同步轮盘位置 */
+  function switchTab(name) {
+    if (!applyTab(name)) return;
+    wheelSetIndex(TAB_ORDER.indexOf(name), true);
   }
+
+  /* 外部（switchTab / resetView / __back）同步轮盘位置的唯一入口 */
+  function wheelSetIndex(i, animate) {
+    if (wheel) wheel.setIndex(i, animate);
+  }
+
+  function mountTabWheel() {
+    var host = $("tabWheel");
+    if (!host) return null;
+    var items = [];
+    var found = host.querySelectorAll(".tab");
+    for (var i = 0; i < found.length; i++) items.push(found[i]);
+    if (!items.length) return null;
+
+    var pos = 0, target = 0, committed = 0, raf = 0;
+    var drag = null, mute = false;
+    var keyAt = 0, lastCell = 0;
+    var lastW = 0;
+
+    function now() {
+      return (window.performance && performance.now) ? performance.now() : Date.now();
+    }
+    function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+    function tabName(i) { return items[i] ? items[i].dataset.tab : TAB_ORDER[0]; }
+    function tabIndex(name) {
+      for (var k = 0; k < items.length; k++) if (items[k].dataset.tab === name) return k;
+      return 0;
+    }
+    function feedback() {
+      var t = now();
+      if (t - keyAt < 90) return;
+      keyAt = t;
+      audio.key();
+      haptic(6);
+    }
+    /* 向外扇开的倾角：ad=0→0 / 1→8 / 2→13 / ≥3→18，档间线性 */
+    function tiltOf(ad) {
+      if (ad <= 0) return 0;
+      if (ad <= 1) return 8 * ad;
+      if (ad <= 2) return 8 + 5 * (ad - 1);
+      return 13 + 5 * Math.min(1, ad - 2);
+    }
+
+    /* 按 spec §5.2 的弧线几何写 transform；scale / opacity 按 ad 档间插值 */
+    function place() {
+      var W = host.clientWidth || lastW || 360;
+      lastW = W;
+      var s = 0.14 * W, R = 1.85 * W;
+      for (var k = 0; k < items.length; k++) {
+        var delta = k - pos;
+        var ad = Math.abs(delta);
+        var th = Math.asin(clamp(delta * s / R, -1, 1));
+        var x = R * Math.sin(th);
+        var y = Math.min(12, R * (1 - Math.cos(th)) * 0.55);
+        var tilt = (delta === 0 ? 0 : delta > 0 ? 1 : -1) * tiltOf(ad);
+        var scale = ad <= 0 ? 1
+          : ad <= 1 ? 1 - 0.12 * ad
+          : ad <= 2 ? 0.88 - 0.04 * (ad - 1)
+          : 0.84 - 0.03 * Math.min(1, ad - 2);
+        var op = ad <= 0 ? 1
+          : ad <= 1 ? 1 - 0.20 * ad
+          : ad <= 2 ? 0.80 - 0.22 * (ad - 1)
+          : 0.58 - 0.16 * Math.min(1, ad - 2);
+        var far = ad <= 0.5 ? 0 : ad <= 1.5 ? 1 : ad <= 2.5 ? 2 : 3;
+        items[k].style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) +
+          "px,0) rotate(" + tilt.toFixed(2) + "deg) scale(" + scale.toFixed(3) + ")";
+        items[k].style.opacity = Math.max(0, op).toFixed(3);
+        items[k].style.setProperty("--mk", Math.max(0, 1 - 2.2 * ad).toFixed(3));
+        if (items[k].getAttribute("data-far") !== String(far)) items[k].setAttribute("data-far", String(far));
+      }
+    }
+
+    function stopSettle() {
+      if (!raf) return;
+      if (window.cancelAnimationFrame) { try { cancelAnimationFrame(raf); } catch (e) {} }
+      else clearTimeout(raf);
+      raf = 0;
+    }
+
+    /* 落位：切换页面 + 反馈音（同一格不再响） */
+    function commit() {
+      committed = target;
+      var changed = applyTab(tabName(committed));
+      if (changed && !mute) audio.key();
+      mute = false;
+    }
+
+    function settleTo(t) {
+      target = clamp(Math.round(t), 0, items.length - 1);
+      stopSettle();
+      if (Math.abs(target - pos) < 0.004) { pos = target; place(); commit(); return; }
+      var last = now(), t0 = last;
+      function tick() {
+        var t2 = now();
+        var dt = Math.min(48, t2 - last);
+        last = t2;
+        pos += (target - pos) * (1 - Math.exp(-dt / 60));   /* τ=60ms，≈275ms 收敛到 2px 内 */
+        /* 硬上限 320ms：三段位移的指数尾巴会超过 spec 的 160–320ms，到点直接落位 */
+        if (Math.abs(target - pos) < 0.004 || t2 - t0 >= 320) {
+          pos = target;
+          place();
+          raf = 0;
+          commit();
+          return;
+        }
+        place();
+        raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(tick);
+      }
+      raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(tick);
+    }
+
+    function setIndex(i, animate) {
+      var t = clamp(i | 0, 0, items.length - 1);
+      stopSettle();
+      committed = t;
+      if (!animate) { pos = target = t; place(); return; }
+      settleTo(t);
+    }
+
+    function tabAtPointer(e) {
+      var el = e.target;
+      while (el && el !== host) {
+        if (el.classList && el.classList.contains("tab")) return items.indexOf(el);
+        el = el.parentNode;
+      }
+      return -1;
+    }
+
+    host.addEventListener("pointerdown", function (e) {
+      if (drag) return;
+      if (e.isPrimary === false) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      stopSettle();                     /* 按下即接管，吸附可被打断 */
+      drag = {
+        id: e.pointerId, x0: e.clientX, y0: e.clientY, start: pos,
+        active: false, abandon: false, tab: tabAtPointer(e),
+        xLast: e.clientX, tLast: now(), vx: 0
+      };
+      lastCell = Math.round(pos);
+      try { host.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+
+    host.addEventListener("pointermove", function (e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      var dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+      if (!drag.active && !drag.abandon) {
+        if (Math.abs(dx) > 6 && Math.abs(dx) > 1.15 * Math.abs(dy)) {
+          drag.active = true;
+          host.classList.add("dragging");
+        } else if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+          drag.abandon = true;          /* 纵向手势交还浏览器滚动，不 preventDefault */
+          return;
+        } else return;
+      }
+      if (drag.abandon) return;
+      var t = now();
+      var s = 0.14 * (host.clientWidth || lastW || 360);
+      drag.vx = (e.clientX - drag.xLast) / Math.max(8, t - drag.tLast);   /* dt 至少 8ms，避免瞬移算出无穷速度 */
+      drag.xLast = e.clientX;
+      drag.tLast = t;
+      pos = clamp(drag.start - dx / s, 0, items.length - 1);
+      var cell = Math.round(pos);
+      if (cell !== lastCell) { lastCell = cell; feedback(); }
+      place();
+    });
+
+    function endDrag(e, cancelled) {
+      if (!drag || drag.id !== e.pointerId) return;
+      var d = drag;
+      drag = null;
+      host.classList.remove("dragging");
+      try { if (host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
+      if (d.abandon) { settleTo(Math.round(pos)); return; }
+      if (!d.active) {
+        /* 点击：两侧项滚过去（有过程感），当前项无动作也不发声 */
+        if (!cancelled && d.tab >= 0 && d.tab !== committed) { settleTo(d.tab); return; }
+        if (Math.abs(pos - committed) > 0.004) { settleTo(committed); return; }
+        return;
+      }
+      var t = Math.round(pos);
+      /* 甩动多走一格：取最后一次移动的速度，但只在手指抬起前 100ms 内仍算「在动」 */
+      if (!cancelled && Math.abs(d.vx) > 0.45 && now() - d.tLast < 100) t += d.vx < 0 ? 1 : -1;
+      settleTo(t);
+    }
+    host.addEventListener("pointerup", function (e) { endDrag(e, false); });
+    host.addEventListener("pointercancel", function (e) { endDrag(e, true); });
+    host.addEventListener("lostpointercapture", function (e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      endDrag(e, true);
+    });
+    host.addEventListener("dragstart", function (e) { e.preventDefault(); });
+    host.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      var base = Math.round(pos);
+      var t = clamp(base + (e.key === "ArrowRight" ? 1 : -1), 0, items.length - 1);
+      if (t === base) return;
+      e.preventDefault();
+      mute = true;                      /* 键盘只提交页面，不发声 */
+      settleTo(t);
+    });
+    function relayout() { place(); }
+    window.addEventListener("resize", relayout);
+    window.addEventListener("orientationchange", relayout);
+
+    pos = target = committed = tabIndex(currentTab);
+    place();
+    host.classList.add("ready");
+    /* 老浏览器缺 PointerEvent 时，退回按 click 判定（不影响纵向滚动） */
+    if (!window.PointerEvent) {
+      for (var j = 0; j < items.length; j++) {
+        (function (el, idx) {
+          el.addEventListener("click", function () {
+            if (idx === committed) return;
+            mute = false;
+            settleTo(idx);
+          });
+        })(items[j], j);
+      }
+    }
+    return { setIndex: setIndex, place: place, indexOf: tabIndex };
+  }
+
+  wheel = mountTabWheel();
 
   /* ---------------- 账本 ---------------- */
   var view = new Date();
@@ -956,6 +1201,15 @@
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", scheme === "light" ? "#F7F4EE" : "#15140F");
     nativeCall("setScheme", scheme);
+    /* 分享卡是 canvas：深浅切换后重绘卡面与纸纹，当前折纸状态保留（spec §6） */
+    if (shareMounted) {
+      try {
+        shareCard = renderShareSheet();
+        sharePaper = sharePaperTexture(scheme === "dark");
+        shareSetupCanvas();
+        shareRender();
+      } catch (e) {}
+    }
   }
 
   function paintThemeUI() {
@@ -1054,6 +1308,199 @@
   /* ---------------- 统计 ---------------- */
   var statsRange = 30;
 
+  /* ── 折线时间轴拖拽（design/stats-scrub）：拖动 = 预览，点击 = 钉住。
+     只读 renderStats() 算好的 statsDays / statsPts / statsN，不重算 S.ledger，
+     也不写任何汇总节点。 ── */
+  var statsDays = [], statsPts = [], statsN = 30;
+  var trendSel = null;      /* 已钉住的索引；null = 未选中 */
+  var trendPress = null;    /* { id, x0, y0, scrubbing } */
+  var trendScrollLock = -1;  /* 当前气泡索引，避免每帧重写文字 */
+  var TREND_SLOP = 6;
+
+  /* 日期格式提升到模块级，气泡复用同一套（不新增第二套日期格式） */
+  function dayName(d) { return (d.getMonth() + 1) + "月" + d.getDate() + "日"; }
+
+  function trendRect() {
+    var svg = $("trend");
+    if (!svg) return null;
+    try { return svg.getBoundingClientRect(); } catch (e) { return null; }
+  }
+
+  /* 最近邻命中：i = round((x_view - 4) / step)，不做插值（spec §3.4） */
+  function trendHitTest(clientX) {
+    var r = trendRect();
+    if (!r || !r.width || !statsN) return 0;
+    var xView = (clientX - r.left) / r.width * 320;
+    var step = (320 - 8) / Math.max(1, statsN - 1);
+    var i = Math.round((xView - 4) / step);
+    return Math.max(0, Math.min(statsN - 1, i));
+  }
+
+  function trendText(i) {
+    var d = statsDays[i];
+    if (!d) return;
+    var elD = $("trendBubbleDate"), elV = $("trendBubbleVal");
+    if (elD) elD.textContent = dayName(d.d);
+    if (elV) {
+      var v = d.v || 0;
+      elV.textContent = v > 0 ? money(v) : "无记录";
+      elV.classList.toggle("void", !(v > 0));
+    }
+  }
+
+  /* 气泡定位：横向在舞台内夹紧，纵向优先放点上方，放不下翻到下方（spec §3.3） */
+  function placeTrendBubble(i, pointerX) {
+    var bub = $("trendBubble");
+    var r = trendRect(), p = statsPts[i];
+    if (!bub || !r || !r.width || !p) return;
+    var sx = r.width / 320, sy = r.height / 132;
+    var bw = bub.offsetWidth || (bub.getBoundingClientRect ? bub.getBoundingClientRect().width : 0) || 120;
+    var bh = bub.offsetHeight || (bub.getBoundingClientRect ? bub.getBoundingClientRect().height : 0) || 28;
+    var px = pointerX === undefined || pointerX === null ? p[0] * sx : pointerX;
+    px = Math.max(0, Math.min(r.width, px));
+    var py = p[1] * sy;
+    var left = Math.max(0, Math.min(r.width - bw, px - bw / 2));
+    var top = py - 6 - bh;
+    var up = false;
+    if (top < 0) { top = py + 6; up = true; }
+    top = Math.max(0, Math.min(r.height - bh, top));
+    bub.style.transform = "translate3d(" + left.toFixed(1) + "px," + top.toFixed(1) + "px,0)";
+    bub.classList.toggle("tail-up", up);
+    bub.classList.toggle("tail-down", !up);
+    var tail = $("trendBubbleTail");
+    if (tail) tail.style.left = Math.max(1, Math.min(bw - 2, px - left)).toFixed(1) + "px";
+  }
+
+  function showTrendBubble(i, mode, pointerX) {
+    if (!statsDays.length) return;
+    var bub = $("trendBubble"), sel = $("trendSel"), p = statsPts[i];
+    if (!bub || !sel || !p) return;
+    var pinned = mode === "pinned";
+    if (i !== trendScrollLock) { trendText(i); trendScrollLock = i; }
+    bub.classList.add("on");
+    bub.classList.toggle("pinned", pinned);
+    bub.classList.toggle("snap", pinned);      /* 只给已钉住态加过渡，预览必须跟手 */
+    placeTrendBubble(i, pointerX);
+    sel.classList.add("on");
+    var g = $("trendGuide"), dot = $("trendDot");
+    if (g) {
+      g.setAttribute("x1", p[0].toFixed(1));
+      g.setAttribute("x2", p[0].toFixed(1));
+      g.classList.toggle("pinned", pinned);
+    }
+    if (dot) {
+      dot.setAttribute("cx", p[0].toFixed(1));
+      dot.setAttribute("cy", p[1].toFixed(1));
+      dot.classList.toggle("pinned", pinned);
+    }
+  }
+
+  function hideTrendBubble() {
+    var bub = $("trendBubble"), sel = $("trendSel");
+    if (bub) { bub.classList.remove("on"); bub.classList.remove("snap"); }
+    if (sel) sel.classList.remove("on");
+    trendScrollLock = -1;
+  }
+
+  function selectTrendDay(i) {
+    if (!statsDays.length) return;
+    trendSel = Math.max(0, Math.min(statsDays.length - 1, i));
+    showTrendBubble(trendSel, "pinned");
+    haptic(4);
+  }
+
+  function clearTrendSelection() {
+    trendSel = null;
+    hideTrendBubble();
+  }
+
+  function resetTrendScrub() {
+    trendPress = null;
+    clearTrendSelection();
+    try {
+      var svg = $("trend");
+      if (svg && svg.releasePointerCapture && svg.hasPointerCapture && svg.hasPointerCapture(1)) svg.releasePointerCapture(1);
+    } catch (e) {}
+    var bub = $("trendBubble");
+    if (bub) { bub.classList.remove("pinned"); bub.classList.remove("snap"); }
+  }
+
+  function trendDown(e) {
+    if (!statsDays.length || !statsPts.length) return;
+    if (e.isPrimary === false) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    trendPress = { id: e.pointerId, x0: e.clientX, y0: e.clientY, scrubbing: false };
+    var svg = $("trend");
+    try { if (svg && svg.setPointerCapture) svg.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+
+  function trendMove(e) {
+    if (!trendPress || trendPress.id !== e.pointerId) return;
+    var dx = e.clientX - trendPress.x0, dy = e.clientY - trendPress.y0;
+    if (!trendPress.scrubbing) {
+      if (Math.abs(dx) >= TREND_SLOP && Math.abs(dx) >= Math.abs(dy)) {
+        trendPress.scrubbing = true;
+        /* 进入拖动的那一帧放弃旧选中，否则会留下孤儿竖线（spec §3.2） */
+        trendSel = null;
+        var sel = $("trendSel");
+        if (sel) sel.classList.remove("on");
+        trendScrollLock = -1;
+      } else return;
+    }
+    var r = trendRect();
+    showTrendBubble(trendHitTest(e.clientX), "preview", r ? e.clientX - r.left : undefined);
+  }
+
+  function trendUp(e) {
+    if (!trendPress || trendPress.id !== e.pointerId) return;
+    var press = trendPress;
+    trendPress = null;
+    var svg = $("trend");
+    try { if (svg && svg.releasePointerCapture) svg.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (press.scrubbing) { hideTrendBubble(); return; }   /* 松手不留下选中态 */
+    var dx = e.clientX - press.x0, dy = e.clientY - press.y0;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) <= TREND_SLOP) { selectTrendDay(trendHitTest(e.clientX)); return; }
+    /* 纵向滚动 / 斜向手势：不选中，也不清旧选中 */
+  }
+
+  function trendCancel(e) {
+    if (!trendPress) return;
+    if (e && e.pointerId !== undefined && trendPress.id !== e.pointerId) return;
+    var wasScrub = trendPress.scrubbing;
+    trendPress = null;
+    try { var svg = $("trend"); if (svg && svg.releasePointerCapture) svg.releasePointerCapture(e && e.pointerId); } catch (err) {}
+    if (wasScrub) hideTrendBubble();
+    if (trendSel !== null) showTrendBubble(trendSel, "pinned");   /* 未开始的选中保留 */
+  }
+
+  /* 只绑一次：监听挂在静态的 #trend 上，renderStats() 只换 innerHTML */
+  function bindTrendScrub() {
+    var svg = $("trend");
+    if (!svg) return;
+    svg.addEventListener("pointerdown", trendDown);
+    svg.addEventListener("pointermove", trendMove);
+    svg.addEventListener("pointerup", trendUp);
+    svg.addEventListener("pointercancel", trendCancel);
+    svg.addEventListener("lostpointercapture", trendCancel);
+    document.addEventListener("click", function (e) {
+      if (trendSel === null) return;
+      var box = $("trendBox");
+      if (box && !box.contains(e.target)) clearTrendSelection();
+    }, true);
+    window.addEventListener("resize", function () {
+      if (trendSel === null || !statsPts[trendSel]) { resetTrendScrub(); return; }
+      var r = trendRect();
+      placeTrendBubble(trendSel, r ? statsPts[trendSel][0] * r.width / 320 : undefined);
+    });
+    window.addEventListener("blur", function () {
+      if (!trendPress) return;
+      var wasScrub = trendPress.scrubbing;
+      trendPress = null;
+      if (wasScrub) hideTrendBubble();
+      if (trendSel !== null) showTrendBubble(trendSel, "pinned");
+    });
+  }
+
   function streakDays() {
     var set = {};
     S.ledger.forEach(function (r) { set[dayKey(r.ts)] = 1; });
@@ -1067,6 +1514,7 @@
   }
 
   function renderStats() {
+    resetTrendScrub();   /* 切档 / 保存 / 编辑 / 删除都走这里，清掉旧索引 */
     var n = statsRange, now = new Date();
     var days = [];
     for (var i = n - 1; i >= 0; i--) {
@@ -1085,7 +1533,6 @@
 
     var stTitle = document.querySelector("#p-stats .large-title");
     if (stTitle) stTitle.textContent = n === 7 ? "七天" : "三十天";
-    var dayName = function (d) { return (d.getMonth() + 1) + "月" + d.getDate() + "日"; };
     $("avgSub").textContent = dayName(days[0].d) + " — " + dayName(days[n - 1].d) + " · 支出";
     $("avgVal").textContent = money(total / (activeDays || 1));
     $("avgCap").textContent = "日均支出 · 共 " + money(total);
@@ -1116,11 +1563,16 @@
       grid += '<path class="grid" d="M0 ' + (top + gStep * gi).toFixed(1) + 'H' + W +
         '" style="fill:none;stroke:var(--sep);stroke-width:1;stroke-dasharray:2 4"/>';
     }
-    $("trend").innerHTML = grid +
+    $("trend").innerHTML = '<rect class="hit" x="0" y="0" width="' + W + '" height="' + H + '"/>' +
+      grid +
       '<path class="area" d="' + area + '" style="fill:var(--green);opacity:.07"/>' +
       '<path class="line" d="' + line + '" style="fill:none;stroke:var(--green);stroke-width:1.6;' +
         'stroke-linecap:round;stroke-linejoin:round"/>' +
-      dots;
+      dots +
+      '<g id="trendSel">' +
+        '<line id="trendGuide" x1="4" x2="4" y1="14" y2="116"/>' +
+        '<circle id="trendDot" cx="4" cy="116" r="3.2"/>' +
+      '</g>';
 
     var fmt = function (d) { return (d.getMonth() + 1) + "/" + d.getDate(); };
     $("trendX").innerHTML = "<span>" + fmt(days[0].d) + "</span><span>" +
@@ -1131,6 +1583,9 @@
     $("stMax").textContent = money(maxOne);
     $("stStreak").textContent = streakDays() + " 天";
     renderCatBars(recs, total, "stCats");
+
+    /* 交互层只读这三个缓存：不重算数据、不改汇总数字 */
+    statsDays = days; statsPts = pts; statsN = n;
   }
 
   var rangeBtns = document.querySelectorAll("#segRange button");
@@ -1217,124 +1672,739 @@
   });
   $("yearClose").addEventListener("click", dismiss);
 
-  /* ---------------- 分享卡 ---------------- */
-  function buildShareCard() {
-    var W = 1080, H = 1350;
+  /* ---------------- 分享卡：卡面 + 折纸（design/paper-plane） ----------------
+     卡面与折纸全部走 canvas 2D——WebView 里 3D transform 在 overflow:hidden 容器内会撕裂。
+     颜色一律读 :root 的既有 token（canvas 拿不到 CSS 变量，只能 getComputedStyle），
+     本文件不新增十六进制色值，也不新增 token。 */
+  var SHARE_W = 1080, SHARE_H = 1350;
+  var shareState = "card";
+  var shareCard = null;      /* 1080×1350 卡面：存相册传的就是它 */
+  var sharePaper = null;     /* 纯纸纹：飞机机翼贴图 */
+  var shareCv = null, shareCtx = null;
+  var shareMounted = false;
+  var shareRaf = 0, shareTimers = [], shareDrag = null;
+  var shareGeo = { w: 350, h: 437, cardW: 300, cardH: 375, cardX: 25, cardY: 31 };
+  var ST = { crease: 0, foldH: 0, foldV: 0, plane: 0, fly: 0, flyX: 0, rot: 0 };
+
+  function tok(name, fallback) {
+    var v = "";
+    try {
+      v = String(getComputedStyle(document.documentElement).getPropertyValue(name) || "").trim();
+    } catch (e) {}
+    return v || fallback || "black";
+  }
+  /* token → rgba()：token 本身是既有值，只在这里换算透明度，不产生新色值 */
+  function rgbaOf(css, a) {
+    var s = String(css || "").trim(), r = 0, g = 0, b = 0, m;
+    if (s.charAt(0) === "#") {
+      var h = s.slice(1);
+      if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+      r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16);
+    } else if ((m = /rgba?\(([^)]+)\)/.exec(s))) {
+      var p = m[1].split(",");
+      r = parseFloat(p[0]); g = parseFloat(p[1]); b = parseFloat(p[2]);
+    }
+    if (!isFinite(r)) r = 0;
+    if (!isFinite(g)) g = 0;
+    if (!isFinite(b)) b = 0;
+    return "rgba(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + "," + a + ")";
+  }
+  function shareRgb(css) {
+    var m = /rgba?\(([^)]+)\)/.exec(rgbaOf(css, 1));
+    var p = m ? m[1].split(",") : [0, 0, 0];
+    return [parseInt(p[0], 10) || 0, parseInt(p[1], 10) || 0, parseInt(p[2], 10) || 0];
+  }
+  /* 压暗/投影：素纸用墨的透明度，墨夜直接压黑（spec §5.1） */
+  function shareShade(a, dark) {
+    return dark ? "rgba(0,0,0," + a + ")" : rgbaOf(tok("--label"), a);
+  }
+  /* 分类色走既有 catColor()（唯一映射处），把 var(--cN) 换成 canvas 能吃的实色 */
+  function catToken(name) {
+    var v = catColor(name);
+    var m = /var\(\s*(--[\w-]+)\s*\)/.exec(String(v));
+    return m ? tok(m[1], tok("--label3")) : v;
+  }
+  function shareRng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shareSpaced(g, text, x, y, sp) {
+    var cx = x;
+    for (var i = 0; i < text.length; i++) {
+      g.fillText(text.charAt(i), cx, y);
+      cx += g.measureText(text.charAt(i)).width + sp;
+    }
+  }
+  var SHARE_SERIF = '"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif';
+  var SHARE_SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,"Noto Sans SC",sans-serif';
+
+  /* 纯纸面：纸底 + 帘纹 + 纤维颗粒 + 洒金 + 四角压暗（spec §5.1） */
+  function sharePaperTexture(dark) {
     var cv = document.createElement("canvas");
-    cv.width = W; cv.height = H;
+    cv.width = SHARE_W; cv.height = SHARE_H;
     var g = cv.getContext("2d");
+    if (!g) return cv;
+    var ink = tok("--label"), gold = tok("--orange");
 
-    var bg = g.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, "#0A0F14");
-    bg.addColorStop(0.55, "#0D141C");
-    bg.addColorStop(1, "#0A1018");
-    g.fillStyle = bg;
-    g.fillRect(0, 0, W, H);
+    g.fillStyle = tok("--bg");
+    g.fillRect(0, 0, SHARE_W, SHARE_H);
+    var grad = g.createLinearGradient(0, 0, SHARE_W * 0.6, SHARE_H);
+    grad.addColorStop(0, rgbaOf(ink, 0));
+    grad.addColorStop(0.55, rgbaOf(ink, 0));
+    grad.addColorStop(1, rgbaOf(ink, 0.05));
+    g.fillStyle = grad;
+    g.fillRect(0, 0, SHARE_W, SHARE_H);
 
-    var glow = g.createRadialGradient(W * 0.82, H * 0.12, 20, W * 0.82, H * 0.12, 620);
-    glow.addColorStop(0, "rgba(76,141,255,.34)");
-    glow.addColorStop(1, "rgba(76,141,255,0)");
-    g.fillStyle = glow;
-    g.fillRect(0, 0, W, H);
+    g.strokeStyle = rgbaOf(ink, dark ? 0.030 : 0.026);
+    g.lineWidth = 1;
+    for (var y = 0; y < SHARE_H; y += 34) {
+      g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(SHARE_W, y + 0.5); g.stroke();
+    }
 
-    var glow2 = g.createRadialGradient(W * 0.12, H * 0.92, 20, W * 0.12, H * 0.92, 520);
-    glow2.addColorStop(0, "rgba(99,230,190,.22)");
-    glow2.addColorStop(1, "rgba(99,230,190,0)");
-    g.fillStyle = glow2;
-    g.fillRect(0, 0, W, H);
+    var tile = document.createElement("canvas");
+    tile.width = tile.height = 180;
+    var tg = tile.getContext("2d");
+    if (tg && tg.createImageData) {
+      var img = tg.createImageData(180, 180), rr = shareRng(20261204), rgb = shareRgb(ink);
+      for (var i = 0; i < img.data.length; i += 4) {
+        var v = rr(), a = v > 0.82 ? 16 : v > 0.55 ? 7 : 2;
+        img.data[i] = rgb[0]; img.data[i + 1] = rgb[1]; img.data[i + 2] = rgb[2]; img.data[i + 3] = a;
+      }
+      tg.putImageData(img, 0, 0);
+      g.fillStyle = g.createPattern(tile, "repeat");
+      g.fillRect(0, 0, SHARE_W, SHARE_H);
+    }
+
+    var r2 = shareRng(77123);
+    for (var k = 0; k < 86; k++) {
+      var fx = r2() * SHARE_W, fy = r2() * SHARE_H, s = 1.6 + Math.pow(r2(), 2.6) * 7.2;
+      g.save();
+      g.translate(fx, fy); g.rotate(r2() * 6.283);
+      g.globalAlpha = 0.12 + r2() * 0.34;
+      g.fillStyle = gold;
+      g.fillRect(-s * 0.5, -s * 0.16, s, s * 0.32);
+      g.restore();
+    }
+
+    var vg = g.createRadialGradient(SHARE_W / 2, SHARE_H / 2, SHARE_H * 0.34,
+      SHARE_W / 2, SHARE_H / 2, SHARE_H * 0.86);
+    vg.addColorStop(0, rgbaOf(ink, 0));
+    vg.addColorStop(1, shareShade(dark ? 0.34 : 0.05, dark));
+    g.fillStyle = vg;
+    g.fillRect(0, 0, SHARE_W, SHARE_H);
+    return cv;
+  }
+
+  /* 卡面（1080×1350，导出即所见）：纸纹 + 月份 + 金额 + 分类条 + 印章 */
+  function renderShareSheet() {
+    var cv = document.createElement("canvas");
+    cv.width = SHARE_W; cv.height = SHARE_H;
+    var g = cv.getContext("2d");
+    if (!g) return cv;
+    var dark = resolveScheme() === "dark";
+    var ink = tok("--label"), ink2 = tok("--label2"), ink3 = tok("--label3");
+    var gold = tok("--orange"), green = tok("--green"), pink = tok("--pink"), paperBg = tok("--bg");
 
     var now = new Date();
     var monthAll = monthRecords(now);
-    var recs = monthAll.filter(function (r) { return !isSave(r); });
-    var saves = monthAll.filter(isSave);
-    var total = sumOf(recs), saveSum = sumOf(saves);
+    /* 口径与统计页一致：卡面只算支出（收入/存钱不计入主金额与分类条） */
+    var recs = monthAll.filter(function (r) { return !isSave(r) && !isIncome(r); });
+    var total = sumOf(recs);
+    var saveSum = sumOf(monthAll.filter(isSave));
 
-    // 顶部品牌
-    g.fillStyle = "#63E6BE";
-    g.font = "600 34px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText("LilCount", 80, 128);
-    g.fillStyle = "rgba(235,235,245,.45)";
-    g.font = "400 30px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText(now.getFullYear() + " 年 " + (now.getMonth() + 1) + " 月账单", 80, 186);
+    var pv = sharePaperTexture(dark);
+    try { g.drawImage(pv, 0, 0); } catch (e) { g.fillStyle = paperBg; g.fillRect(0, 0, SHARE_W, SHARE_H); }
 
-    // 金额
-    g.fillStyle = "rgba(235,235,245,.55)";
-    g.font = "400 34px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText("本月支出", 80, 306);
-    g.fillStyle = "#FFFFFF";
-    g.font = "700 128px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText(money(total), 74, 440);
+    /* 印刷边线 + 分隔线（内缩 48.75 / 1.5px） */
+    g.strokeStyle = rgbaOf(ink, 0.10);
+    g.lineWidth = 1.5;
+    g.strokeRect(48.75, 48.75, SHARE_W - 97.5, SHARE_H - 97.5);
+    g.strokeStyle = rgbaOf(ink, 0.13);
+    g.lineWidth = 1;
+    [200.5, 590.5, 1150.5].forEach(function (yy) {
+      g.beginPath(); g.moveTo(96, yy); g.lineTo(SHARE_W - 96, yy); g.stroke();
+    });
 
-    // 存入
-    g.fillStyle = "#30D158";
-    g.font = "500 40px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText("存入 " + money(saveSum), 80, 512);
+    g.textAlign = "left";
+    g.textBaseline = "alphabetic";
+    g.fillStyle = ink2;
+    g.font = "500 30px " + SHARE_SANS;
+    shareSpaced(g, "LILCOUNT", 96, 152, 9);
 
-    // 分隔线
-    g.strokeStyle = "rgba(255,255,255,.10)";
-    g.lineWidth = 2;
-    g.beginPath(); g.moveTo(80, 580); g.lineTo(W - 80, 580); g.stroke();
+    g.fillStyle = gold;
+    g.font = "400 30px " + SHARE_SERIF;
+    g.textAlign = "right";
+    g.fillText(now.getFullYear() + " · " + pad(now.getMonth() + 1), SHARE_W - 96, 152);
+    g.textAlign = "left";
 
-    // 分类
+    g.fillStyle = ink3;
+    g.font = "400 30px " + SHARE_SANS;
+    shareSpaced(g, "本月支出", 96, 300, 10);
+
+    /* 主金额：130px 起，超长（¥1,234,567.89）降到 96px，绝不越出 984 基线 */
+    var amtText = money(total), size = 130;
+    g.font = "400 " + size + "px " + SHARE_SERIF;
+    while (size > 72 && g.measureText(amtText).width > (SHARE_W - 96 - 92)) {
+      size -= 6;
+      g.font = "400 " + size + "px " + SHARE_SERIF;
+    }
+    g.fillStyle = ink;
+    g.fillText(amtText, 92, 440);
+
+    g.fillStyle = green;
+    g.font = "400 36px " + SHARE_SERIF;
+    g.fillText("存入 " + money(saveSum), 96, 512);
+
+    g.fillStyle = ink3;
+    g.font = "400 28px " + SHARE_SANS;
+    shareSpaced(g, "花在哪", 96, 660, 8);
+    g.textAlign = "right";
+    g.font = "400 24px " + SHARE_SANS;
+    g.fillText("占比", SHARE_W - 96, 660);
+    g.textAlign = "left";
+
     var sums = {};
     recs.forEach(function (r) { sums[r.cat] = (sums[r.cat] || 0) + r.amount; });
     var arr = Object.keys(sums).map(function (k) {
       return { cat: catOf(k), v: sums[k] };
     }).sort(function (a, b) { return b.v - a.v; }).slice(0, 4);
+    var maxOne = arr.length ? arr[0].v : 1;
 
-    g.fillStyle = "rgba(235,235,245,.55)";
-    g.font = "400 30px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText("花在哪", 80, 660);
-
-    var y0 = 720;
     arr.forEach(function (x, i) {
-      var y = y0 + i * 128;
-      g.fillStyle = "rgba(255,255,255,.12)";
-      g.fillRect(80, y + 52, W - 160, 12);
-      g.fillStyle = x.cat.color;
-      var w = Math.max(12, (x.v / (arr[0].v || 1)) * (W - 160));
-      g.fillRect(80, y + 52, w, 12);
-      g.fillStyle = "#FFFFFF";
-      g.font = "500 40px -apple-system, 'Noto Sans SC', sans-serif";
-      g.fillText(x.cat.name, 80, y + 34);
-      g.fillStyle = "rgba(235,235,245,.7)";
-      g.font = "400 36px -apple-system, 'Noto Sans SC', sans-serif";
+      var yy = 750 + i * 110;
+      g.fillStyle = ink;
+      g.font = "400 40px " + SHARE_SANS;
+      g.fillText(x.cat.name, 96, yy);
       g.textAlign = "right";
-      g.fillText(money(x.v), W - 80, y + 34);
+      g.font = "400 38px " + SHARE_SERIF;
+      g.fillText(money(x.v), SHARE_W - 96, yy);
       g.textAlign = "left";
+      g.fillStyle = rgbaOf(ink, 0.10);
+      g.fillRect(96, yy + 20, SHARE_W - 192, 5);
+      g.fillStyle = catToken(x.cat.name);
+      g.globalAlpha = dark ? 0.85 : 0.92;
+      g.fillRect(96, yy + 20, Math.max(5, (SHARE_W - 192) * (x.v / (maxOne || 1))), 5);
+      g.globalAlpha = 1;
     });
 
-    if (arr.length === 0) {
-      g.fillStyle = "rgba(235,235,245,.35)";
-      g.font = "400 36px -apple-system, 'Noto Sans SC', sans-serif";
-      g.fillText("这个月还没花钱", 80, 780);
+    if (!arr.length) {
+      g.fillStyle = rgbaOf(ink, 0.35);
+      g.font = "400 36px " + SHARE_SANS;
+      g.fillText("这个月还没花钱", 96, 780);
     }
 
-    // 底部
-    g.fillStyle = "rgba(235,235,245,.30)";
-    g.font = "400 30px -apple-system, 'Noto Sans SC', sans-serif";
-    g.fillText("共 " + recs.length + " 笔 · 数据只在这台手机上", 80, H - 96);
-    g.fillStyle = "rgba(99,230,190,.85)";
-    g.fillText("LilCount", 80, H - 46);
+    g.fillStyle = ink3;
+    g.font = "400 26px " + SHARE_SANS;
+    g.fillText("共 " + recs.length + " 笔 · 数据只在这台手机上", 96, 1200);
+    g.fillStyle = gold;
+    g.font = "500 20px " + SHARE_SANS;
+    shareSpaced(g, "LILCOUNT · " + now.getFullYear(), 96, 1244, 6);
 
-    return cv.toDataURL("image/png");
+    /* 印章：84×84，--pink，-1.6 度 */
+    g.save();
+    g.translate(SHARE_W - 96 - 42, 1168 + 42);
+    g.rotate(-0.028);
+    g.fillStyle = pink;
+    g.fillRect(-42, -42, 84, 84);
+    g.fillStyle = paperBg;
+    g.font = "400 44px " + SHARE_SERIF;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("记", 0, 3);
+    g.restore();
+    g.textAlign = "left";
+    g.textBaseline = "alphabetic";
+
+    return cv;
+  }
+
+  /* ---------------- 舞台与逐帧绘制 ---------------- */
+  function shareRafAdd(fn) {
+    if (window.requestAnimationFrame) return requestAnimationFrame(fn);
+    return setTimeout(function () {
+      fn((window.performance && performance.now) ? performance.now() : Date.now());
+    }, 16);
+  }
+  function shareRafKill(id) {
+    if (!id) return;
+    if (window.cancelAnimationFrame) { try { cancelAnimationFrame(id); } catch (e) {} }
+    else clearTimeout(id);
+  }
+  function shareCancelAnim() { shareRafKill(shareRaf); shareRaf = 0; }
+  function shareAnim(ms, step, done) {
+    shareCancelAnim();
+    var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+    function tick(now) {
+      var p = Math.min(1, Math.max(0, (now - t0) / ms));
+      step(p);
+      shareRender();
+      if (p < 1) shareRaf = shareRafAdd(tick);
+      else { shareRaf = 0; if (done) done(); }
+    }
+    shareRaf = shareRafAdd(tick);
+  }
+  function shareAfter(fn, ms) { shareTimers.push(setTimeout(fn, ms)); }
+  function shareClearTimers() { shareTimers.forEach(clearTimeout); shareTimers = []; }
+  function shareEase(p) {
+    return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+  }
+
+  function shareSetupCanvas() {
+    if (!shareCv) return;
+    var r = null;
+    try { r = shareCv.getBoundingClientRect(); } catch (e) {}
+    var w = (r && r.width) || shareCv.clientWidth || 350;
+    var h = (r && r.height) || Math.round(w * 1.25);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var bw = Math.max(1, Math.round(w * dpr)), bh = Math.max(1, Math.round(h * dpr));
+    if (shareCv.width !== bw || shareCv.height !== bh) { shareCv.width = bw; shareCv.height = bh; }
+    shareGeo.w = w;
+    shareGeo.h = h;
+    shareGeo.cardW = Math.min(300, w - 16);
+    shareGeo.cardH = shareGeo.cardW * 375 / 300;
+    shareGeo.cardX = (w - shareGeo.cardW) / 2;
+    shareGeo.cardY = Math.max(10, (h - shareGeo.cardH) / 2);
+    if (shareCtx && shareCtx.setTransform) shareCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function shareDrawCard(g) {
+    if (!shareCard) return;
+    g.save();
+    g.shadowColor = shareShade(0.22, resolveScheme() === "dark");
+    g.shadowBlur = 22;
+    g.shadowOffsetY = 8;
+    g.drawImage(shareCard, shareGeo.cardX, shareGeo.cardY, shareGeo.cardW, shareGeo.cardH);
+    g.restore();
+  }
+
+  function shareSheetCanvas(w, h) {
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * 2));
+    c.height = Math.max(1, Math.round(h * 2));
+    return c;
+  }
+
+  /* 折纸：第一步下半张绕中线翻上去，第二步右半张绕竖线折到左边，
+     最后剩左上四分之一；每一步都按 cos 投影 + 过 90° 后显示纸背（spec §3.2）。 */
+  function shareDrawFold(g) {
+    if (!shareCard) return;
+    var dark = resolveScheme() === "dark";
+    var ink = tok("--label");
+    var creaseInk = rgbaOf(ink, 0.26);
+    var backFill = tok("--bg-elev2");
+    var shadow = function (a) { return shareShade(a, dark); };
+
+    if (ST.foldH <= 0.001 && ST.foldV <= 0.001) {
+      shareDrawCard(g);
+      if (ST.crease > 0) {
+        var cw = shareGeo.cardW * Math.min(1, ST.crease);
+        var mx = shareGeo.cardX + shareGeo.cardW / 2;
+        var my = shareGeo.cardY + shareGeo.cardH / 2;
+        g.fillStyle = creaseInk;
+        g.fillRect(mx - cw / 2, my - 0.8, cw, 1.6);
+      }
+      return;
+    }
+
+    var curW = shareGeo.cardW, curH = shareGeo.cardH;
+    var sheet = shareSheetCanvas(curW, curH);
+    var sg = sheet.getContext("2d");
+    if (!sg) return;
+    sg.drawImage(shareCard, 0, 0, sheet.width, sheet.height);
+
+    /* 第一折：水平中线，下半张翻上去 */
+    if (ST.foldH > 0.001) {
+      var a = ST.foldH * Math.PI, cA = Math.cos(a), sA = Math.abs(cA);
+      var half = sheet.height / 2;
+      var next = shareSheetCanvas(curW, curH / 2);
+      var ng = next.getContext("2d");
+      if (ng) {
+        ng.drawImage(sheet, 0, 0, sheet.width, half, 0, 0, next.width, next.height);
+        if (sA > 0.004) {
+          var flapH = next.height * sA;
+          var fy = cA > 0 ? next.height : next.height - flapH;
+          ng.save();
+          ng.beginPath(); ng.rect(0, fy, next.width, flapH); ng.clip();
+          ng.save();
+          ng.translate(0, next.height);
+          ng.scale(1, cA);
+          ng.drawImage(sheet, 0, half, sheet.width, half, 0, 0, next.width, next.height);
+          ng.restore();
+          var back = Math.min(1, Math.max(0, (Math.abs(a) - Math.PI / 2) / (Math.PI / 4)));
+          if (back > 0.01) {
+            ng.globalAlpha = back * 0.90;
+            ng.fillStyle = backFill;
+            ng.fillRect(0, fy, next.width, flapH);
+            ng.globalAlpha = back * 0.13;
+            ng.save();
+            ng.translate(0, next.height);
+            ng.scale(1, cA);
+            ng.drawImage(sheet, 0, half, sheet.width, half, 0, 0, next.width, next.height);
+            ng.restore();
+            ng.globalAlpha = 1;
+          }
+          var shA = Math.sin(Math.min(1, Math.max(0, ST.foldH)) * Math.PI);
+          if (shA > 0.02) {
+            var ga = ng.createLinearGradient(0, fy, 0, fy + flapH);
+            if (cA > 0) { ga.addColorStop(0, shadow(0)); ga.addColorStop(1, shadow(0.30 * shA)); }
+            else { ga.addColorStop(0, shadow(0.30 * shA)); ga.addColorStop(1, shadow(0)); }
+            ng.fillStyle = ga;
+            ng.fillRect(0, fy, next.width, flapH);
+          }
+          ng.restore();
+        }
+        ng.fillStyle = creaseInk;
+        ng.fillRect(0, next.height - 1, next.width, 2);
+      }
+      sheet = next;
+      curH = curH / 2;
+    }
+
+    /* 第二折：竖中线，右半张折到左边 */
+    if (ST.foldV > 0.001) {
+      var b = ST.foldV * Math.PI, cB = Math.cos(b), sB = Math.abs(cB);
+      var halfW = sheet.width / 2;
+      var nextV = shareSheetCanvas(curW / 2, curH);
+      var nv = nextV.getContext("2d");
+      if (nv) {
+        nv.drawImage(sheet, 0, 0, halfW, sheet.height, 0, 0, nextV.width, nextV.height);
+        if (sB > 0.004) {
+          var flapW = nextV.width * sB;
+          var fx = cB > 0 ? nextV.width : nextV.width - flapW;
+          nv.save();
+          nv.beginPath(); nv.rect(fx, 0, flapW, nextV.height); nv.clip();
+          nv.save();
+          nv.translate(nextV.width, 0);
+          nv.scale(cB, 1);
+          nv.drawImage(sheet, halfW, 0, halfW, sheet.height, 0, 0, nextV.width, nextV.height);
+          nv.restore();
+          var backV = Math.min(1, Math.max(0, (Math.abs(b) - Math.PI / 2) / (Math.PI / 4)));
+          if (backV > 0.01) {
+            nv.globalAlpha = backV * 0.90;
+            nv.fillStyle = backFill;
+            nv.fillRect(fx, 0, flapW, nextV.height);
+            nv.globalAlpha = backV * 0.13;
+            nv.save();
+            nv.translate(nextV.width, 0);
+            nv.scale(cB, 1);
+            nv.drawImage(sheet, halfW, 0, halfW, sheet.height, 0, 0, nextV.width, nextV.height);
+            nv.restore();
+            nv.globalAlpha = 1;
+          }
+          var shB = Math.sin(Math.min(1, Math.max(0, ST.foldV)) * Math.PI);
+          if (shB > 0.02) {
+            var gb = nv.createLinearGradient(fx, 0, fx + flapW, 0);
+            if (cB > 0) { gb.addColorStop(0, shadow(0)); gb.addColorStop(1, shadow(0.30 * shB)); }
+            else { gb.addColorStop(0, shadow(0.30 * shB)); gb.addColorStop(1, shadow(0)); }
+            nv.fillStyle = gb;
+            nv.fillRect(fx, 0, flapW, nextV.height);
+          }
+          nv.restore();
+        }
+        nv.fillStyle = creaseInk;
+        nv.fillRect(nextV.width - 1, 0, 2, nextV.height);
+      }
+      sheet = nextV;
+      curW = curW / 2;
+    }
+
+    var dx = shareGeo.cardX + (shareGeo.cardW - curW) / 2;
+    var dy = shareGeo.cardY + (shareGeo.cardH - curH) / 2;
+    g.save();
+    g.shadowColor = shadow(Math.max(0.10, 0.20 - 0.10 * (ST.foldH + ST.foldV) / 2));
+    g.shadowBlur = 18;
+    g.shadowOffsetY = 6;
+    g.drawImage(sheet, 0, 0, sheet.width, sheet.height, dx, dy, curW, curH);
+    g.restore();
+  }
+
+  /* 纸飞机：250×170 逻辑路径，绘制缩放 k=0.8（spec §5.3） */
+  var PLANE_PATH = {
+    wing: [[18, 118], [206, 20], [232, 40], [146, 132]],
+    body: [[146, 132], [232, 40], [190, 140], [158, 143]]
+  };
+  var PLANE_CX = 125, PLANE_CY = 85;
+
+  function sharePoly(g, pts, k) {
+    g.beginPath();
+    for (var i = 0; i < pts.length; i++) {
+      var x = pts[i][0] * k, y = pts[i][1] * k;
+      if (i) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.closePath();
+  }
+
+  function shareDrawPlane(g, cx, cy, scale, rot, alpha, withShadow) {
+    if (alpha <= 0.01) return;
+    var dark = resolveScheme() === "dark";
+    var ink = tok("--label");
+    var k = 0.80 * scale;
+    var line = function (a) { return rgbaOf(ink, a); };
+    g.save();
+    g.globalAlpha = alpha;
+    g.translate(cx, cy);
+    g.rotate(rot);
+
+    if (withShadow) {
+      g.save();
+      g.globalAlpha = alpha * 0.16;
+      g.fillStyle = shareShade(1, dark);
+      try { g.filter = "blur(7px)"; } catch (e) {}
+      g.beginPath();
+      g.ellipse(6, 60 * k, 76 * k, 12 * k, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+
+    g.translate(-PLANE_CX * k, -PLANE_CY * k);
+
+    var wing = g.createLinearGradient(20 * k, 120 * k, 220 * k, 30 * k);
+    wing.addColorStop(0, tok(dark ? "--bg-elev3" : "--bg"));
+    wing.addColorStop(0.55, tok("--bg-elev2"));
+    wing.addColorStop(1, tok(dark ? "--bg-elev2" : "--bg-elev3"));
+    sharePoly(g, PLANE_PATH.wing, k);
+    g.fillStyle = wing;
+    g.fill();
+
+    if (sharePaper) {
+      g.save();
+      sharePoly(g, PLANE_PATH.wing, k);
+      g.clip();
+      g.globalAlpha = alpha * (dark ? 0.30 : 0.26);
+      g.drawImage(sharePaper, 0, 0, SHARE_W, SHARE_H, 0, 0, 250 * k, 170 * k);
+      g.restore();
+      g.globalAlpha = alpha;
+    }
+
+    var body = g.createLinearGradient(150 * k, 135 * k, 220 * k, 50 * k);
+    body.addColorStop(0, tok(dark ? "--bg-elev2" : "--bg-elev3"));
+    body.addColorStop(1, tok(dark ? "--bg-elev3" : "--bg"));
+    sharePoly(g, PLANE_PATH.body, k);
+    g.fillStyle = body;
+    g.fill();
+
+    g.strokeStyle = line(0.34);
+    g.lineWidth = Math.max(0.7, 0.9 * k);
+    g.beginPath(); g.moveTo(18 * k, 118 * k); g.lineTo(146 * k, 132 * k); g.stroke();
+
+    g.strokeStyle = line(0.20);
+    g.setLineDash([3 * k, 4 * k]);
+    g.beginPath();
+    g.moveTo(18 * k, 118 * k); g.lineTo(110 * k, 96 * k); g.lineTo(146 * k, 132 * k);
+    g.stroke();
+    g.beginPath(); g.moveTo(206 * k, 20 * k); g.lineTo(120 * k, 92 * k); g.stroke();
+    g.setLineDash([]);
+
+    g.strokeStyle = line(0.42);
+    g.lineWidth = Math.max(0.9, 1.2 * k);
+    sharePoly(g, PLANE_PATH.wing, k); g.stroke();
+    sharePoly(g, PLANE_PATH.body, k); g.stroke();
+
+    g.restore();
+  }
+
+  function shareRender() {
+    var g = shareCtx;
+    if (!g) return;
+    g.clearRect(0, 0, shareGeo.w, shareGeo.h);
+    if (shareState === "card") shareDrawCard(g);
+    else if (shareState === "folding") shareDrawFold(g);
+    else {
+      shareDrawPlane(g, shareGeo.w / 2 + ST.flyX, shareGeo.h / 2 - 20 + ST.fly,
+        1 + ST.plane * 0.02, ST.rot, shareState === "plane" || shareState === "flying" || shareState === "done" ? (ST.plane || 1) : 0,
+        ST.fly === 0);
+    }
+  }
+
+  /* ---------------- 状态机 ---------------- */
+  function shareSetTip(s) { var el = $("shareTip"); if (el) el.textContent = s; }
+  function shareSetMain(s, off) {
+    var b = $("shareSave");
+    if (!b) return;
+    b.textContent = s;
+    if (off) b.setAttribute("disabled", "disabled");
+    else b.removeAttribute("disabled");
+  }
+
+  function mountShareStage() {
+    if (shareMounted) return;
+    var cv = $("shareCanvas");
+    if (!cv) return;
+    shareCv = cv;
+    try { shareCtx = cv.getContext("2d"); } catch (e) { shareCtx = null; }
+    cv.addEventListener("pointerdown", shareDown);
+    cv.addEventListener("pointermove", shareMove);
+    cv.addEventListener("pointerup", shareUp);
+    cv.addEventListener("pointercancel", shareUp);
+    window.addEventListener("resize", function () {
+      if (!shareMounted) return;
+      shareSetupCanvas();
+      shareRender();
+    });
+    shareMounted = true;
+  }
+
+  function shareHitTest(x, y) {
+    var d = shareGeo;
+    if (shareState === "card") {
+      return x >= d.cardX && x <= d.cardX + d.cardW && y >= d.cardY && y <= d.cardY + d.cardH;
+    }
+    var halfW = 125 * 0.80, halfH = 85 * 0.80;
+    var cx = d.w / 2, cy = d.h / 2 - 20;
+    return x >= cx - halfW && x <= cx + halfW && y >= cy - halfH && y <= cy + halfH;
+  }
+
+  function foldCard() {
+    if (shareState !== "card") return;
+    shareState = "folding";
+    shareClearTimers();
+    shareCancelAnim();
+    ST.crease = 0; ST.foldH = 0; ST.foldV = 0; ST.plane = 0; ST.fly = 0; ST.flyX = 0; ST.rot = 0;
+    shareSetTip("沿中线压一道折痕");
+    shareSetMain("折成纸飞机", true);
+    /* 四段各落在 160–320ms：折痕 180 / 第一折 260 / 第二折 240 / 展开 300，总约 1.26s */
+    shareAnim(180, function (p) { ST.crease = p; }, function () {
+      shareSetTip("下半张翻上去");
+      shareAnim(260, function (p) { ST.foldH = shareEase(p); }, function () {
+        shareAfter(function () {
+          shareSetTip("再对折一次");
+          shareAnim(240, function (p) { ST.foldV = shareEase(p); }, function () {
+            shareAfter(function () {
+              shareState = "plane";
+              shareSetTip("折好了 · 上滑放飞");
+              shareSetMain("上滑放飞");
+              shareAnim(300, function (p) { ST.plane = shareEase(p); });
+            }, 160);
+          });
+        }, 120);
+      });
+    });
+  }
+
+  function shareSaveImage() {
+    var data = "";
+    try { data = shareCard ? shareCard.toDataURL("image/png") : ""; } catch (e) { data = ""; }
+    if (!data) { toast("存不进去，长按图片保存吧"); return; }
+    var r = nativeCall("saveImage", data);
+    if (r === "ok") { toast("已存到相册"); audio.chime(); }
+    else { toast("存不进去，长按图片保存吧"); }
+  }
+
+  function flyPlane() {
+    if (shareState !== "plane") return;
+    shareState = "flying";
+    shareSetTip("飞走了");
+    shareClearTimers();
+    ST.plane = 1;
+    ST.fly = 0; ST.flyX = 0; ST.rot = 0;
+    shareAnim(620, function (p) {
+      var e = p * p;
+      ST.fly = -shareGeo.h * 1.2 * e;
+      ST.flyX = 54 * p;
+      ST.rot = 0.02 * p;
+    }, function () {
+      shareState = "done";
+      shareSetTip("已存进相册");
+      shareSetMain("再来一次");
+      shareRender();
+      shareSaveImage();
+    });
+  }
+
+  /* 关闭弹层/切 tab：清定时器与动画，静默回到 card（不碰 toast、不重复存） */
+  function shareAbort() {
+    if (!shareMounted) return;
+    shareClearTimers();
+    shareCancelAnim();
+    shareDrag = null;
+    shareState = "card";
+    ST.crease = 0; ST.foldH = 0; ST.foldV = 0; ST.plane = 0; ST.fly = 0; ST.flyX = 0; ST.rot = 0;
+    shareSetTip("点一下，折成纸飞机");
+    shareSetMain("折成纸飞机");
+  }
+
+  function resetShare() {
+    shareAbort();
+    shareSetMain("折成纸飞机");
+    shareSetupCanvas();
+    shareRender();
+  }
+
+  function sharePt(e) {
+    var r = { left: 0, top: 0, width: shareGeo.w || 1, height: shareGeo.h || 1 };
+    try { r = shareCv.getBoundingClientRect() || r; } catch (err) {}
+    var w = r.width || shareGeo.w || 1, h = r.height || shareGeo.h || 1;
+    return {
+      x: ((e.clientX || 0) - (r.left || 0)) / w * shareGeo.w,
+      y: ((e.clientY || 0) - (r.top || 0)) / h * shareGeo.h
+    };
+  }
+
+  function shareDown(e) {
+    if (!shareMounted) return;
+    var p0 = sharePt(e);
+    if (shareState === "card") {
+      /* 只在卡片热区内开始点击，拖动/滑屏不误触折叠 */
+      if (!shareHitTest(p0.x, p0.y)) return;
+      shareDrag = { id: e.pointerId, y0: p0.y, dy: 0 };
+      return;
+    }
+    if (shareState === "plane") {
+      var p = sharePt(e);
+      if (!shareHitTest(p.x, p.y)) return;
+      try { shareCv.setPointerCapture(e.pointerId); } catch (err) {}
+      shareDrag = { id: e.pointerId, y0: p.y, dy: 0, plane: true };
+    }
+  }
+
+  function shareMove(e) {
+    if (!shareDrag || shareDrag.id !== e.pointerId) return;
+    if (shareState !== "plane") return;
+    var dy = Math.min(0, sharePt(e).y - shareDrag.y0);
+    shareDrag.dy = dy;
+    ST.fly = Math.max(-40, dy * 0.45);
+    ST.rot = dy * 0.0012;
+    shareRender();
+  }
+
+  function shareUp(e) {
+    if (!shareDrag || shareDrag.id !== e.pointerId) return;
+    var drag = shareDrag;
+    shareDrag = null;
+    try { if (shareCv && shareCv.releasePointerCapture) shareCv.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (shareState === "card") { foldCard(); return; }
+    if (shareState === "plane") {
+      ST.fly = 0;
+      ST.rot = 0;
+      if ((drag.dy || 0) < -46) flyPlane();
+      else shareRender();
+    }
   }
 
   $("rowShare").addEventListener("click", function () {
     haptic(8); audio.key();
     try {
-      $("shareImg").src = buildShareCard();
-      $("shareSub").textContent = "生成好了，存进相册或直接截图";
+      mountShareStage();
+      shareCard = renderShareSheet();
+      sharePaper = sharePaperTexture(resolveScheme() === "dark");
+      var now = new Date();
+      $("shareSub").textContent = now.getFullYear() + " 年 " + (now.getMonth() + 1) +
+        " 月账单 · 点一下折成纸飞机";
       openSheet("sheetShare");
+      resetShare();
     } catch (e) {
       toast("生成失败：" + e.message);
     }
   });
   $("shareSave").addEventListener("click", function () {
-    var data = $("shareImg").src;
-    var r = nativeCall("saveImage", data);
-    if (r === "ok") { toast("已存到相册"); audio.chime(); }
-    else { toast("存不进去，长按图片保存吧"); }
+    haptic(6);
+    if (shareState === "card") { foldCard(); return; }
+    if (shareState === "plane") { flyPlane(); return; }
+    if (shareState === "done") { resetShare(); return; }
   });
   $("shareClose").addEventListener("click", dismiss);
   $("rowShortcut").addEventListener("click", function () {
@@ -1405,8 +2475,9 @@
 
   function resetView() {
     currentTab = "ledger";
-    for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle("on", tabs[i].dataset.tab === "ledger");
-    Object.keys(pages).forEach(function (k) { pages[k].classList.toggle("active", k === "ledger"); });
+    paintTabState("ledger");
+    resetTrendScrub();
+    wheelSetIndex(0, false);   /* 快捷方式冷启动：无跳变动画 */
     try { window.scrollTo(0, 0); } catch (e) {}
   }
   window.__openLedger = function () {
@@ -2242,6 +3313,7 @@
   paintSwitches();
   applyTheme();
   paintThemeUI();
+  bindTrendScrub();   /* 折线时间轴拖拽：只绑一次（spec §3.7） */
   renderLedger();
   renderStats();
   renderFundPage();
