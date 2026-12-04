@@ -307,7 +307,7 @@
     if (!items.length) return null;
 
     var pos = 0, target = 0, committed = 0, raf = 0;
-    var drag = null, mute = false;
+    var drag = null;
     var keyAt = 0, lastCell = 0;
     var lastW = 0;
 
@@ -379,12 +379,12 @@
       host.classList.remove("settling");
     }
 
-    /* 落位：切换页面 + 反馈音；noCommit=false 时才 applyTab（pointercancel 只回位） */
-    function commit() {
+    /* 落位：切换页面 + 反馈音；noCommit=false 时才 applyTab（pointercancel 只回位）。
+       silent 只在本次落位有效（键盘入口），被打断就随调用一起丢掉，不会泄漏到下一次。 */
+    function commit(silent) {
       committed = target;
       var changed = applyTab(tabName(committed));
-      if (changed && !mute) feedback(true);   /* 复用 feedback()：落位也走 90ms 限流 */
-      mute = false;
+      if (changed && !silent) feedback(true);   /* 复用 feedback()：落位也走 90ms 限流 */
     }
 
     function settleTo(t, opts) {
@@ -398,8 +398,7 @@
         place();
         raf = 0;
         releaseMoveClasses();               /* 只有落位静止后才恢复 data-far 模糊 */
-        if (!o.noCommit) commit();
-        mute = false;                       /* 静音只作用于本次落位，不泄漏到下一次 */
+        if (!o.noCommit) commit(o.silent);
       }
       if (Math.abs(target - pos) < 0.004) { land(); return; }
       var last = now(), t0 = last;
@@ -479,13 +478,13 @@
       /* .dragging 留到落位（.settling 由 settleTo() 统一加），吸附期间不模糊 */
       if (cancelled || d.abandon) {
         /* pointercancel / 纵向滚动：回 committed（当前页），不切换、不发声（spec §6 / §8.5） */
-        settleTo(committed, { noCommit: true });
+        settleTo(committed, { noCommit: true, silent: true });
         return;
       }
       if (!d.active) {
         /* 点击：两侧项滑过去（有过程感），当前项无动作也不发声 */
         if (d.tab >= 0 && d.tab !== committed) { settleTo(d.tab); return; }
-        if (Math.abs(pos - committed) > 0.004) { settleTo(committed, { noCommit: true }); return; }
+        if (Math.abs(pos - committed) > 0.004) { settleTo(committed, { noCommit: true, silent: true }); return; }
         releaseMoveClasses();
         return;
       }
@@ -507,8 +506,7 @@
       var t = clamp(base + (e.key === "ArrowRight" ? 1 : -1), 0, items.length - 1);
       if (t === base) return;
       e.preventDefault();
-      mute = true;                      /* 键盘只提交页面，不发声 */
-      settleTo(t);
+      settleTo(t, { silent: true });    /* 键盘只提交页面，不发声（spec §3.7） */
     });
     function relayout() { place(); }
     window.addEventListener("resize", relayout);
@@ -524,8 +522,8 @@
         el.addEventListener("click", function (e) {
           if (window.PointerEvent && e.detail !== 0) return;
           if (idx === committed) return;
-          mute = true;                  /* Enter / Space 与 ←/→ 一致：只提交页面，不发声（spec §3.7） */
-          settleTo(idx);
+          /* Enter / Space 与 ←/→ 一致：只提交页面，不发声（spec §3.7） */
+          settleTo(idx, { silent: true });
         });
       })(items[j], j);
     }
@@ -535,7 +533,7 @@
       var id = drag.id;
       drag = null;
       try { if (host.releasePointerCapture) host.releasePointerCapture(id); } catch (err) {}
-      settleTo(committed, { noCommit: true });
+      settleTo(committed, { noCommit: true, silent: true });
     }
 
     return { setIndex: setIndex, place: place, indexOf: tabIndex, cancelDrag: cancelDrag };
