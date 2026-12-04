@@ -8,7 +8,7 @@ $ORCA = "<Orca 安装目录>\resources\bin\orca.exe"
 
 ---
 
-## 1. 一条交接消息必须含这 7 项
+## 1. 一条交接消息必须含这 9 项
 
 缺任何一项，收端有权打回（`--type escalation`）。
 
@@ -19,10 +19,15 @@ $ORCA = "<Orca 安装目录>\resources\bin\orca.exe"
 | 目标与验收 | 可判定的完成条件，不是"做好看" | `基金页断网时显示"离线 · 时间"，缓存不丢` |
 | 产物路径 | 具体到文件 | `design/fund/spec.md`、`app/assets/app.js` |
 | 约束与红线 | 哪些不能碰 | `不动 S / save()；键仍是 lilcount.*` |
+| **假设** | 实现依赖的前提，逐条列出；错了要停手 | `假设落位回调在下一帧执行` |
 | 未决问题 | 需要对方决定的点，标 `Q1` `Q2` | `Q1 空态文案用哪句` |
+| **改动上限** | `git diff --numstat` 的新增行上限 | `≤ 40 行；超了逐项解释` |
 | 期望对方产出 | 文件或结论 + 期限 | `次日 18:00 前给 app.js 补丁 + 自测输出` |
 
 正文用 Markdown 写，别用项目符号堆砌，别贴整段代码（贴路径与行号）。
+
+**`假设` 与 `改动上限` 来自 `docs/agent/coding-standard.md`**（第 1 / 3 条）。没有这两项的派单，
+收端可以直接退回，不必开工。
 
 ---
 
@@ -166,3 +171,5 @@ Codex 提交 `design/fund/spec.md` → `send --type handoff` 给 pi → pi 用 `
 - ❌ worker 自己 merge/rebase 主分支 → ✅ 交 `merge_ready` 就冻结。
 - ❌ 用 `orca.cmd` 传正文 → ✅ 直接调 `orca.exe` + `--body-file`。
 - ❌ 为了"看起来热闹"拆并行 → ✅ 先有 split 文件与接缝契约。
+- ❌ 派单只写"把 X 修好" → ✅ 写清 假设 / 未决问题 / 改动上限 / 验收命令（见 `coding-standard.md`）。
+- ❌ 交回说"已通过" → ✅ 贴 `node --check` 与验收命令的原始输出；新断言必须在旧代码上变红。

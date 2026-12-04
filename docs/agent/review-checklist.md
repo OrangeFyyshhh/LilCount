@@ -55,6 +55,21 @@
 - [ ] 没有 `console.log`、没有注释掉的死代码、没有 `debugger`
 - [ ] 无框架依赖，无构建步骤，`node --check app.js` 通过
 
+### I. 简洁性与改动边界（`docs/agent/coding-standard.md` 第 3 / 4 / 5 条）
+
+> 这一节的存在理由：0.39 的同一处改动连续打回 3 次，每次都是「缺陷修好了，但方案比问题本身复杂」。
+> 判据全部可执行，不靠感觉。
+
+- [ ] `git diff --numstat <base> -- <file>` 的新增行不超派单写的上限；超了有逐项解释
+- [ ] `git diff` 只碰派单点名的函数/段落；注释、空白、无关函数零改动
+- [ ] 没有为「以后可能需要」预留的钩子、开关、参数
+- [ ] 状态变量数量说得清：每个新增状态变量都能回答「不加它会怎样」
+- [ ] 逻辑上可自愈的问题没有写成「检测 + 修复」机制（例：`pointerdown` 覆盖写 vs 看门狗）
+- [ ] 热路径（`pointermove` / `scroll` / `render*`）没有新增能挪走的工作
+- [ ] 交回贴了验收命令的**原始输出**，不是「已通过」
+- [ ] **写入式验证**：新增断言在修复前的代码上会变红（有 redness 证据）
+- [ ] 正常路径回归跑过：长按、连点、慢拖这类「用户日常动作」，不只跑缺陷用例
+
 ### F. 构建与版本
 - [ ] `AndroidManifest.xml` 的 `versionCode` / `versionName` 已按用户同意的方式递增
 - [ ] 新增 `res/` 资源后 `aapt package -m -J out/gen` 能生成 `R.java`（否则 javac 报 `package R does not exist`）
