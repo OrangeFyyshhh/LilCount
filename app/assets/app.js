@@ -130,6 +130,9 @@
       emergency: [590, "sine"], invest: [700, "triangle"], othersave: [480, "sine"]
     };
     return {
+      /* 预热：首次 new AudioContext() 是 ~68ms 长任务，必须放在用户手势里做，
+         否则会压在落位帧上（冷启动首次切页 >320ms）。只建 context，不发声。 */
+      warm: function () { ac(); },
       tick: function () { tone(1500, 0.035, "square", 0.016); },
       key:  function () { tone(880, 0.05, "sine", 0.028); },
       whoosh: function () { tone(320, 0.22, "sine", 0.028, 110); },
@@ -315,6 +318,7 @@
     var clickGuard = 0;      /* 手势结束后 60ms 内吞掉浏览器补发的 click（spec §5.4） */
     var blobW = null;        /* settle 时间线给的临时宽度；null → 0.62·cell */
     var blobSy = 1, blobSk = 0;
+    var dragWinUp = null, dragWinCancel = null;   /* 鼠标在 host 外松手时的一次性兵底 */
 
     function now() {
       return (window.performance && performance.now) ? performance.now() : Date.now();
@@ -333,6 +337,22 @@
       } catch (e) { return false; }
     }
     function resetDeform() { blobW = null; blobSy = 1; blobSk = 0; }
+
+    /* 鼠标没有隐式指针捕获：在 host 外松手时 host 收不到 pointerup，
+       drag 会一直非空、下一次点击被吞。所以按下时在 window 上挂一次性兵底。 */
+    function armDragWindow() {
+      offDragWindow();
+      dragWinUp = function (ev) { endDrag(ev, true); };
+      dragWinCancel = function (ev) { endDrag(ev, true); };
+      try {
+        window.addEventListener("pointerup", dragWinUp, { once: true });
+        window.addEventListener("pointercancel", dragWinCancel, { once: true });
+      } catch (e) {}
+    }
+    function offDragWindow() {
+      if (dragWinUp) { try { window.removeEventListener("pointerup", dragWinUp); } catch (e) {} dragWinUp = null; }
+      if (dragWinCancel) { try { window.removeEventListener("pointercancel", dragWinCancel); } catch (e) {} dragWinCancel = null; }
+    }
 
     /* 拖动跨格 / 落位共用同一条反馈：90ms 内不重复（spec §3.5 / §7.10）。
        noHaptic=true 用于落位：applyTab() 自己已经震过了，避免重复震动。 */
@@ -381,8 +401,8 @@
     }
 
     /* 吸附：两段式「拉长成墨桥 → 收缩落位」（spec-gooey-c §3 定稿）。
-       第一段 100ms（width → |cx-px|+w、scaleY .84、skewX ∓4°），80ms 起第二段 180ms 收缩落位，
-       合计 260ms（落位即切页，远低于 320ms 硬上限）。
+       第一段 90ms（width → |cx-px|+w、scaleY .84、skewX ∓4°），72ms 起第二段 168ms 收缩落位，
+       合计 240ms（落位即切页，远低于 320ms 硬上限）。
        prefers-reduced-motion: reduce 或无胶囊时跳过拉长，160ms 直线到位。
        .settling / commit(o.silent) / noCommit 语义与上一版完全一致，只是曲线换了。 */
     function settleTo(t, opts) {
@@ -425,7 +445,7 @@
         return;
       }
 
-      var PH1 = 100, P2 = 80, PH2 = 180, END = P2 + PH2;   /* END = 260ms，落位即切页 */
+      var PH1 = 90, P2 = 72, PH2 = 168, END = P2 + PH2;   /* END = 240ms，落位即切页 */
       (function gooey() {
         var el = now() - t0;
         if (el >= END) { land(); return; }
@@ -470,6 +490,9 @@
     }
 
     host.addEventListener("pointerdown", function (e) {
+      /* 在确定的手势上下文里预热 AudioContext：首次构造 ~68ms 不能压在落位帧上（M1）。
+         必须在 stopSettle() 之前，且不受静音开关影响（warm 只建 context、不发声）。 */
+      try { audio.warm(); } catch (err) {}
       if (drag) return;
       if (e.isPrimary === false) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -482,6 +505,7 @@
         xLast: e.clientX, tLast: now(), vx: 0
       };
       lastCell = Math.round(pos);
+      armDragWindow();                  /* 鼠标在 host 外松手的兵底（m1） */
       /* 这里绝不能 setPointerCapture：一旦在 pointerdown 捕获，按钮就收不到 click，
          整个底部导航点不动（本轮修掉的真 bug，spec-gooey-c §5.3）。捕获留到确认拖动之后。 */
     });
@@ -513,6 +537,7 @@
     });
 
     function endDrag(e, cancelled) {
+      offDragWindow();
       if (!drag || drag.id !== e.pointerId) return;
       var d = drag;
       drag = null;
@@ -576,6 +601,7 @@
     }
     /* 外部抢页（__back / switchTab / 快捷方式冷启动）：取消进行中的拖动，回 committed，不切页不发声 */
     function cancelDrag() {
+      offDragWindow();
       if (!drag) return;
       var id = drag.id;
       var wasCaptured = drag.captured;

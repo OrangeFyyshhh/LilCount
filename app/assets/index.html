@@ -210,6 +210,8 @@ main{flex:1;position:relative}
 .tab-ico svg{width:22px;height:22px}
 .tab-txt{font-size:11px;letter-spacing:.08em;line-height:1;white-space:nowrap}
 .tab.on{color:var(--bg)}
+/* 挂载前：胶囊还没宽度，反白文字会压在纸色底上。用 ready 门控反白，避免无 JS 时不可读 */
+.wheel:not(.ready) .tab.on{color:var(--label3)}
 .wheel:focus-visible{outline:1px solid var(--sep);outline-offset:-2px}
 
 .backdrop{position:fixed;inset:0;z-index:50;background:rgba(28,27,24,.36);opacity:0;pointer-events:none;
@@ -545,25 +547,25 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
       <div class="wheel-blob" id="tabBlob" aria-hidden="true"></div>
       <button class="tab on" data-tab="ledger" type="button" role="tab" aria-label="账本" aria-selected="true" aria-current="true">
         <span class="tab-ico">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>
         </span>
         <span class="tab-txt">账本</span>
       </button>
       <button class="tab" data-tab="stats" type="button" role="tab" aria-label="统计" aria-selected="false" aria-current="false">
         <span class="tab-ico">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11M12 19V5M19 19v-6"/></svg>
         </span>
         <span class="tab-txt">统计</span>
       </button>
       <button class="tab" data-tab="fund" type="button" role="tab" aria-label="查询" aria-selected="false" aria-current="false">
         <span class="tab-ico">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
         </span>
         <span class="tab-txt">查询</span>
       </button>
       <button class="tab" data-tab="me" type="button" role="tab" aria-label="我的" aria-selected="false" aria-current="false">
         <span class="tab-ico">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>
         </span>
         <span class="tab-txt">我的</span>
       </button>
