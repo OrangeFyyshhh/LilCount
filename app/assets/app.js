@@ -1891,7 +1891,7 @@
 
     g.fillStyle = ink3;
     g.font = "400 30px " + SHARE_SANS;
-    shareSpaced(g, "本月支出", 96, 300, 10);
+    shareSpaced(g, "本月收支", 96, 300, 10);
 
     /* 主金额：130px 起，超长（¥1,234,567.89）降到 96px，绝不越出 984 基线 */
     var amtText = money(total), size = 130;
