@@ -250,9 +250,10 @@
   });
   $("backdrop").addEventListener("click", dismiss);
 
-  /* ---------------- 标签栏：底部横置轮盘（design/tab-wheel） ----------------
-     选中项恒居中，手指拖的是虚拟位置 pos（0…3 浮点）；松手指数逼近吸附，
-     落位后才切页。几何全部按 spec §5.2 计算，不新增色值。 */
+  /* ---------------- 标签栏：Gooey Nav 经典胶囊（design/tab-wheel/spec-gooey-c） ----------------
+     交互契约完全继承原轮盘（拖动阈值 6px / 纵向交还 / 90ms 限流 / per-call silent /
+     pointercancel 不提交 / 返回键抢拖动）；形态换成「四等分格子 + 一枚墨胶囊」。
+     胶囊由 place() 只写 width + translate3d；四项位置固定在 CSS，不再写 transform。 */
   var TAB_ORDER = ["ledger", "stats", "fund", "me"];
   var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me") };
   var currentTab = "ledger";
@@ -263,6 +264,7 @@
     for (var i = 0; i < list.length; i++) {
       var on = list[i].dataset.tab === name;
       list[i].classList.toggle("on", on);
+      list[i].setAttribute("aria-selected", on ? "true" : "false");
       list[i].setAttribute("aria-current", on ? "true" : "false");
     }
     Object.keys(pages).forEach(function (k) { pages[k].classList.toggle("active", k === name); });
@@ -282,14 +284,14 @@
     if (name === "fund") renderFundPage();
     return true;
   }
-  /* 外部入口（返回键 / 快捷方式 / 代码）：先收掉进行中的拖动，再渲染 + 同步轮盘位置 */
+  /* 外部入口（返回键 / 快捷方式 / 代码）：先收掉进行中的拖动，再渲染 + 同步胶囊位置 */
   function switchTab(name) {
     wheelCancelDrag();
     if (!applyTab(name)) return;
     wheelSetIndex(TAB_ORDER.indexOf(name), true);
   }
 
-  /* 外部（switchTab / resetView / __back）同步轮盘位置的唯一入口 */
+  /* 外部（switchTab / resetView / __back）同步胶囊位置的唯一入口 */
   function wheelSetIndex(i, animate) {
     if (wheel) wheel.setIndex(i, animate);
   }
@@ -305,21 +307,33 @@
     var found = host.querySelectorAll(".tab");
     for (var i = 0; i < found.length; i++) items.push(found[i]);
     if (!items.length) return null;
+    var blob = host.querySelector(".wheel-blob");   /* 缺失时退化为纯换色，不抛错（spec §7） */
 
     var pos = 0, target = 0, committed = 0, raf = 0;
     var drag = null;
-    var keyAt = 0, lastCell = 0;
-    var lastW = 0;
+    var keyAt = 0, lastCell = 0, lastW = 0;
+    var clickGuard = 0;      /* 手势结束后 60ms 内吞掉浏览器补发的 click（spec §5.4） */
+    var blobW = null;        /* settle 时间线给的临时宽度；null → 0.62·cell */
+    var blobSy = 1, blobSk = 0;
 
     function now() {
       return (window.performance && performance.now) ? performance.now() : Date.now();
     }
     function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+    function easeOut(p) { return 1 - Math.pow(1 - p, 3); }
     function tabName(i) { return items[i] ? items[i].dataset.tab : TAB_ORDER[0]; }
     function tabIndex(name) {
       for (var k = 0; k < items.length; k++) if (items[k].dataset.tab === name) return k;
       return 0;
     }
+    function cellOf() { return (host.clientWidth || lastW || 360) / 4; }
+    function reducedMotion() {
+      try {
+        return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      } catch (e) { return false; }
+    }
+    function resetDeform() { blobW = null; blobSy = 1; blobSk = 0; }
+
     /* 拖动跨格 / 落位共用同一条反馈：90ms 内不重复（spec §3.5 / §7.10）。
        noHaptic=true 用于落位：applyTab() 自己已经震过了，避免重复震动。 */
     function feedback(noHaptic) {
@@ -330,41 +344,20 @@
       if (!noHaptic) haptic(6);
       return true;
     }
-    /* 向外扇开的倾角：ad=0→0 / 1→8 / 2→13 / ≥3→18，档间线性 */
-    function tiltOf(ad) {
-      if (ad <= 0) return 0;
-      if (ad <= 1) return 8 * ad;
-      if (ad <= 2) return 8 + 5 * (ad - 1);
-      return 13 + 5 * Math.min(1, ad - 2);
-    }
 
-    /* 按 spec §5.2 的弧线几何写 transform；scale / opacity 按 ad 档间插值 */
+    /* 只写胶囊：width + translate3d（不写 left，避免布局抖动，spec §7） */
     function place() {
       var W = host.clientWidth || lastW || 360;
       lastW = W;
-      var s = 0.14 * W, R = 1.85 * W;
-      for (var k = 0; k < items.length; k++) {
-        var delta = k - pos;
-        var ad = Math.abs(delta);
-        var th = Math.asin(clamp(delta * s / R, -1, 1));
-        var x = R * Math.sin(th);
-        var y = Math.min(12, R * (1 - Math.cos(th)) * 0.55);
-        var tilt = (delta === 0 ? 0 : delta > 0 ? 1 : -1) * tiltOf(ad);
-        var scale = ad <= 0 ? 1
-          : ad <= 1 ? 1 - 0.12 * ad
-          : ad <= 2 ? 0.88 - 0.04 * (ad - 1)
-          : 0.84 - 0.03 * Math.min(1, ad - 2);
-        var op = ad <= 0 ? 1
-          : ad <= 1 ? 1 - 0.20 * ad
-          : ad <= 2 ? 0.80 - 0.22 * (ad - 1)
-          : 0.58 - 0.16 * Math.min(1, ad - 2);
-        var far = ad <= 0.5 ? 0 : ad <= 1.5 ? 1 : ad <= 2.5 ? 2 : 3;
-        items[k].style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) +
-          "px,0) rotate(" + tilt.toFixed(2) + "deg) scale(" + scale.toFixed(3) + ")";
-        items[k].style.opacity = Math.max(0, op).toFixed(3);
-        items[k].style.setProperty("--mk", Math.max(0, 1 - 2.2 * ad).toFixed(3));
-        if (items[k].getAttribute("data-far") !== String(far)) items[k].setAttribute("data-far", String(far));
-      }
+      var cell = W / 4;
+      var w = blobW == null ? cell * 0.62 : blobW;
+      if (!blob) return;
+      var cx = cell * (pos + 0.5);
+      var tr = "translate3d(" + (cx - w / 2).toFixed(2) + "px,0,0)";
+      if (blobSy !== 1) tr += " scaleY(" + blobSy.toFixed(3) + ")";
+      if (blobSk) tr += " skewX(" + blobSk.toFixed(2) + "deg)";
+      blob.style.width = w.toFixed(2) + "px";
+      blob.style.transform = tr;
     }
 
     function stopSettle() {
@@ -387,39 +380,83 @@
       if (changed && !silent) feedback(true);   /* 复用 feedback()：落位也走 90ms 限流 */
     }
 
+    /* 吸附：两段式「拉长成墨桥 → 收缩落位」（spec-gooey-c §3 定稿）。
+       第一段 100ms（width → |cx-px|+w、scaleY .84、skewX ∓4°），80ms 起第二段 180ms 收缩落位，
+       合计 260ms（落位即切页，远低于 320ms 硬上限）。
+       prefers-reduced-motion: reduce 或无胶囊时跳过拉长，160ms 直线到位。
+       .settling / commit(o.silent) / noCommit 语义与上一版完全一致，只是曲线换了。 */
     function settleTo(t, opts) {
       var o = opts || {};
       target = clamp(Math.round(t), 0, items.length - 1);
       stopSettle();
-      /* 吸附全过程中不模糊（spec §5.4 / §3.8）：指针 / 点击 / 键盘 / setIndex 四条入口共用这一处 */
       host.classList.add("settling");
+      var cell = cellOf();
+      var fromPos = clamp(pos, 0, items.length - 1);
+      var toPos = target;
+      var w0 = cell * 0.62;
+      var fromCx = cell * (fromPos + 0.5);
+      var toCx = cell * (toPos + 0.5);
+      var dist = toCx - fromCx;
+      var bridgeW = Math.abs(dist) + w0;
+      var midCx = (fromCx + toCx) / 2;
+      var dir = dist >= 0 ? 1 : -1;
+      var reduce = reducedMotion();
+
       function land() {
         pos = target;
+        resetDeform();
         place();
         raf = 0;
-        releaseMoveClasses();               /* 只有落位静止后才恢复 data-far 模糊 */
+        releaseMoveClasses();               /* 落位静止后才恢复静止态 */
         if (!o.noCommit) commit(o.silent);
       }
-      if (Math.abs(target - pos) < 0.004) { land(); return; }
-      var last = now(), t0 = last;
-      function tick() {
-        var t2 = now();
-        var dt = Math.min(48, t2 - last);
-        last = t2;
-        pos += (target - pos) * (1 - Math.exp(-dt / 60));   /* τ=60ms，≈275ms 收敛到 2px 内 */
-        /* 硬上限 320ms：三段位移的指数尾巴会超过 spec 的 160–320ms，到点直接落位 */
-        if (Math.abs(target - pos) < 0.004 || t2 - t0 >= 320) { land(); return; }
-        place();
-        raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(tick);
+      if (Math.abs(toPos - fromPos) < 0.004) { land(); return; }
+
+      var t0 = now();
+      if (reduce || !blob) {
+        /* 缩减动效 / 无胶囊：160ms 直线到位，保证 320ms 内落位（spec §8.8） */
+        (function linear() {
+          var p = Math.min(1, (now() - t0) / 160);
+          pos = fromPos + (toPos - fromPos) * p;
+          if (p >= 1) { land(); return; }
+          place();
+          raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(linear);
+        })();
+        return;
       }
-      raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(tick);
+
+      var PH1 = 100, P2 = 80, PH2 = 180, END = P2 + PH2;   /* END = 260ms，落位即切页 */
+      (function gooey() {
+        var el = now() - t0;
+        if (el >= END) { land(); return; }
+        var cx, w, sy, sk;
+        if (el < P2) {
+          var e1 = easeOut(Math.min(1, el / PH1));
+          cx = fromCx + (midCx - fromCx) * e1;
+          w = w0 + (bridgeW - w0) * e1;
+          sy = 1 + (0.84 - 1) * e1;
+          sk = dir * -4 * e1;
+        } else {
+          var e2 = easeOut(clamp((el - P2) / PH2, 0, 1));
+          cx = midCx + (toCx - midCx) * e2;
+          w = bridgeW + (w0 - bridgeW) * e2;
+          sy = 0.84 + (1 - 0.84) * e2;
+          sk = dir * -4 * (1 - e2);
+        }
+        pos = clamp(cx / cell - 0.5, 0, items.length - 1);
+        blobW = w;
+        blobSy = sy;
+        blobSk = sk;
+        place();
+        raf = (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(gooey);
+      })();
     }
 
     function setIndex(i, animate) {
       var t = clamp(i | 0, 0, items.length - 1);
       stopSettle();
       committed = t;
-      if (!animate) { pos = target = t; place(); releaseMoveClasses(); return; }
+      if (!animate) { pos = target = t; resetDeform(); place(); releaseMoveClasses(); return; }
       settleTo(t);
     }
 
@@ -437,13 +474,16 @@
       if (e.isPrimary === false) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       stopSettle();                     /* 按下即接管，吸附可被打断 */
+      resetDeform();
+      place();
       drag = {
         id: e.pointerId, x0: e.clientX, y0: e.clientY, start: pos,
-        active: false, abandon: false, tab: tabAtPointer(e),
+        active: false, abandon: false, captured: false, tab: tabAtPointer(e),
         xLast: e.clientX, tLast: now(), vx: 0
       };
       lastCell = Math.round(pos);
-      try { host.setPointerCapture(e.pointerId); } catch (err) {}
+      /* 这里绝不能 setPointerCapture：一旦在 pointerdown 捕获，按钮就收不到 click，
+         整个底部导航点不动（本轮修掉的真 bug，spec-gooey-c §5.3）。捕获留到确认拖动之后。 */
     });
 
     host.addEventListener("pointermove", function (e) {
@@ -453,6 +493,8 @@
         if (Math.abs(dx) > 6 && Math.abs(dx) > 1.15 * Math.abs(dy)) {
           drag.active = true;
           host.classList.add("dragging");
+          /* 确认成拖动后才捕获，保证移出容器仍能收到 move/up */
+          try { host.setPointerCapture(drag.id); drag.captured = true; } catch (err) {}
         } else if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
           drag.abandon = true;          /* 纵向手势交还浏览器滚动，不 preventDefault */
           return;
@@ -460,13 +502,13 @@
       }
       if (drag.abandon) return;
       var t = now();
-      var s = 0.14 * (host.clientWidth || lastW || 360);
+      var cell = cellOf();
       drag.vx = (e.clientX - drag.xLast) / Math.max(8, t - drag.tLast);   /* dt 至少 8ms，避免瞬移算出无穷速度 */
       drag.xLast = e.clientX;
       drag.tLast = t;
-      pos = clamp(drag.start - dx / s, 0, items.length - 1);
-      var cell = Math.round(pos);
-      if (cell !== lastCell) { lastCell = cell; feedback(); }
+      pos = clamp(drag.start - dx / cell, 0, items.length - 1);
+      var cellIdx = Math.round(pos);
+      if (cellIdx !== lastCell) { lastCell = cellIdx; feedback(); }
       place();
     });
 
@@ -474,10 +516,11 @@
       if (!drag || drag.id !== e.pointerId) return;
       var d = drag;
       drag = null;
-      try { if (host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
-      /* .dragging 留到落位（.settling 由 settleTo() 统一加），吸附期间不模糊 */
+      try { if (d.captured && host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
+      /* 手势结束后 60ms 内吞掉浏览器补发的 click，否则「拖到 C」会被 click 拽回（spec §5.4） */
+      clickGuard = now() + 60;
       if (cancelled || d.abandon) {
-        /* pointercancel / 纵向滚动：回 committed（当前页），不切换、不发声（spec §6 / §8.5） */
+        /* pointercancel / 纵向滚动：回 committed（当前页），不切换、不发声（spec §5.5） */
         settleTo(committed, { noCommit: true, silent: true });
         return;
       }
@@ -485,7 +528,9 @@
         /* 点击：两侧项滑过去（有过程感），当前项无动作也不发声 */
         if (d.tab >= 0 && d.tab !== committed) { settleTo(d.tab); return; }
         if (Math.abs(pos - committed) > 0.004) { settleTo(committed, { noCommit: true, silent: true }); return; }
+        resetDeform();
         releaseMoveClasses();
+        place();
         return;
       }
       var t = Math.round(pos);
@@ -513,6 +558,7 @@
     window.addEventListener("orientationchange", relayout);
 
     pos = target = committed = tabIndex(currentTab);
+    resetDeform();
     place();
     host.classList.add("ready");
     /* 键盘 Enter / Space 会合成 click（detail=0）：兜底切页，指针点击仍走 pointer 判定；
@@ -520,8 +566,9 @@
     for (var j = 0; j < items.length; j++) {
       (function (el, idx) {
         el.addEventListener("click", function (e) {
-          if (window.PointerEvent && e.detail !== 0) return;
-          if (idx === committed) return;
+          if (now() < clickGuard) return;                     /* 手势补发的 click：吞掉 */
+          if (window.PointerEvent && e.detail !== 0) return;   /* 指针点击走 pointer 路径 */
+          if (idx === committed || (raf && target === idx)) return;
           /* Enter / Space 与 ←/→ 一致：只提交页面，不发声（spec §3.7） */
           settleTo(idx, { silent: true });
         });
@@ -531,8 +578,9 @@
     function cancelDrag() {
       if (!drag) return;
       var id = drag.id;
+      var wasCaptured = drag.captured;
       drag = null;
-      try { if (host.releasePointerCapture) host.releasePointerCapture(id); } catch (err) {}
+      try { if (wasCaptured && host.releasePointerCapture) host.releasePointerCapture(id); } catch (err) {}
       settleTo(committed, { noCommit: true, silent: true });
     }
 
