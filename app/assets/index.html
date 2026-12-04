@@ -212,6 +212,8 @@ main{flex:1;position:relative}
 .tab.on{color:var(--bg)}
 /* 挂载前：胶囊还没宽度，反白文字会压在纸色底上。用 ready 门控反白，避免无 JS 时不可读 */
 .wheel:not(.ready) .tab.on{color:var(--label3)}
+/* 无 JS 时也要有静态选中标记：1px 细线，不依赖 JS、无圆角、不引入新色值 */
+.wheel:not(.ready) .tab.on::after{content:"";position:absolute;bottom:6px;width:16px;height:1px;background:var(--label2)}
 .wheel:focus-visible{outline:1px solid var(--sep);outline-offset:-2px}
 
 .backdrop{position:fixed;inset:0;z-index:50;background:rgba(28,27,24,.36);opacity:0;pointer-events:none;
