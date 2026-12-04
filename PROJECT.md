@@ -238,7 +238,9 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   安装器拉起与权限引导的根因已修（`REQUEST_INSTALL_PACKAGES` + `install()` 的 `SecurityException` → `need_permission`），
   还差一次真机复验（需要真实的新版本包）。
 - **0.39 收尾遗留**：
-  - 0.39 签名 APK 未构建（构建机缺 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`），发版待补
+  - 0.39 已出签名包并双发：`out/LilCount-0.39.apk`（267,518 字节，versionCode 40 / versionName 0.39），
+    `sha256=2a9c8dda29fadd00e0d8421d4a4cb594173d44ee68e3af97517f38ab6f2dd7ab`；
+    Gitee `master`（`update.json` + `dl/`）与 GitHub Release `v0.39` 都是这一份，两边回下载校验一致
   - 真机待验：分享卡折叠四段手感、上滑放飞、胶囊两段式在低端机的帧率、Android 返回键与 `pointercancel` 的实际先后、
     首次 `AudioContext` 在真机的构造耗时与冷启动首击是否仍 ≤320ms
   - 冷启动后第一次手势没有落位音 / 跨格音（第二次起恢复），是 320ms 硬约束换来的代价，已与用户确认，记此备查
