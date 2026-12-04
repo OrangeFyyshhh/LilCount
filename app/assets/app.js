@@ -111,7 +111,7 @@
   }
 
   /* 预热永远延后一帧：构造是 23–30ms 长任务，不能压住落位帧（spec-gooey-c §3.1）。
-     只有静默落位后的 land() 调它（启动/快捷方式的 setIndex(0,false) 不经过 land()，不该预热）。 */
+     只有落位函数 land() 调它（启动/快捷方式的 setIndex(0,false) 直接摆位、不经过 land()，不该预热）。 */
   function warmNext() {
     setTimeout(function () { requestAnimationFrame(warmAudio); }, 0);
   }
