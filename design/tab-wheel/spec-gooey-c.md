@@ -1,0 +1,125 @@
+# spec 增补 · 底部导航改「Gooey Nav · 经典胶囊」（C 稿）
+
+> 本文件是 `design/tab-wheel/spec.md` 的**增量覆盖**。原 spec 的 §0 硬约束、§2.1 DOM（四个 `data-tab` 按钮）、§3.1–3.7 的交互契约（拖动阈值、纵向交还、90ms 限流、键盘静音、pointercancel 不提交、返回键抢拖动、per-call silent）**全部继续有效**；本文件只替换「形态 / 几何 / 动效」这三块，冲突时以本文件为准。
+>
+> 交互原型：`gooey-nav-cnav-2f81.html`（聊天内可点、可横拖、可切深浅与 360）。用户已在三稿中选定 **C · 经典胶囊**。
+
+---
+
+## 1. 形态定稿
+
+| 项 | 值 |
+|---|---|
+| 布局 | 底部常驻一条 62px 高的导航带（`--wc-h: 62px`），四等分，每格 25% |
+| 选中标记 | 一枚**实心墨胶囊**在选中格下方横移，宽 = 格宽 × 0.62，高 38px，垂直居中（top 12px） |
+| 胶囊圆角 | `19px`（= 高的一半，正圆端）。**这是全 App 唯一允许圆角的地方**，因为「胶囊」本身就是这个形态的定义；其余卡片、弹层、气泡仍保持 `--radius: 0` |
+| 图标 / 文字 | 图标 22×22、文字 11px；未选中 `--label3`，选中反白 `--bg` |
+| 分隔 | 导航带上沿保留 1px `--sep`；格与格之间**不加**竖线 |
+| 投影 | 无。胶囊是纯平面墨块，靠反白文字建立层级 |
+| 破例说明 | 原 spec §0.7「无圆角、无投影」对导航轮盘作废；其余控件不受影响 |
+
+---
+
+## 2. 几何与布局
+
+```
+导航带：width 100%，height 62px
+格子：cell = W / 4
+胶囊：w = cell * 0.62，h = 38，top = 12
+       left = cell * (index + 0.5) - w / 2
+图标：格子内水平居中，icon 中心 y ≈ 22
+文字：icon 下 3px，11px / 0.08em
+```
+
+- 390 宽：cell 97.5，胶囊 60.45；360 宽：cell 90，胶囊 55.8。四格全部完整可见，不滚动、不裁切。
+- 胶囊不越出导航带：index=0 时左缘 = `cell*0.5 - w/2` ≥ 0；index=3 时右缘 ≤ W（360 下各留 17.1px）。
+
+---
+
+## 3. 动效
+
+| 阶段 | 时长 | 曲线 |
+|---|---|---|
+| 起步拉长（宽度 ×1.45、`scaleY(.84)`、`skewX(∓4deg)`） | 240ms | `--elastic` |
+| 收缩落位（宽度回 0.62·cell、`scaleY(1)`、`skewX(0)`） | 360ms | `--elastic`（transform）/ `--spring`（width） |
+| 总时长 | ≈ 600ms | 起点到落位一次性完成，不分段等待用户 |
+
+- 两段用 `setTimeout` 串联（第二段 delay 210ms），**不用** Web Animations（WebView 老版本 `element.animate` 覆盖不全，且取消路径复杂）。
+- `prefers-reduced-motion: reduce` 时：跳过拉长，直接 160ms 线性移到目标位。
+- 点按迸射：可选装饰，6–8 颗 2–4px 墨点从胶囊中心向上散开，380–600ms 淡出；`reduce` 时关闭。**不阻塞**任何状态提交。
+
+---
+
+## 4. 状态与提交时机
+
+| 事件 | 胶囊 | 文字色 | 页面 |
+|---|---|---|---|
+| 静止 · 选中 | 停在选中格中心 | 选中格 `--bg`（反白），其余 `--label3` | 当前页 |
+| 拖动中 | 跟着 `pos` 连续移动、不吸附 | 颜色不跟着手指跳，落位后才换 | **不切页** |
+| 吸附中 | 收缩到目标格 | 同上 | 不切页 |
+| 落位 | 静止 | 选中格反白 | `applyTab()` + 反馈 |
+
+- **提交时机保持不变**：只在落位后 `applyTab()`；拖动中不渲染目标页。
+- 文字反白有 140ms 过渡 + 160ms 延迟，与胶囊到位同步；避免手指还在中途时文字先闪白。
+
+---
+
+## 5. 交互契约（继承原 spec，逐条重申）
+
+1. **横向拖动**：`|dx| > 6 && |dx| > 1.15×|dy|` 才成拖动；跟手比例 1:1（`pos` 直接由 `dx/cell` 换算）。
+2. **纵向手势**：`|dy| > 8 && |dy| > |dx|` 时放弃本次手势、**不 preventDefault**，页面照常滚动。`touch-action: pan-y`。
+3. **点击**：`pointerdown` **不得**调用 `setPointerCapture`（否则按钮收不到 `click`，这是本轮修掉的真 bug）；只有确认成拖动后才捕获，`pointerup/cancel/lostpointercapture` 释放。
+4. **拖动后抑制一次 click**：拖完松手浏览器可能补发 click，落地后 60ms 内的 click 一律吞掉。
+5. **pointercancel**：只回位到 `committed`，**不切页、不发声**。
+6. **返回键 / switchTab 抢页**：先 `cancelDrag()`，回位到当前页，随后松手不再提交。
+7. **反馈限流**：跨格与落位共用 90ms 门；键盘（←/→ 与 Enter/Space 合成 click）`silent` 只切页不发声；`silent` 是**单次调用参数**，不做共享状态。
+8. **甩动**：松手 `|v| > 0.45 px/ms` 额外走 1 格，仍夹在 `[0,3]`。
+9. **无障碍**：容器 `role="tablist"`、按钮 `role="tab"` + `aria-selected` + `aria-current`；容器可 `tabindex="0"` 接 ←/→。
+
+---
+
+## 6. 需删除的旧轮盘视觉
+
+| 旧 | 处理 |
+|---|---|
+| `.tab` 的弧线 `transform`（`translate3d(x,y) rotate scale`） | 删除。四项固定在各自格位，只改颜色 |
+| `data-far` 模糊（`blur(.6/1/1.4px)`） | 删除，连同 `data-far` 属性与 `.wheel.dragging .tab{filter:none}` 一类的覆盖 |
+| `.tab-mark`（18×1px 下划线） | 删除，反白文字 + 墨胶囊替代 |
+| `.tab` 的 `--mk` / `--mk` opacity | 删除 |
+| 吸附的 `τ=60ms` 指数逼近 + 320ms 上限 | 保留 `rAF` 驱动，但 `pos` 只用于胶囊平移；曲线改为 §3 的「拉长 → 落位」并保留 320ms 内落位 |
+
+---
+
+## 7. 命名与接缝（供实现）
+
+```text
+# index.html
+nav.tabbar > div.wheel#tabWheel > (div.wheel-blob) + (button.tab × 4)
+  button.tab > span.tab-ico > svg ; span.tab-txt
+```
+
+```js
+mountTabWheel()
+  place()              // 只写 wheel-blob 的 translate3d / width
+  stretchTo(i, from)   // §3 两段式
+  setIndex(i, animate)
+  cancelDrag()
+```
+- `wheelBlob` 用 `host.querySelector(".wheel-blob")`，缺失时退化为纯换色（不抛错）。
+- `paintTabState()` 继续负责 `.on` / `aria-current` / `#tabWheel[data-active]`，**不改签名**。
+- 渐变/位移一律写 `transform` + `width`，不写 `left`（避免布局抖动）。
+
+---
+
+## 8. 验收（可判真假）
+
+1. 360 / 390 两档：`#tabWheel` 内 4 个 `.tab` 全部可见，无横向滚动（`scrollWidth === clientWidth`）。
+2. 胶囊在 index=0..3 时：左缘 ≥ 0、右缘 ≤ W，误差 ≤ 0.5px。
+3. 点第 3 项：`on` / `aria-selected` / `#p-fund.active` 同时切换；胶囊落位误差 ≤ 1px；页面在落位那一刻才切。
+4. 拖动 120px 后 `pointercancel`：页面不切、`.on` 不变、无新增 `audio.key()`。
+5. 拖动中 `__back()`：立刻回账本，随后 `pointerup` 不再切回。
+6. 键盘 → 键：吸附期含 `.settling`，落位后移除；`tones === 0`。
+7. 纵向手势（`dy=60, dx=8`）：不切页、不产生胶囊位移。
+8. `prefers-reduced-motion` 下无拉长动画，位置仍在 320ms 内落位。
+9. `index.html` 十六进制色值数量仍为 43；`app.js` 新增行 0 个十六进制。
+10. 深浅两套下胶囊分别为 `--label` 墨块 / 反白 `--bg` 文字，且 `html[data-scheme]` 切换后无需重绘 JS。
