@@ -161,6 +161,38 @@
     };
   })();
 
+  /* 冷启动预热 AudioContext 的「欠账 + 重排」（M1R-2）。
+     为什么要记账：首次 new AudioContext() 是 43–130ms 长任务，spec-gooey-c §3.1 要求它绝不落进任何
+     pointerdown → pointerup 窗口。冷启动首次落位后 scheduleWarm() 排的预热点要 ~130–270ms 后才执行，
+     用户这时常常已经按下第二下——若只在定时器里查一次 wheelGesture 就放弃，要么建在第二次手势里
+     （复审实测 20/20 命中，最坏首帧 327.3ms 越过 320ms 硬线），要么这次预热被吞掉、之后再也补不上。
+     所以撞上手势只记账（warmPending），由 endDrag() / cancelDrag() 复位 wheelGesture 后调 flushWarm() 立刻重排。 */
+  var warmPending = false;
+  /* 两层 rAF + setTimeout(0)：等落位帧真正画完、userActivation 已生效再建 context，
+     避免 43–130ms 的长任务压住落位帧，也避免 pointerdown 里 resume() 的 autoplay 警告。
+     回调里若手势正在进行，只在 warmPending 记账，绝不在手势里构造。 */
+  function scheduleWarm() {
+    if (audio.ready()) { warmPending = false; return; }   /* 已建过：不复建 */
+    var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+    raf(function () {
+      raf(function () {
+        setTimeout(function () {
+          if (audio.ready()) { warmPending = false; return; }
+          if (!S.prefs.sound) { warmPending = false; return; }   /* 静音用户：永不建 */
+          if (wheelGesture) { warmPending = true; return; }       /* 手势窗口内：不建，记账等松手 */
+          warmPending = false;
+          try { audio.warm(); } catch (e) {}                      /* 手势外：照旧建，含 resume 兜底 */
+        }, 0);
+      });
+    });
+  }
+  /* 手势窗口结束（endDrag / cancelDrag 把 wheelGesture 置假）后调用：欠着预热就立刻重排 */
+  function flushWarm() {
+    if (!warmPending) return;
+    warmPending = false;
+    scheduleWarm();
+  }
+
   function haptic(ms) {
     if (S.prefs.haptic && navigator.vibrate) { try { navigator.vibrate(ms || 8); } catch (e) {} }
   }
@@ -351,8 +383,10 @@
 
     /* 鼠标没有隐式指针捕获：在 host 外松手时 host 收不到 pointerup，
        drag 会一直非空、下一次点击被吞。所以按下时在 window 上挂兜底。
-       兜底不用 { once:true }：多指时第二根手指抬起会把第一根的兜底提前摘掉（n4），
-       改由 endDrag() 按 pointerId 匹配时显式摘除。 */
+       兜底故意不加 { once:true }：多指时第二根手指抬起会把第一根的兜底提前摘掉（n4），
+       改由 endDrag() / cancelDrag() 显式 offDragWindow() 摘除，两个回调都先按 pointerId 匹配。
+       因此它不是「只触发一次」的：host 内的抬起与 window 冒泡阶段的兜底理论上都可能进 endDrag
+       （多指、捕获丢失等情况下各触发一次），后到的那次因 drag 已空在开头直接 return，无副作用。 */
     function armDragWindow() {
       offDragWindow();
       dragWinUp = function (ev) { if (!drag || ev.pointerId !== drag.id) return; endDrag(ev, true); };
@@ -407,25 +441,13 @@
 
     /* 落位：切换页面 + 反馈音；noCommit=false 时才 applyTab（pointercancel 只回位）。
        silent 只在本次落位有效（键盘入口），被打断就随调用一起丢掉，不会泄漏到下一次。
-       首次（AudioContext 未建）跳过一次落位音，并在落位帧画完后才建 context（spec-gooey-c §3.1）。 */
+       首次（AudioContext 未建）跳过一次落位音，并在落位帧画完后才建 context（spec-gooey-c §3.1）；
+       预热点撞上手势就由 scheduleWarm()/flushWarm() 记账并重排，不在手势里建。 */
     function commit(silent) {
       committed = target;
       var changed = applyTab(tabName(committed));
       if (changed && !silent && audio.ready()) feedback(true);
-      if (changed) warmLater();
-    }
-    /* 两层 rAF + setTimeout(0)：等落位帧真正画完、用户手势的 userActivation 已生效再建 context，
-       避免 43–130ms 的长任务压住落位帧，也避免 pointerdown 里 resume() 的 autoplay 警告。 */
-    function warmLater() {
-      if (audio.ready()) return;
-      var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
-      raf(function () {
-        raf(function () {
-          setTimeout(function () {
-            if (S.prefs.sound) { try { audio.warm(); } catch (e) {} }
-          }, 0);
-        });
-      });
+      if (changed) scheduleWarm();
     }
 
     /* 吸附：两段式「拉长成墨桥 → 收缩落位」（spec-gooey-c §3 定稿）。
@@ -571,6 +593,7 @@
       var d = drag;
       drag = null;
       wheelGesture = false;                           /* 手势窗口结束，之后才允许建 context */
+      flushWarm();                                    /* 手势里欠下的预热，现在立刻重排（M1R-2） */
       try { if (d.captured && host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
       /* 手势结束后 60ms 内吞掉浏览器补发的 click，否则「拖到 C」会被 click 拽回（spec §5.4） */
       clickGuard = now() + 60;
@@ -635,7 +658,8 @@
     /* 外部抢页（__back / switchTab / 快捷方式冷启动）：取消进行中的拖动，回 committed，不切页不发声 */
     function cancelDrag() {
       offDragWindow();
-      wheelGesture = false;
+      wheelGesture = false;                           /* 外部抢页也算手势窗口结束 */
+      flushWarm();                                    /* 欠下的预热在这里补排（M1R-2） */
       if (!drag) return;
       var id = drag.id;
       var wasCaptured = drag.captured;
