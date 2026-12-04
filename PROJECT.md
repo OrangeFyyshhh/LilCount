@@ -157,12 +157,13 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   全部修完，S3 终审 approve（0 blocker / 0 major / 0 minor）；更新源切换 Gitee 后 S3 复审 approve。
   真机已验证：冷启动弹新版本 → 应用内下载 100% → 系统安装器 → 装成 0.38.1 → 冷启动清理 `pending_v2` 与 APK。
 - 0.39：**0.39 三件套**——①统计页折线时间轴拖拽：跟随气泡（日期 + 当日支出），拖动预览、松手即撤，点击钉住；
-  7/30 天两档；只弹气泡，不动日均/总额；无记录显示「无记录」。②底部导航改横置 option wheel：4 项常驻、图标 + 文字、
-  横向 1:1 跟手、275ms 吸附、90ms 反馈限流、纵向手势交还页面滚动；每吸附一格 `audio.key()` + `haptic(6)`。
-  ③分享卡改 canvas 2D 折纸：点一下折两折 → 纸飞机 → 按住上滑 ≥46px 放飞 → 存相册；导出仍 1080×1350；素纸配色；
-  主金额沿用 0.38.1 口径（支出 + 收入，存钱单列）。
-  S3 三轮评审：r1 `0 blocker / 5 major / 5 minor`，r2 两份 `approve` + 一份 `changes-required`（`1 major / 1 minor`），
-  r3 `0 blocker / 0 major / 1 minor`；终审文件在 `design/<feature>/review-20261204*.md`。
+  7/30 天两档；只弹气泡，不动日均/总额；无记录显示「无记录」。②底部导航改 **Gooey 经典胶囊**（四格定格 + 墨胶囊两段式：
+  90ms 拉长 / 168ms 收缩、总时长 240ms）：横向拖动 1:1 跟手、慢拖就近落位、快拖按甩动多走一格、90ms 反馈限流、纵向手势交还页面滚动；
+  每跨一格 `audio.key()` + `haptic(6)`。③分享卡改 canvas 2D 折纸：点一下折两折 → 纸飞机 → 按住上滑 ≥46px 放飞 → 存相册；
+  导出仍 1080×1350；素纸配色；卡面小标题改「本月收支」，主金额沿用 0.38.1 口径（支出 + 收入，存钱单列，未存钱时仍显示 `存入 ¥0.00`）。
+  设计定稿 `design/tab-wheel/spec-gooey-c.md`。评审轨迹：S3 初评 `0 blocker / 1 major / 2 minor / 2 nit` → r2
+  `1 blocker / 1 major / 2 minor / 2 nit`（新发现触摸隐式捕获转交的 `lostpointercapture`）→ r3
+  `0 blocker / 1 major / 0 minor / 0 nit` → r4 复测 M1R。评审文件在 `design/tab-wheel/review-gooey-c-20261204*.md`。
 
 ## 9. 安装与验证
 
@@ -199,6 +200,15 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - **多入口共用的交互状态**（2026-12-04）：指针 / 点击 / 键盘 / `setIndex` 四条入口共用的东西不要放共享变量，
   改成单次调用的参数（例：`settleTo(t, { silent: true })`）。否则吸附被 `pointerdown` 打断后 `mute` 会留在 `true`，
   静默吞掉下一次落位的音（S3 r3 minor）。
+- **触摸的隐式指针捕获**（2026-12-04）：手指按下时隐式捕获落在 svg / span 上，之后 `setPointerCapture(host)` 会让
+  **旧目标**发一个 `lostpointercapture` 并冒泡到 host。若把它当成「host 丢捕获」就会当场取消拖动（胶囊不跟手、松手不切页）。
+  判据要同时看 `drag.captured` 与 `e.target === host`，并且 `captured = true` 必须写在 `setPointerCapture()` **之前**。
+  **这类问题鼠标测不出来**——鼠标没有隐式捕获，必须用 `Input.dispatchTouchEvent` 走真实触摸管线（r2 blocker）。
+- **`AudioContext` 首次构造不能落在手势里**（2026-12-04）：首次 `new AudioContext()` 是 43–130ms 长任务。
+  放在 `pointerdown` 里会跨过快速点按的抬起，把 `pointerup` 排队（实测首帧 330–416ms）；放在 `pointermove` 的跨格反馈里
+  同样是「手势窗口内构造」，会掉帧并触发 autoplay 警告。正确做法是手势期间完全不构造（`tone()` 遇到未建 context 直接返回），
+  落位后用两层 `rAF` + `setTimeout(0)` 在空闲帧预热；代价是冷启动第一次手势没有声音，第二次起恢复（`spec-gooey-c` §3.1）。
+  门控要覆盖**所有**入口（跨格 `feedback()` 也算），只改 `commit()` 不够（S3 r3 major）。
 
 ## 11. 待办 / 未定
 
@@ -217,8 +227,10 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   还差一次真机复验（需要真实的新版本包）。
 - **0.39 收尾遗留**：
   - 0.39 签名 APK 未构建（构建机缺 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`），发版待补
-  - 真机待验：分享卡折叠四段手感、上滑放飞、轮盘吸附模糊在低端机的帧率、Android 返回键与 `pointercancel` 的实际先后、
-    分享卡「本月支出」标签是否改成「本月收支」（0.38.1 旧文案，需用户拍板）
+  - 真机待验：分享卡折叠四段手感、上滑放飞、胶囊两段式在低端机的帧率、Android 返回键与 `pointercancel` 的实际先后、
+    首次 `AudioContext` 在真机的构造耗时与冷启动首击是否仍 ≤320ms
+  - 冷启动后第一次手势没有落位音 / 跨格音（第二次起恢复），是 320ms 硬约束换来的代价，已与用户确认，记此备查
+  - `.switch` 开关仍是 11px 胶囊 + 圆形钮，是底部导航之外唯一的非 0 圆角形状（spec §9 列为本轮已知例外，要收口需单独拍板）
 
 ### 素纸换肤（0.36）留下的尾巴（S4 评审归档）
 

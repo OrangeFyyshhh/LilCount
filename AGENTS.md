@@ -73,6 +73,13 @@
 - **构建链路**：`aapt(资源) → javac → d8 → aapt package → 塞 classes.dex → zipalign → apksigner`。
   **唯一构建入口是 `build.ps1`**（Windows 本机 SDK + JDK17，不依赖 `dl/`）。`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护、不验证，不作为交付或评审依据；不要为 Linux/proot 再开任务或提问。
   **签名 keystore 走绝对路径共享**（通过环境变量传入），别用仓库内的那份，否则每个 worktree 各生成一把 key。
+- **构建凭据（用户已授权，2026-12-04）**：协调者（Codex）可以**直接读取本机的 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`**
+  来完成 `build.ps1` 出签名包，不必每次再问用户。边界是硬的，越界等同泄漏：
+  - 只在本机进程内使用，**只在执行构建命令的那一刻以环境变量形式注入**；
+  - **绝不进入对话上下文**：不 `echo`、不 `Write-Host`、不复述、不贴进任何文件 / 日志 / 命令回显；
+  - **绝不上传**到 GitHub / Gitee / OSS 或任何外部服务，也不写进 `AGENTS.md` / `PROJECT.md` / spec / 评审 / Release 说明；
+  - 构建输出里的 keystore 路径按 §10.4 抹成 `<toolchain>`，口令与真实路径都不出现在可转发的内容里；
+  - 变量未设置时就回去请用户设置，**不要去找 keystore 文件、不要猜口令**。
 - **新增 `res/` 资源**必须先 `aapt package -m -J out/gen` 生成 `R.java` 再 `javac`，否则 `package R does not exist`。
 - **删 UI 元素要清引用**（0.16 栽过：删了元素仍被 `$("x")` 引用 → 整个 IIFE 中断白屏）。
 - **`app.js` 有多段历史重复代码**（持仓 / 外观 / 分享卡各两份），改这类模块**两处同改**。
