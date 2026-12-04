@@ -130,9 +130,10 @@
       emergency: [590, "sine"], invest: [700, "triangle"], othersave: [480, "sine"]
     };
     return {
-      /* 预热：首次 new AudioContext() 是 ~68ms 长任务，必须放在用户手势里做，
-         否则会压在落位帧上（冷启动首次切页 >320ms）。只建 context，不发声。 */
+      /* 预热：首次 new AudioContext() 是 43–130ms 长任务。只在落位帧画完后的空闲帧里调，
+         绝不在任何手势的 down→up 窗口内构造（spec-gooey-c §3.1）。只建 context，不发声。 */
       warm: function () { ac(); },
+      ready: function () { return !!ctx; },   /* context 是否已建：首次落位靠它跳过一次落位音 */
       tick: function () { tone(1500, 0.035, "square", 0.016); },
       key:  function () { tone(880, 0.05, "sine", 0.028); },
       whoosh: function () { tone(320, 0.22, "sine", 0.028, 110); },
@@ -339,14 +340,16 @@
     function resetDeform() { blobW = null; blobSy = 1; blobSk = 0; }
 
     /* 鼠标没有隐式指针捕获：在 host 外松手时 host 收不到 pointerup，
-       drag 会一直非空、下一次点击被吞。所以按下时在 window 上挂一次性兵底。 */
+       drag 会一直非空、下一次点击被吞。所以按下时在 window 上挂兜底。
+       兜底不用 { once:true }：多指时第二根手指抬起会把第一根的兜底提前摘掉（n4），
+       改由 endDrag() 按 pointerId 匹配时显式摘除。 */
     function armDragWindow() {
       offDragWindow();
-      dragWinUp = function (ev) { endDrag(ev, true); };
-      dragWinCancel = function (ev) { endDrag(ev, true); };
+      dragWinUp = function (ev) { if (!drag || ev.pointerId !== drag.id) return; endDrag(ev, true); };
+      dragWinCancel = function (ev) { if (!drag || ev.pointerId !== drag.id) return; endDrag(ev, true); };
       try {
-        window.addEventListener("pointerup", dragWinUp, { once: true });
-        window.addEventListener("pointercancel", dragWinCancel, { once: true });
+        window.addEventListener("pointerup", dragWinUp);
+        window.addEventListener("pointercancel", dragWinCancel);
       } catch (e) {}
     }
     function offDragWindow() {
@@ -393,11 +396,26 @@
     }
 
     /* 落位：切换页面 + 反馈音；noCommit=false 时才 applyTab（pointercancel 只回位）。
-       silent 只在本次落位有效（键盘入口），被打断就随调用一起丢掉，不会泄漏到下一次。 */
+       silent 只在本次落位有效（键盘入口），被打断就随调用一起丢掉，不会泄漏到下一次。
+       首次（AudioContext 未建）跳过一次落位音，并在落位帧画完后才建 context（spec-gooey-c §3.1）。 */
     function commit(silent) {
       committed = target;
       var changed = applyTab(tabName(committed));
-      if (changed && !silent) feedback(true);   /* 复用 feedback()：落位也走 90ms 限流 */
+      if (changed && !silent && audio.ready()) feedback(true);
+      if (changed) warmLater();
+    }
+    /* 两层 rAF + setTimeout(0)：等落位帧真正画完、用户手势的 userActivation 已生效再建 context，
+       避免 43–130ms 的长任务压住落位帧，也避免 pointerdown 里 resume() 的 autoplay 警告。 */
+    function warmLater() {
+      if (audio.ready()) return;
+      var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+      raf(function () {
+        raf(function () {
+          setTimeout(function () {
+            if (S.prefs.sound) { try { audio.warm(); } catch (e) {} }
+          }, 0);
+        });
+      });
     }
 
     /* 吸附：两段式「拉长成墨桥 → 收缩落位」（spec-gooey-c §3 定稿）。
@@ -490,9 +508,6 @@
     }
 
     host.addEventListener("pointerdown", function (e) {
-      /* 在确定的手势上下文里预热 AudioContext：首次构造 ~68ms 不能压在落位帧上（M1）。
-         必须在 stopSettle() 之前，且不受静音开关影响（warm 只建 context、不发声）。 */
-      try { audio.warm(); } catch (err) {}
       if (drag) return;
       if (e.isPrimary === false) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -517,8 +532,11 @@
         if (Math.abs(dx) > 6 && Math.abs(dx) > 1.15 * Math.abs(dy)) {
           drag.active = true;
           host.classList.add("dragging");
-          /* 确认成拖动后才捕获，保证移出容器仍能收到 move/up */
-          try { host.setPointerCapture(drag.id); drag.captured = true; } catch (err) {}
+          /* 确认成拖动后才捕获，保证移出容器仍能收到 move/up。
+             captured 先置 true：setPointerCapture() 会在旧目标上同步触发 lostpointercapture
+             并冒泡到 host，那一事件必须靠 captured + e.target 两个条件排除掉（B1）。 */
+          drag.captured = true;
+          try { host.setPointerCapture(drag.id); } catch (err) {}
         } else if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
           drag.abandon = true;          /* 纵向手势交还浏览器滚动，不 preventDefault */
           return;
@@ -537,8 +555,8 @@
     });
 
     function endDrag(e, cancelled) {
+      if (!drag || drag.id !== e.pointerId) return;   /* 不是当前指针：保留兜底给真正的那根手指（n4） */
       offDragWindow();
-      if (!drag || drag.id !== e.pointerId) return;
       var d = drag;
       drag = null;
       try { if (d.captured && host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
@@ -567,6 +585,9 @@
     host.addEventListener("pointercancel", function (e) { endDrag(e, true); });
     host.addEventListener("lostpointercapture", function (e) {
       if (!drag || drag.id !== e.pointerId) return;
+      /* 触摸按下时隐式捕获在旧目标（svg/span/button）上；setPointerCapture 转给 host 时，
+         旧目标会先发一个 lostpointercapture 并冒泡上来。那不是「host 丢捕获」，不能当取消（B1）。 */
+      if (!drag.captured || e.target !== host) return;
       endDrag(e, true);
     });
     host.addEventListener("dragstart", function (e) { e.preventDefault(); });
