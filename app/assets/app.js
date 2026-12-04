@@ -98,6 +98,9 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 
   /* ---------------- 声音：纯合成，没有音频文件 ---------------- */
+  /* 轮盘手势窗口（pointerdown → pointerup）标记：期间绝不构造 AudioContext（spec-gooey-c §3.1）。
+     pointermove 跨格会走 feedback() → audio.key() → tone()，冷启动首次拖动就是在手势里构造的。 */
+  var wheelGesture = false;
   var audio = (function () {
     var ctx = null;
     function ac() {
@@ -111,7 +114,14 @@
     }
     function tone(freq, dur, type, gain, slideTo) {
       if (!S.prefs.sound) return;
-      var c = ac(); if (!c) return;
+      var c = ctx;
+      if (!c) {
+        /* 已建 context 照常发声；未建时：手势窗口内直接不出声（不 new），其余场景照旧隐式建 */
+        if (wheelGesture) return;
+        c = ac();
+        if (!c) return;
+      }
+      if (c.state === "suspended") { try { c.resume(); } catch (e) {} }
       try {
         var o = c.createOscillator(), g = c.createGain();
         o.type = type || "sine";
@@ -511,6 +521,7 @@
       if (drag) return;
       if (e.isPrimary === false) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      wheelGesture = true;              /* 整个 down→up 窗口内禁止构造 AudioContext（spec §3.1） */
       stopSettle();                     /* 按下即接管，吸附可被打断 */
       resetDeform();
       place();
@@ -559,6 +570,7 @@
       offDragWindow();
       var d = drag;
       drag = null;
+      wheelGesture = false;                           /* 手势窗口结束，之后才允许建 context */
       try { if (d.captured && host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
       /* 手势结束后 60ms 内吞掉浏览器补发的 click，否则「拖到 C」会被 click 拽回（spec §5.4） */
       clickGuard = now() + 60;
@@ -623,6 +635,7 @@
     /* 外部抢页（__back / switchTab / 快捷方式冷启动）：取消进行中的拖动，回 committed，不切页不发声 */
     function cancelDrag() {
       offDragWindow();
+      wheelGesture = false;
       if (!drag) return;
       var id = drag.id;
       var wasCaptured = drag.captured;
