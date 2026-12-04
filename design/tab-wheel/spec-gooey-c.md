@@ -38,15 +38,19 @@
 
 ## 3. 动效
 
+> **时长硬约束继承原 spec §0.3：整段 160–320ms，落位即切页。** 第一版草稿写过 240+360=600ms，实测点击后 687ms 才换页，手感明显发滞，已作废；以下为定稿数值。
+
 | 阶段 | 时长 | 曲线 |
 |---|---|---|
-| 起步拉长（宽度 ×1.45、`scaleY(.84)`、`skewX(∓4deg)`） | 240ms | `--elastic` |
-| 收缩落位（宽度回 0.62·cell、`scaleY(1)`、`skewX(0)`） | 360ms | `--elastic`（transform）/ `--spring`（width） |
-| 总时长 | ≈ 600ms | 起点到落位一次性完成，不分段等待用户 |
+| 起步拉长（宽度 → `|cx-px|+0.62·cell`、`scaleY(.84)`、`skewX(∓4deg)`） | 100ms | 三次 ease-out |
+| 收缩落位（宽度回 0.62·cell、`scaleY(1)`、`skewX(0)`） | 180ms（从 80ms 起） | 三次 ease-out |
+| 总时长 | **260ms**（实测约 300ms，含 2 帧 rAF 粒度） | 一次连续时间线，不分段等待 |
 
-- 两段用 `setTimeout` 串联（第二段 delay 210ms），**不用** Web Animations（WebView 老版本 `element.animate` 覆盖不全，且取消路径复杂）。
-- `prefers-reduced-motion: reduce` 时：跳过拉长，直接 160ms 线性移到目标位。
-- 点按迸射：可选装饰，6–8 颗 2–4px 墨点从胶囊中心向上散开，380–600ms 淡出；`reduce` 时关闭。**不阻塞**任何状态提交。
+- 用 `requestAnimationFrame` 单条时间线插值（不用 `setTimeout` 串联、不用 Web Animations）：老 WebView 上 `element.animate` 覆盖不全，且打断/取消路径复杂。
+- 320ms 硬上限：`el >= 260` 即 `land()`，绝不超过 320ms（低帧率设备也兜住）。
+- `prefers-reduced-motion: reduce` 或胶囊元素缺失时：跳过拉长，160ms 线性移到目标位。
+- 文字颜色过渡改为 `90ms`，延迟 `30ms`（原来 140/160ms 是配 600ms 动画的，260ms 下会明显滞后）。
+- 点按迸射：**本轮不做**（可选装饰）。要加时再单独派单，不阻塞状态提交。
 
 ---
 
@@ -120,6 +124,6 @@ mountTabWheel()
 5. 拖动中 `__back()`：立刻回账本，随后 `pointerup` 不再切回。
 6. 键盘 → 键：吸附期含 `.settling`，落位后移除；`tones === 0`。
 7. 纵向手势（`dy=60, dx=8`）：不切页、不产生胶囊位移。
-8. `prefers-reduced-motion` 下无拉长动画，位置仍在 320ms 内落位。
+8. `prefers-reduced-motion` 下无拉长动画，位置仍在 320ms 内落位。**常规路径同样不得超 320ms**：点击到 `p-*` 变 active 的实测值 ≤ 320ms。
 9. `index.html` 十六进制色值数量仍为 43；`app.js` 新增行 0 个十六进制。
 10. 深浅两套下胶囊分别为 `--label` 墨块 / 反白 `--bg` 文字，且 `html[data-scheme]` 切换后无需重绘 JS。
