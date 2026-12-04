@@ -163,7 +163,9 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   导出仍 1080×1350；素纸配色；卡面小标题改「本月收支」，主金额沿用 0.38.1 口径（支出 + 收入，存钱单列，未存钱时仍显示 `存入 ¥0.00`）。
   设计定稿 `design/tab-wheel/spec-gooey-c.md`。评审轨迹：S3 初评 `0 blocker / 1 major / 2 minor / 2 nit` → r2
   `1 blocker / 1 major / 2 minor / 2 nit`（新发现触摸隐式捕获转交的 `lostpointercapture`）→ r3
-  `0 blocker / 1 major / 0 minor / 0 nit` → r4 复测 M1R。评审文件在 `design/tab-wheel/review-gooey-c-20261204*.md`。
+  `0 blocker / 1 major / 0 minor / 0 nit` → r4 `0/1/0/1` → r5 `0/1/0/0`，四轮都是同一条
+  `spec §3.1`：预热点落在某条手势的 `pointerdown → pointerup` 里。最终收敛成单变量 `heldPtr`（39 增 / 46 删，
+  删掉 2s 看门狗与全部时间启发式）。评审文件在 `design/tab-wheel/review-gooey-c-20261204*.md`。
 
 ## 9. 安装与验证
 
@@ -204,11 +206,21 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   **旧目标**发一个 `lostpointercapture` 并冒泡到 host。若把它当成「host 丢捕获」就会当场取消拖动（胶囊不跟手、松手不切页）。
   判据要同时看 `drag.captured` 与 `e.target === host`，并且 `captured = true` 必须写在 `setPointerCapture()` **之前**。
   **这类问题鼠标测不出来**——鼠标没有隐式捕获，必须用 `Input.dispatchTouchEvent` 走真实触摸管线（r2 blocker）。
-- **`AudioContext` 首次构造不能落在手势里**（2026-12-04）：首次 `new AudioContext()` 是 43–130ms 长任务。
+- **`AudioContext` 首次构造不能落在手势里**（2026-12-04）：首次 `new AudioContext()` 是新进程 80–170ms、后续 10–15ms 的长任务。
   放在 `pointerdown` 里会跨过快速点按的抬起，把 `pointerup` 排队（实测首帧 330–416ms）；放在 `pointermove` 的跨格反馈里
-  同样是「手势窗口内构造」，会掉帧并触发 autoplay 警告。正确做法是手势期间完全不构造（`tone()` 遇到未建 context 直接返回），
-  落位后用两层 `rAF` + `setTimeout(0)` 在空闲帧预热；代价是冷启动第一次手势没有声音，第二次起恢复（`spec-gooey-c` §3.1）。
-  门控要覆盖**所有**入口（跨格 `feedback()` 也算），只改 `commit()` 不够（S3 r3 major）。
+  同样是「手势窗口内构造」，会掉帧并触发 autoplay 警告。正确做法是手势期间完全不构造（`tone()` 遇到未建 context 直接返回，
+  `warmAudio()` 见 `heldPtr !== null` 也返回），落位后 `setTimeout(0)` + `rAF` 再预热；
+  代价是冷启动第一次手势没有声音，第二次起恢复（`spec-gooey-c` §3.1）。
+- **别用「检测 + 修复机制」补状态**（2026-12-05）：r3–r5 连续三轮打回，都是同一个根因——用手势局部标记代表
+  「手指还按着」，于是总有入口（跨格反馈、warmLater 重排、抢页 cancelDrag）漏掉。最后收敛成一个变量
+  `heldPtr`：`pointerdown` 记下、`pointerup`/`pointercancel`/`endDrag` 清掉，所有预热路径只读它，
+  逻辑从 123 增/5 删降到 39 增/46 删。中途还加过 2s 看门狗（`ptrHeldAt` + `blur`/`visibilitychange`），
+  结果 3s 长拖动被误杀，又改成「最后活跃时刻续期」——全是给不可靠的检测打补丁。**优先让状态能被覆盖写自愈，
+  而不是检测异常再修**；顺带：任何「顺带预热」的改动要检查所有调用点，曾把 `warmAudio()` 放进 `cancelDrag()`，
+  导致启动时 `resetView()` 就建了 context（`probe-ctx-start.js` 抓到）。
+- **全新进程第一个 target 的首帧会偏高**（2026-12-05）：`AudioContext` 冷构造 166–176ms 落在落位之后的 rAF 里，
+  会把「落位后第一帧」推到 430–480ms，但 `#p-*.active`（落位帧、切页）本身仍是 260–275ms。
+  测首帧指标要**每次开全新 Chrome 进程**并区分 `upToActive` 与 `firstFrame`；同进程后续 target 全部 259–284ms。
 
 ## 11. 待办 / 未定
 
