@@ -282,8 +282,9 @@
     if (name === "fund") renderFundPage();
     return true;
   }
-  /* 外部入口（返回键 / 快捷方式 / 代码）：渲染 + 同步轮盘位置 */
+  /* 外部入口（返回键 / 快捷方式 / 代码）：先收掉进行中的拖动，再渲染 + 同步轮盘位置 */
   function switchTab(name) {
+    wheelCancelDrag();
     if (!applyTab(name)) return;
     wheelSetIndex(TAB_ORDER.indexOf(name), true);
   }
@@ -291,6 +292,10 @@
   /* 外部（switchTab / resetView / __back）同步轮盘位置的唯一入口 */
   function wheelSetIndex(i, animate) {
     if (wheel) wheel.setIndex(i, animate);
+  }
+  /* 抢页前取消拖动：避免「返回键切了页、随后松手又提交回原页」 */
+  function wheelCancelDrag() {
+    if (wheel) wheel.cancelDrag();
   }
 
   function mountTabWheel() {
@@ -386,12 +391,15 @@
       var o = opts || {};
       target = clamp(Math.round(t), 0, items.length - 1);
       stopSettle();
+      /* 吸附全过程中不模糊（spec §5.4 / §3.8）：指针 / 点击 / 键盘 / setIndex 四条入口共用这一处 */
+      host.classList.add("settling");
       function land() {
         pos = target;
         place();
         raf = 0;
         releaseMoveClasses();               /* 只有落位静止后才恢复 data-far 模糊 */
         if (!o.noCommit) commit();
+        mute = false;                       /* 静音只作用于本次落位，不泄漏到下一次 */
       }
       if (Math.abs(target - pos) < 0.004) { land(); return; }
       var last = now(), t0 = last;
@@ -468,8 +476,7 @@
       var d = drag;
       drag = null;
       try { if (host.releasePointerCapture) host.releasePointerCapture(e.pointerId); } catch (err) {}
-      /* 吸附期间也要不模糊：.dragging 留到落位，另加 .settling 覆盖「点击滑过去」这条路径（spec §5.4） */
-      host.classList.add("settling");
+      /* .dragging 留到落位（.settling 由 settleTo() 统一加），吸附期间不模糊 */
       if (cancelled || d.abandon) {
         /* pointercancel / 纵向滚动：回 committed（当前页），不切换、不发声（spec §6 / §8.5） */
         settleTo(committed, { noCommit: true });
@@ -517,12 +524,21 @@
         el.addEventListener("click", function (e) {
           if (window.PointerEvent && e.detail !== 0) return;
           if (idx === committed) return;
-          mute = false;
+          mute = true;                  /* Enter / Space 与 ←/→ 一致：只提交页面，不发声（spec §3.7） */
           settleTo(idx);
         });
       })(items[j], j);
     }
-    return { setIndex: setIndex, place: place, indexOf: tabIndex };
+    /* 外部抢页（__back / switchTab / 快捷方式冷启动）：取消进行中的拖动，回 committed，不切页不发声 */
+    function cancelDrag() {
+      if (!drag) return;
+      var id = drag.id;
+      drag = null;
+      try { if (host.releasePointerCapture) host.releasePointerCapture(id); } catch (err) {}
+      settleTo(committed, { noCommit: true });
+    }
+
+    return { setIndex: setIndex, place: place, indexOf: tabIndex, cancelDrag: cancelDrag };
   }
 
   wheel = mountTabWheel();
@@ -2524,6 +2540,7 @@
 
   function resetView() {
     currentTab = "ledger";
+    wheelCancelDrag();
     paintTabState("ledger");
     resetTrendScrub();
     wheelSetIndex(0, false);   /* 快捷方式冷启动：无跳变动画 */
