@@ -101,7 +101,8 @@
   /* 手势期间绝不构造 AudioContext（spec-gooey-c §3.1）：构造 23–30ms 且 state=suspended，
      在 down→up 里做既卡帧又不出声。手指按下就记下 pointerId，抬起/取消清掉；
      抢页时 cancelDrag() 清 drag 但不清这里，所以「手指还按着」的判断天然成立。
-     up 被系统吞掉也无妨：下一次 pointerup 会清掉，代价只是多静音一次。 */
+     系统吞掉 up 时 drag 会残留，下一次 pointerdown 按 id 判定后重建会话，heldPtr 由同 id 的 up 清；
+     第二根手指的 up 不清它（M1R-4 / M1R-5）。 */
   var heldPtr = null;
 
   function warmAudio() {
@@ -523,7 +524,7 @@
     }
 
     host.addEventListener("pointerdown", function (e) {
-      if (drag) return;
+      if (drag && drag.id === e.pointerId) return;   /* 同 id 重复 down 忽略；不同 id 重建（旧会话的 up 被吞，M1R-4） */
       if (e.isPrimary === false) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (heldPtr === null) heldPtr = e.pointerId;   /* 整个 down→up 窗口内禁止构造 AudioContext（spec §3.1） */
@@ -601,14 +602,16 @@
     /* 物理抬手：清标记；只有在「拖动已被抢页取消」（drag 已空）时才补预热 ——
        正常路径的预热归 commit()（落位那一刻），在这里补会抢在 240ms 吸附动画前面（实测早 240ms）。 */
     host.addEventListener("pointerup", function (e) {
-      var orphaned = !drag && heldPtr !== null;
-      heldPtr = null;
+      var own = heldPtr !== null && e.pointerId === heldPtr;   /* 只有主指自己的 up 能清 heldPtr（M1R-5） */
+      var orphaned = !drag && own;
+      if (own) heldPtr = null;
       if (orphaned) warmNext();
       endDrag(e, false);
     });
     host.addEventListener("pointercancel", function (e) {
-      var orphaned = !drag && heldPtr !== null;
-      heldPtr = null;
+      var own = heldPtr !== null && e.pointerId === heldPtr;
+      var orphaned = !drag && own;
+      if (own) heldPtr = null;
       if (orphaned) warmNext();
       endDrag(e, true);
     });
