@@ -243,9 +243,12 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
     整条底部导航点/拖都失效，直到返回或重进 App；`M1R-5` `pointerup`/`pointercancel` 不校验 `pointerId`，
     第二根手指抬起会清掉主指的 `heldPtr`，主指仍按住时跨格音会在手势窗口里构造 `AudioContext`。
     修法是两处都只补 pointerId 判定、不新增状态变量：`pointerdown` 只在同 id 时早退（不同 id 重建会话），
-    两个 host listener 只清自己的 `heldPtr`。修完须重打 APK，Gitee 覆盖 `dl/` 与 `update.json`，
-    GitHub 侧发 0.39.1（不改写已发布的 `v0.39`）。评审见 `design/tab-wheel/review-gooey-c-20261205-r6.md`，
-    增补 spec `design/tab-wheel/spec-gooey-c-addendum-20261205.md`。
+    两个 host listener 只清自己的 `heldPtr`。评审见 `design/tab-wheel/review-gooey-c-20261205-r6.md`（打回）
+    与 `review-gooey-c-20261205-r7.md`（approve），增补 spec `design/tab-wheel/spec-gooey-c-addendum-20261205.md`。
+  - **0.39.1 已出签名包并双发**：`out/LilCount-0.39.1.apk`（267,518 字节，versionCode 41 / versionName 0.39.1），
+    `sha256=f2b5b90c5628271b2e96ccef008a701d22fc13644c53f537cb07a21a89391196`；Gitee `master`（`update.json` +
+    `dl/LilCount-0.39.1.apk`）与 GitHub Release `v0.39.1` 是同一份，两边回下载 sha256 一致；`v0.39` 标签未改写。
+    真机待验（§7.10）：拖动中被系统吞一次抬手（如下拉通知栏）→ 抬手 → 再点 / 再拖应立即恢复，不需返回。
   - 0.39 已出签名包并双发：`out/LilCount-0.39.apk`（267,518 字节，versionCode 40 / versionName 0.39），
     `sha256=2a9c8dda29fadd00e0d8421d4a4cb594173d44ee68e3af97517f38ab6f2dd7ab`；
     Gitee `master`（`update.json` + `dl/`）与 GitHub Release `v0.39` 都是这一份，两边回下载校验一致
