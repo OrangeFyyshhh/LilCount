@@ -42,7 +42,8 @@
 重建时的收尾（全部复用既有逻辑，不新写）：
 - `armDragWindow()` 对同一对 window listener **先移除再重挂**（既有实现已如此），旧会话的鼠标兜底自然失效。
 - 若旧会话已 `captured`，host 仍持有旧指针的捕获，其 up 补送时 `endDrag` 因 id 不匹配直接返回；`heldPtr` 由 §3.3 的 host listener 清掉，不需要额外释放。
-- 旧会话若已进入 `dragging` 类：新 down 的 `resetDeform()` + `place()` 会把它清掉（既有路径，不另加代码）。
+- 旧会话若已进入 `dragging` 类：新 down 不清它，要到**新会话落位**（`endDrag` 的点击分支或 `land()`）才清，
+  多出的时长 = 一次落位（≤ 320ms），期间只是「文字色不跳」，视觉无害；不另加代码。（r7 实测修正）
 
 **接受的行为**：系统吞 up 之后用户看到的第一下可能仍没切页（点击在 `stopSettle` / 重建后由 `endDrag` 正常落位，
 但若旧会话 `active` 已为真且 `pos` 残留，落位结果以残留 `pos` 为准）。这属「吞事件后的一次手势可能不理想」，
@@ -67,7 +68,7 @@
 | 主指 up，`drag` 非空 | `heldPtr` 清空，`endDrag` 正常落位 |
 | 主指 up，`drag` 已被抢页清空 | `heldPtr` 清空，补一次预热（M1R-3 语义不变） |
 | 第二根手指 up / cancel，主指仍按住 | `heldPtr` **保留**，不预热；主指的 `tone()` 仍因 `heldPtr !== null` 不构造 |
-| 第二根手指 up，主指的 up 被系统吞掉、`heldPtr` 残留旧 id | `heldPtr` 保留（不是它的）→ 旧 id 已不在屏上，`heldPtr` 会一直非空直到同 id 的事件到来；**这与现状「下一次 up 清掉」相比会让预热一直被挡**，见 §6 的取舍 |
+| 第二根手指 up，主指的 up 被系统吞掉、`heldPtr` 残留旧 id | `heldPtr` 保留（不是它的）。但下一次**正常手势**的 up 走到 `endDrag` 时会无条件清 `heldPtr`，随后 `land()` 预热恢复；代价是**多静音一次**，不是永久静音（r7 实测修正，与旧注释的真实适用范围一致） |
 
 ### 3.4 `heldPtr` 定义处注释（同步改）
 
@@ -91,7 +92,7 @@
 
 | 边缘 | 行为 / 取舍 |
 |---|---|
-| 主指 up 被系统吞掉后 `heldPtr` 残留 | 真实触摸的 pointerId 在 Chrome 里按「按下的手指序号」循环复用（第 1 根 = 2，第 2 根 = 3…），下一次单指按下极大概率**同 id**，`heldPtr` 被新 down 的 `if (heldPtr === null)` 跳过但下一次同 id up 会清掉；期间预热被挡 = 多静音一次，这正是旧注释那句话的真实适用范围，**只对 `heldPtr` 成立，对 `drag` 不成立** |
+| 主指 up 被系统吞掉后 `heldPtr` 残留 | 真实触摸的 pointerId 在 Chrome 里按「按下的手指序号」循环复用，下一次单指按下很可能**同 id**。此时新 down 被 §3.1 的同 id 早退忽略（不重建），`heldPtr` 也不覆盖；要到下一次 up 走 `endDrag`（id 匹配）才收尾并清 `heldPtr`，随后预热恢复。期间多静音一次，这正是旧注释那句话的真实适用范围——**只对 `heldPtr` 成立，对 `drag` 不成立**（`drag` 残留时若新 down 是不同 id，必须靠 §3.1 的重建才能解锁） |
 | 重建时旧会话 `abandon=true`（纵向滚动） | 旧会话未捕获，其 up 不到 host；`heldPtr` 仍是旧 id，新 down 若 id 不同则不覆盖 → 本次手势内不构造 AC（偏安全侧，可接受） |
 | 鼠标在 host 外松手 | `armDragWindow` 的 window 兜底按 `drag.id` 过滤；会话重建后旧 id 的 up 不再匹配，与新会话互不干扰 |
 | 重建瞬间正在吸附 | `stopSettle()` 照旧打断（既有行为） |
@@ -132,7 +133,7 @@
 
 ## 9. 给 pi 的派单要点
 
-- **假设**：系统吞 up 后，下一次 `pointerdown` 的 `e.pointerId` 与残留 `drag.id` 不同（jsdom 与 CDP 实测如此；真机单指复用同 id 的情况走 §6 第一行，`drag` 已被新 down 覆盖所以不卡）；鼠标场景吞 up 时 `armDragWindow` 的 window 兜底通常已兜住，残留主要发生在触摸。
+- **假设**：系统吞 up 后，下一次 `pointerdown` 的 `e.pointerId` 与残留 `drag.id` 不同（jsdom 与 CDP 实测如此；真机单指复用同 id 的情况走 §6 第一行：新 down 被同 id 早退忽略，靠下一次 up 经 `endDrag` 收尾，所以不卡——`drag` **不会**被覆盖，r7 实测修正）；鼠标场景吞 up 时 `armDragWindow` 的 window 兜底通常已兜住，残留主要发生在触摸。
 - **改动上限**：新增 ≤ 60 行，实际预期 ≤ 20。
 - **未决问题**：无。
 - **验收**：§7 全部，原始输出贴回执；`node --check` exit 0。
