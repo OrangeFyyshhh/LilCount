@@ -238,12 +238,14 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   安装器拉起与权限引导的根因已修（`REQUEST_INSTALL_PACKAGES` + `install()` 的 `SecurityException` → `need_permission`），
   还差一次真机复验（需要真实的新版本包）。
 - **0.39 收尾遗留**：
-  - **已发布的 0.39 还带 r6 的 2 个 major 未修**（正常使用不会触发，触发后症状明显）：
-    `M1R-4` 系统吞一次 `pointerup` 后 `drag` 永久残留，`pointerdown` 的 `if (drag) return` 让新序列无法覆盖，
+  - **已发布的 0.39 带 r6 的 2 个 major，0.39.1 已修**（代价不是「多静音一次」）：
+    `M1R-4` 系统吞一次 `pointerup` 后 `drag` 残留，旧 `pointerdown` 的 `if (drag) return` 让新序列无法覆盖，
     整条底部导航点/拖都失效，直到返回或重进 App；`M1R-5` `pointerup`/`pointercancel` 不校验 `pointerId`，
     第二根手指抬起会清掉主指的 `heldPtr`，主指仍按住时跨格音会在手势窗口里构造 `AudioContext`。
-    两处都只需改 pointerId 判定、不新增状态变量；修完须重打 APK，Gitee 覆盖 `dl/` 与 `update.json`，
-    GitHub 侧发 0.39.1（不改写已发布的 `v0.39`）。评审见 `design/tab-wheel/review-gooey-c-20261205-r6.md`。
+    修法是两处都只补 pointerId 判定、不新增状态变量：`pointerdown` 只在同 id 时早退（不同 id 重建会话），
+    两个 host listener 只清自己的 `heldPtr`。修完须重打 APK，Gitee 覆盖 `dl/` 与 `update.json`，
+    GitHub 侧发 0.39.1（不改写已发布的 `v0.39`）。评审见 `design/tab-wheel/review-gooey-c-20261205-r6.md`，
+    增补 spec `design/tab-wheel/spec-gooey-c-addendum-20261205.md`。
   - 0.39 已出签名包并双发：`out/LilCount-0.39.apk`（267,518 字节，versionCode 40 / versionName 0.39），
     `sha256=2a9c8dda29fadd00e0d8421d4a4cb594173d44ee68e3af97517f38ab6f2dd7ab`；
     Gitee `master`（`update.json` + `dl/`）与 GitHub Release `v0.39` 都是这一份，两边回下载校验一致
