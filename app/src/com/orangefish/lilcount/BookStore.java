@@ -190,7 +190,7 @@ public final class BookStore {
         String body = readText(htmlFile);
         if (body == null) return chapterChars == 0 ? emptyChapter() : null; // 真·空章：空对象而不是失败
         int[][] marks = srcMarks(idxFile);
-        if (marks == null) { // 旧书退化：只补一次 .idx
+        if (badIdx(marks)) { // 缺失 / 空数组 / src 非严格递增：同一类损坏，重建一次（S4d R2-3）
             rebuildIdx(idxFile, body);
             marks = srcMarks(idxFile);
         }
@@ -281,7 +281,10 @@ public final class BookStore {
         // 预算从 offset 计：start..offset 这段本来就属于本次请求，否则向上补块会留永久缺口（S4c C2）
         int budget = limit + (at < 0 ? 0 : Math.max(0, offset - marks[at][0]));
         int[] w = walk(body, from, budget);
-        return new int[]{from, w[0]};
+        int end = w[0];
+        // 切点之后到章尾若没有任何源字符（只剩纯 <img> / 空标签），并入本次切片（S4d R2-1）
+        if (end >= 0 && walk(body, end, 0)[1] == 0) end = -1;
+        return new int[]{from, end};
     }
 
     /* ---------------- 内部 ---------------- */
@@ -401,6 +404,18 @@ public final class BookStore {
             }
         }
         return at < 0 ? 0 : marks[at][0];
+    }
+
+    /**
+     * .idx 不可用：缺失（null）、空数组、`src` 非严格递增。
+     * 写 .idx 时已按同一 `src` 去重（S4c C1），所以新写的索引必然严格递增；非递增只可能是旧数据或损坏。
+     */
+    private static boolean badIdx(int[][] marks) {
+        if (marks == null || marks.length == 0) return true;
+        for (int i = 1; i < marks.length; i++) {
+            if (marks[i][0] <= marks[i - 1][0]) return true;
+        }
+        return false;
     }
 
     /**
@@ -550,11 +565,7 @@ public final class BookStore {
         }
     }
 
-    /** 仅用于核对 §9 的读放大（生产逻辑不读它；测试用反射取） */
-    private static long ioReads;
-
     static String readText(File f) {
-        ioReads++;
         if (!f.isFile()) return null;
         long len = f.length();
         if (len <= 0 || len > (16L << 20)) return null;

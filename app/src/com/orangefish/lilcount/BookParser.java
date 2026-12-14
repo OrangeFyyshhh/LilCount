@@ -92,6 +92,39 @@ public final class BookParser {
         return b.toString();
     }
 
+    /**
+     * 兜底输入用：截断到第一个未闭合的 DROP 开标签（未闭合的 script / style 会把后面的正文漏出来，S4d R2-2）。
+     * 名单复用主循环的 DROP / VOID，扫描方式与主循环一致（不另写一份正则清单）。
+     */
+    private static String cutUnclosedDrop(String s) {
+        int cut = -1;
+        int depth = 0;
+        int i = 0;
+        while (i < s.length()) {
+            int j = s.indexOf('<', i);
+            if (j < 0) break;
+            int k = s.indexOf('>', j + 1);
+            if (k < 0) break;
+            String raw = s.substring(j + 1, k).trim();
+            i = k + 1;
+            if (raw.isEmpty() || raw.startsWith("!") || raw.startsWith("?")) continue;
+            boolean close = raw.charAt(0) == '/';
+            String body = close ? raw.substring(1).trim() : raw;
+            boolean self = body.endsWith("/");
+            int e = 0;
+            while (e < body.length() && !isSpace(body.charAt(e)) && body.charAt(e) != '/') e++;
+            String name = local(body.substring(0, e)).toLowerCase(Locale.US);
+            if (!DROP.contains(name)) continue;
+            if (close) {
+                if (depth > 0 && --depth == 0) cut = -1;
+            } else if (!self && !VOID.contains(name)) {
+                if (depth == 0) cut = j;
+                depth++;
+            }
+        }
+        return cut < 0 ? s : s.substring(0, cut);
+    }
+
     /** 单个 ZIP 条目与整次导入的实际解压字节上限（不信元数据；spec §3.3 附加） */
     private static final long MAX_ENTRY = 32L << 20;
     private static final long MAX_UNZIP = 400L << 20;
@@ -747,7 +780,7 @@ public final class BookParser {
             // 输入先剥掉 DROP 元素的整段内容，head / title / script 的文本不得漏进正文
             out.setLength(0); // 条件已保证 out 为空：防御性保留，不清任何已产出的内容
             idx.clear();
-            String kept = DROP_TAG.matcher(DROP_BLOCK.matcher(xhtml).replaceAll(" ")).replaceAll(" ");
+            String kept = DROP_TAG.matcher(DROP_BLOCK.matcher(cutUnclosedDrop(xhtml)).replaceAll(" ")).replaceAll(" ");
             for (String row : unescape(kept.replaceAll("<[^>]*>", "\n")).split("\n")) {
                 String t = collapse(row).trim();
                 if (t.isEmpty()) continue;
