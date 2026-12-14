@@ -231,6 +231,15 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   本次请求；预算按 `limit` 计会少给 `offset − start` 个源字符，返回块停在 `offset` 之前，C 侧按「首块 `start` − `RD_SEG`」
   向上补就够不到首块起点，留**永久缺口**（实跑 500 字永远读不到）。修法：
   `walk(body, from, limit + (offset − marks[at][0]))`。
+- **阅读器 `inSampleSize` 选反了方向**（2026-12-15）：`while (longest / sample > maxEdge) sample *= 2` 取的是
+  「最小的 2 的幂使结果 ≤ 目标」，采样完已经小于目标，后面的 `createScaledBitmap` 永远不触发：
+  3000×2000 只出 750×500、8000×8000 只出 1000×1000（真机实测）。修法是「取最大的 2 的幂使结果仍 ≥ 目标」
+  （`while (longest / (sample * 2) >= maxEdge)`），差额交给 `createScaledBitmap` 精确缩。
+  **教训：JVM 桩如果忽略 `inSampleSize`，所有缩放断言都会假绿——桩必须模拟它，或者只认真机像素。**
+- **EXIF 方向与缩图/占位三处必须同源**（2026-12-15）：`BitmapFactory` 解码再用 `compress` 重编码**不写回**
+  orientation，竖拍封面会被压成横躺；`inJustDecodeBounds` 拿的是原始像素，直接写 `img width/height` 会让
+  Chromium 转正后横→竖跳变。三处一起改：URL 带 `?w=`、`scaled()` 先转正再缩、`bounds()` 对 5–8 交换宽高，
+  且 `.t/` 缓存键要含 `-o<ori>` 与算法代数（`-v2`），否则旧的错向/低清产物会一直命中。
 
 ## 11. 待办 / 未定
 
