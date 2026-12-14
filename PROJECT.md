@@ -166,6 +166,7 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   `0 blocker / 1 major / 0 minor / 0 nit` → r4 `0/1/0/1` → r5 `0/1/0/0`，四轮都是同一条
   `spec §3.1`：预热点落在某条手势的 `pointerdown → pointerup` 里。最终收敛成单变量 `heldPtr`（39 增 / 46 删，
   删掉 2s 看门狗与全部时间启发式）。评审文件在 `design/tab-wheel/review-gooey-c-20261204*.md`。
+- 阅读器（TXT / EPUB 解析 + 书架与全屏阅读页，底部第 5 格）：S2 实现 + S4 修复已并入 `main`，**未发版**（版本号未动）。
 
 ## 9. 安装与验证
 
@@ -221,6 +222,15 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - **全新进程第一个 target 的首帧会偏高**（2026-12-05）：`AudioContext` 冷构造 166–176ms 落在落位之后的 rAF 里，
   会把「落位后第一帧」推到 430–480ms，但 `#p-*.active`（落位帧、切页）本身仍是 260–275ms。
   测首帧指标要**每次开全新 Chrome 进程**并区分 `upToActive` 与 `firstFrame`；同进程后续 target 全部 259–284ms。
+- **阅读器 `.idx` 同 `src` 重复条目会静默丢图**（2026-12-14）：零文本块（纯 `<img>` 段）不推进 `src`，`sanitize` 对每个块级
+  开标签都记一条 → `.idx` 出现两条同 `src`，`srcAt` / `slice` 的「最后一个 `src ≤ offset`」取到后一条，前一条的 HTML 整段被跳过。
+  症状是「纯图片页在阅读页里整页消失，但 `cN.html` 里确实有 `<img>`」——导入成功、落盘正确、读不出来，最难查的那类。
+  修法：写 `.idx` 时同一 `src` 只留第一条（`sanitize` 与 `rebuildIdx` 两处同改）。
+  **教训：fixture 必须覆盖「零文本块」，只测「每段都有文本」的章会全绿。**
+- **阅读器 `slice` 的预算必须从 `offset` 计**（2026-12-14）：`start = marks[at][0] ≤ offset`，`start..offset` 这段本就属于
+  本次请求；预算按 `limit` 计会少给 `offset − start` 个源字符，返回块停在 `offset` 之前，C 侧按「首块 `start` − `RD_SEG`」
+  向上补就够不到首块起点，留**永久缺口**（实跑 500 字永远读不到）。修法：
+  `walk(body, from, limit + (offset − marks[at][0]))`。
 
 ## 11. 待办 / 未定
 
