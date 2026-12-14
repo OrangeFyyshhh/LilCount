@@ -2703,7 +2703,7 @@
   var RD_KEY = "lilcount.reader";      /* 新键：进度只写这里，不动 lilcount.v1 */
   var RD_SEG = 12000;                  /* 源字符/块，远低于 B 的 limit 上限 200,000 */
   var RD_TYPES = [16, 18, 20, 22];     /* 字号档位，默认 18 */
-  var R = { book: null, ch: 0, off: 0, chars: 0, blocks: [], busy: false, open: false, fs: 1 };
+  var R = { book: null, ch: 0, off: 0, chars: 0, blocks: [], busy: false, open: false, fs: 1, pad: null };
   var rdBooks = [];                    /* 上次 renderShelf 的结果：行点击按 id 取 BookDoc */
   var rdRaf = 0, rdSaveTimer = 0;
 
@@ -2715,7 +2715,10 @@
     if (raw) {
       try {
         var p = JSON.parse(raw);
-        if (p && typeof p === "object") v = { v: 1, type: p.type | 0, pos: p.pos || {} };
+        if (p && typeof p === "object") {
+          /* 缺 type / 非数字 → 1（18px）；是数字 → 按 rdTypeIndex 夹取（S3 #14） */
+          v = { v: 1, type: typeof p.type === "number" ? rdTypeIndex(p.type) : 1, pos: p.pos || {} };
+        }
       } catch (e) {}
     }
     if (!mut) return v;          /* 只读：不落盘（切到书架不写无意义的空结构） */
@@ -2872,12 +2875,27 @@
     var t = c && c.title ? String(c.title) : "";
     $("rdTitle").textContent = t || ("第 " + (R.ch + 1) + " 章");
   }
-  /* 落位到块内比例：rdLoad 时容器里只有这一块，块顶就是内容顶，直接按块高比例滚（一次读高度） */
+  /* 空章判定：无文本、无 HTML、无图片才算空。纯图片章节 chars 恒为 0，不能当空章（S3 #4） */
+  function rdEmpty(res) {
+    return !res || (!(res.chars > 0) && !res.text && !(res.images && res.images.length));
+  }
+  /* `offsetTop` 相对 `#rdBody` 的 padding 边，`scrollTop` 相对内容顶：采样端（rdOff 的 y）与落位端（rdSeek）
+     必须用同一个 pad，否则几像素漂移。只读一次并缓存在 R.pad 上，不每帧读样式。 */
+  function rdPad() {
+    if (R.pad == null) {
+      try { R.pad = parseFloat(window.getComputedStyle($("rdBody")).paddingTop) || 0; }
+      catch (e) { R.pad = 0; }
+    }
+    return R.pad;
+  }
+  /* 落位：块顶 + 块内比例。#8：.rd-body 已 position:relative，offsetTop 与 scrollTop 同源；
+     再减掉容器上内边距，让「本章起点」落在 scrollTop=0（C §7.16）而不是 16px 内边距处。 */
   function rdSeek() {
     var b = R.blocks[0];
     if (!b) return;
+    var body = $("rdBody");
     var k = b.chars > 0 ? Math.min(1, Math.max(0, (R.off - b.start) / b.chars)) : 0;
-    $("rdBody").scrollTop = Math.round((b.el.offsetHeight || 0) * k);
+    body.scrollTop = Math.max(0, Math.round(b.el.offsetTop - rdPad() + (b.el.offsetHeight || 0) * k));
   }
   /* 打开 / 切章：只取一块，不循环回溯（spec §3.4 / §7.7） */
   function rdLoad(off) {
@@ -2893,7 +2911,7 @@
     R.busy = false;
     if (!res) { rdFail(); return; }
     /* 空响应只有「本章起点」算空章；补块遇到空只停，不把正文换成空态（spec §3.4） */
-    if (!(res.chars > 0) || !res.text) { rdNote(); return; }
+    if (rdEmpty(res)) { rdNote(); return; }
     var el = rdSeg(res, at);
     body.appendChild(el);
     R.blocks.push({ start: Number(el.dataset.start), chars: res.chars, el: el });
@@ -2903,6 +2921,31 @@
   function rdEnd() {
     var b = R.blocks[R.blocks.length - 1];
     return b ? b.start + b.chars : 0;
+  }
+  /* 按源字符数截断 HTML，口径与 B 的 walk() / step() 一致（split §2.1）：
+     `<...>` 不计数，`&…;`（; 在 10 字符内、中间只有 # 与字母数字）算 1，代理对算 1，其余算 1。
+     返回 {at, chars}；at 永远在标签外（不切在标签中间）。 */
+  function rdCutAt(html, keep) {
+    var i = 0, n = 0, len = html.length;
+    while (i < len && n < keep) {
+      var c = html.charAt(i);
+      if (c === "<") {
+        var gt = html.indexOf(">", i);
+        if (gt < 0) break;
+        i = gt + 1;
+        continue;                           /* 标签不计数 */
+      }
+      if (c === "&") {
+        var semi = html.indexOf(";", i + 1);
+        if (semi > i + 1 && semi - i <= 10 && /^[#0-9A-Za-z]+$/.test(html.slice(i + 1, semi))) i = semi + 1;
+        else i += 1;
+      } else {
+        var hi = html.charCodeAt(i), lo = i + 1 < len ? html.charCodeAt(i + 1) : 0;
+        i += (hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF) ? 2 : 1;
+      }
+      n += 1;
+    }
+    return { at: i, chars: n };
   }
   /* 双向补块：块与块紧邻；前插后按高度差补偿 scrollTop（spec §3.4 / §8b） */
   function rdMore(down) {
@@ -2914,8 +2957,27 @@
     R.busy = true;
     var res = rdRead(R.ch, at);
     R.busy = false;
-    if (!res || !(res.chars > 0) || !res.text) return;
-    var el = rdSeg(res, at), item = { start: Number(el.dataset.start), chars: res.chars, el: el };
+    if (!res || rdEmpty(res)) return;
+    var src = typeof res.start === "number" ? res.start : at, chars = res.chars, text = res.text;
+    if (down) {
+      /* B 的 srcAt() 取「最后一个 src <= offset」的边界；真回退了（src < at）就与上一块尾部重叠，
+         追加下去就是重复文字，直接停（与向上补同一类接缝问题，S3 #2） */
+      if (src < at) return;
+      if (!(chars > 0)) return;        /* 没前进的块（纯图页）：补下去会同段重复追加，直接停 */
+    } else {
+      /* B 只保证 start <= at（切点必须落在块级边界上），所以这块尾部可能与首块重叠：
+         按源字符裁到首块起点再插，块与块才能紧邻（S3 #2）。 */
+      var room = R.blocks[0].start - src;
+      if (room <= 0) return;                       /* 整块落在首块区间内：丢弃 */
+      if (src + chars > R.blocks[0].start) {
+        var cut = rdCutAt(text, room);
+        chars = cut.chars;
+        text = text.slice(0, cut.at);
+        if (!(chars > 0) || !text) return;         /* 裁完什么也不剩：丢弃 */
+      }
+    }
+    var el = rdSeg({ start: src, chars: chars, text: text }, at);
+    var item = { start: src, chars: chars, el: el };
     if (down) {
       body.appendChild(el);
       R.blocks.push(item);
@@ -2945,11 +3007,11 @@
       }
     }
   }
-  /* 采样：不查 DOM，在 R.blocks 里二分找包含 scrollTop+16 的块（spec §3.8） */
+  /* 采样：不查 DOM，在 R.blocks 里二分找包含 scrollTop+pad 的块（spec §3.8） */
   function rdOff() {
     var body = $("rdBody"), bs = R.blocks;
     if (!bs.length) return R.off;
-    var y = body.scrollTop + 16, lo = 0, hi = bs.length - 1;
+    var y = body.scrollTop + rdPad(), lo = 0, hi = bs.length - 1;
     while (lo < hi) {
       var mid = (lo + hi + 1) >> 1;
       if (bs[mid].el.offsetTop <= y) lo = mid; else hi = mid - 1;
@@ -3014,6 +3076,8 @@
   }
   function rdClose() {
     if (!R.open) return;
+    var toc = $("sheetToc");
+    if (sheetOpen && toc && toc.classList.contains("on")) dismiss();   /* S3 #12：先收目录弹层，不留 backdrop */
     rdSample();                                   /* 退出前落一次进度（spec §3.8） */
     R.open = false;
     R.book = null;
