@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LilCount · reader-parse（解析产物演示）</title>
+<style>
+/* 演示稿：色值逐字来自 app/assets/index.html:13–38 的 token，不是新增色值。
+   JS 只演示「原生解析产物长什么样」，不可直接搬进 app.js。 */
+:root{
+  --bg:#F7F4EE;--bg-elev:#F7F4EE;--bg-elev2:#EFEBE3;--bg-elev3:#E6E1D6;
+  --label:#1C1B18;--label2:#5C574E;--label3:#9A9488;
+  --sep:rgba(28,27,24,.14);--hairline:rgba(28,27,24,.08);
+  --blue:#2F5D50;--green:#2F5D50;--teal:#3A5B7D;--pink:#A8492F;--orange:#A1741F;--purple:#6A4F70;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,"Noto Sans SC",sans-serif;
+  --soft:rgba(28,27,24,.045);--soft2:rgba(28,27,24,.07);
+  --nav-bg:#F7F4EE;--radius-l:0px;--radius-m:0px;
+  --ease-out:cubic-bezier(.32,.72,0,1);--spring:cubic-bezier(.32,.72,0,1);
+  --safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px);
+}
+html[data-scheme="dark"]{
+  --bg:#15140F;--bg-elev:#15140F;--bg-elev2:#1E1C16;--bg-elev3:#26231B;
+  --label:#F2EDE1;--label2:#BDB6A6;--label3:#847D6F;
+  --sep:rgba(242,237,225,.15);--hairline:rgba(242,237,225,.08);
+  --blue:#7FB59C;--green:#7FB59C;--teal:#7C9FC4;--pink:#C8714F;--orange:#C79A45;--purple:#9C82A6;
+  --soft:rgba(242,237,225,.05);--soft2:rgba(242,237,225,.08);
+  --nav-bg:#15140F;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{background:var(--bg-elev3);color:var(--label);font-family:var(--sans);font-size:16px;line-height:1.4;
+  -webkit-font-smoothing:antialiased;padding:18px 0 48px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block}
+.num{font-family:var(--serif);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+.lab{max-width:860px;margin:0 auto 12px;padding:0 12px}
+.lab h1{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 2px;letter-spacing:.02em}
+.lab p{margin:0;color:var(--label2);font-size:11px;letter-spacing:.04em;line-height:1.6}
+.lab .warn{color:var(--pink);margin-top:4px}
+.ctrls{max-width:860px;margin:0 auto 14px;padding:0 12px;display:flex;flex-wrap:wrap;gap:8px}
+.ctl{display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--sep);background:var(--bg);font-size:11px;letter-spacing:.04em;color:var(--label2)}
+.ctl b{font-weight:500;color:var(--label3);font-size:9px;letter-spacing:.1em}
+.ctl button{padding:3px 7px;font-size:11px;color:var(--label3);border:1px solid transparent}
+.ctl button.on{color:var(--label);border-color:var(--label);background:var(--bg-elev2)}
+.ctl button:active{background:var(--bg-elev3)}
+
+.phone{width:390px;max-width:100%;height:844px;margin:0 auto;background:var(--bg);color:var(--label);
+  outline:1px solid var(--sep);position:relative;overflow:hidden;display:flex;flex-direction:column}
+.nav{position:sticky;top:0;z-index:30;padding:calc(var(--safe-t) + 12px) 20px 8px;background:var(--nav-bg);
+  border-bottom:1px solid var(--sep);display:flex;align-items:center;justify-content:space-between;height:52px}
+.icon-btn{width:30px;height:30px;display:grid;place-items:center;color:var(--label3);
+  transition:color .16s,background .16s}
+.icon-btn:active{background:var(--bg-elev3)}
+.nav .t{font-family:var(--serif);font-size:15px;letter-spacing:.02em;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:230px}
+.body{flex:1;overflow-y:auto;overflow-x:hidden;padding:14px 20px 28px;overscroll-behavior:contain}
+.chapter-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px;font-size:10px;color:var(--label3);
+  letter-spacing:.06em;padding-bottom:10px;margin-bottom:14px;border-bottom:1px solid var(--sep)}
+.chapter-meta .ct{font-family:var(--serif);font-size:13px;letter-spacing:.02em;color:var(--label2)}
+.toc{position:absolute;left:0;right:0;top:52px;bottom:52px;background:var(--bg);z-index:20;
+  overflow-y:auto;padding:6px 20px 12px;border-bottom:1px solid var(--sep)}
+.toc[hidden]{display:none}
+.toc button{display:block;width:100%;text-align:left;padding:11px 0;border-bottom:1px solid var(--sep);
+  font-family:var(--serif);font-size:14px;color:var(--label2)}
+.toc button.on{color:var(--label)}
+.toc button em{font-style:normal;float:right;font-family:var(--sans);font-size:10px;color:var(--label3);
+  letter-spacing:.06em;padding-top:3px}
+
+/* 正文：对应 spec §3.7 的白名单标签与允许的内联排版声明 */
+.prose{font-family:var(--serif);font-size:17px;line-height:1.95;color:var(--label);letter-spacing:.01em}
+.prose p{margin:0 0 .95em;text-indent:2em}
+.prose h1,.prose h2{margin:1.4em 0 .7em;font-size:19px;line-height:1.5;letter-spacing:.02em;text-indent:0}
+.prose h3{margin:1.2em 0 .6em;font-size:17px;text-indent:0}
+.prose em,.prose i{font-style:italic}
+.prose strong,.prose b{font-weight:600}
+.prose blockquote{margin:1em 0;padding:0 0 0 12px;border-left:1px solid var(--sep);color:var(--label2)}
+.prose blockquote p{text-indent:0}
+.prose ul,.prose ol{margin:.8em 0 1em;padding-left:1.4em}
+.prose li{margin:.2em 0;text-indent:0}
+.prose .center{text-align:center}
+.prose .small{font-size:12px;color:var(--label2)}
+.prose figure{margin:1.2em 0;text-align:center;text-indent:0}
+.prose figure img{max-width:100%;height:auto;display:block;margin:0 auto;border:1px solid var(--hairline)}
+.prose figcaption{font-family:var(--sans);font-size:11px;line-height:1.7;color:var(--label3);
+  margin-top:8px;letter-spacing:.04em}
+.prose hr{border:0;border-top:1px solid var(--sep);margin:1.6em 0}
+.prose .missing{display:block;padding:18px 0;border:1px dashed var(--sep);color:var(--label3);
+  font-family:var(--sans);font-size:11px;text-align:center}
+
+.pbar{display:flex;align-items:center;gap:10px;padding:10px 20px;border-top:1px solid var(--sep);
+  background:var(--nav-bg);font-size:10px;color:var(--label3);letter-spacing:.06em}
+.track{flex:1;height:2px;background:var(--sep);position:relative}
+.track i{position:absolute;left:0;top:0;height:2px;background:var(--label3);transition:width .24s var(--spring)}
+.pbar .p{width:30px;text-align:right;font-family:var(--serif);font-size:12px}
+.pbar button{padding:4px 8px;font-size:11px;color:var(--label3);border:1px solid var(--sep)}
+.pbar button:disabled{opacity:.35}
+.pbar button:active:not(:disabled){background:var(--bg-elev2)}
+
+.panels{max-width:860px;margin:16px auto 0;padding:0 12px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:720px){.panels{grid-template-columns:1fr}}
+.panel{border:1px solid var(--sep);background:var(--bg);padding:11px 13px}
+.panel h3{font-family:var(--serif);font-size:13px;font-weight:600;margin:0 0 7px;letter-spacing:.04em}
+.panel p{margin:0 0 6px;font-size:11px;line-height:1.75;color:var(--label2);letter-spacing:.02em}
+.panel code{font-family:var(--sans);font-size:10px;color:var(--label);background:var(--bg-elev2);padding:0 3px}
+.panel pre{margin:6px 0 0;padding:8px 10px;background:var(--bg-elev2);font-family:var(--sans);font-size:10px;
+  line-height:1.7;color:var(--label2);overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+.panel .row{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
+.panel .row button{padding:4px 8px;font-size:10px;border:1px solid var(--sep);color:var(--label2)}
+.panel .row button.on{border-color:var(--label);color:var(--label);background:var(--bg-elev2)}
+.err{color:var(--pink)}
+.mono{font-family:var(--sans);font-size:10px;color:var(--label2);line-height:1.7;word-break:break-all}
+.meta{max-width:860px;margin:12px auto 0;padding:0 12px;font-size:10px;color:var(--label3);
+  letter-spacing:.05em;line-height:1.7}
+</style>
+</head>
+<body>
+
+<div class="lab">
+  <h1>reader-parse · 一章「保留排版与图片」的 EPUB</h1>
+  <p>390×844 基准，可切 360 宽、深浅色；可翻章、可重放导入进度、可看失败态。正文由原生净化后的 HTML 片段直接插入。</p>
+  <p class="warn">演示稿：JS 与数据都是假的，不可搬进 app.js；实现以 spec.md 为准。</p>
+</div>
+
+<div class="ctrls">
+  <div class="ctl"><b>主题</b><button id="thLight" class="on">纸面</button><button id="thDark">墨夜</button></div>
+  <div class="ctl"><b>视口</b><button id="vp390" class="on">390</button><button id="vp360">360</button></div>
+  <div class="ctl"><b>书</b><button id="bkEpub" class="on">EPUB · 富排版</button><button id="bkTxt">TXT · 无章节</button></div>
+  <div class="ctl"><b>图片</b><button id="imgOk" class="on">正常</button><button id="imgBroken">缺图/越界</button></div>
+</div>
+
+<div class="phone" id="phone">
+  <div class="nav">
+    <button class="icon-btn" id="btnBack" aria-label="返回章节列表">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <span class="t" id="navTitle">章节</span>
+    <button class="icon-btn" id="btnToc" aria-label="下一章">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    </button>
+  </div>
+  <div class="body" id="scroller">
+    <div class="chapter-meta" id="chMeta"></div>
+    <div class="prose" id="prose"></div>
+  </div>
+  <div class="toc" id="toc" hidden></div>
+  <div class="pbar">
+    <button id="prev" aria-label="上一章">‹</button>
+    <div class="track"><i id="progFill" style="width:0"></i></div>
+    <span class="p"><span id="pct">0</span>%</span>
+    <button id="next" aria-label="下一章">›</button>
+  </div>
+</div>
+
+<div class="panels">
+  <div class="panel">
+    <h3>解析产物（BookDoc）</h3>
+    <p>书架只拿这个形状；正文永远按章取，不整本进 JS。</p>
+    <pre id="docJson"></pre>
+    <div class="row" style="margin-top:8px">
+      <button id="replay" class="on">重放导入时序</button>
+      <button id="hitBad">越界请求 · 拒绝</button>
+    </div>
+    <p class="mono" id="serverLog">GET /book/b3f9a1c07d2e/res/img/plate-01.jpg → 200 image/jpeg · 1280×853</p>
+  </div>
+  <div class="panel">
+    <h3>当前章 · readChapter</h3>
+    <p>调用：<code>Native.readChapter(doc.id, href, 0, 200000)</code>（4 参直调，不走 nativeCall）</p>
+    <pre id="callJson"></pre>
+    <p style="margin-top:8px">返回 <code>{start,text,images,chars}</code>；<code>start</code>/<code>chars</code> 单位=源字符，<code>start+chars ≤ 章 chars</code>。</p>
+    <div class="row">
+      <button id="blk0" class="on">首块 40%</button><button id="blk1">次块 40%</button>
+      <button id="blkEnd">越界 offset</button><button id="blkOne">limit=1</button>
+    </div>
+    <pre id="sliceJson"></pre>
+    <p class="mono" id="sliceCheck"></p>
+    <p style="margin-top:8px"><code>text</code> 是已净化 HTML，C 整块 <code>innerHTML</code>；颜色一律走 token。</p>
+    <p class="mono" id="errLine" style="display:none"></p>
+  </div>
+</div>
+<div class="meta" id="meta"></div>
+
+<script>
+/* 演示代码：数据与原生返回都是伪造的，仅用于检查排版下限与失败态。 */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var scheme = "light", width = 390, book = "epub", imgMode = "ok", cur = 0;
+
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function num(n) { return Number(n).toLocaleString("en-US"); }
+
+  /* 伪造 BookDoc：字段与 spec §2.1 一致 */
+  var DOC_EPUB = {
+    id: "b3f9a1c07d2e", title: "雪国列车", author: "demo", fmt: "epub", cover: "cover",
+    chapters: [
+      { title: "第一章 隧道的尽头", href: "c1", chars: 1860 },
+      { title: "第二章 木炭与铜", href: "c2", chars: 2140 },
+      { title: "第三章 冰湖", href: "c3", chars: 1620 }
+    ],
+    totalChars: 5620
+  };
+  var DOC_TXT = {
+    id: "b77c0e51a9d4", title: "夜航西飞·摘录", author: "", fmt: "txt", cover: null,
+    chapters: [
+      { title: "第 1 部分", href: "c1", chars: 20000 },
+      { title: "第 2 部分", href: "c2", chars: 20000 },
+      { title: "第 3 部分", href: "c3", chars: 13040 }
+    ],
+    totalChars: 53040
+  };
+
+  /* 已净化片段示例：只有白名单标签 + 排版声明，无颜色、无 class/id */
+  var CH = {
+    c1: '<h1 style="text-align:center">第一章 隧道的尽头</h1>'
+      + '<p style="text-indent:0"><em>编者按：以下段落保留原书的缩进、居中题记与图注；字体与颜色由 App 决定。</em></p>'
+      + '<p>列车在零点之后驶入隧道。车厢里的灯一盏一盏地暗下去，像有人从远端开始，把整条走廊慢慢卷了起来。</p>'
+      + '<blockquote><p>“别数隧道有多长。”老人说，“数你的呼吸。”</p></blockquote>'
+      + '<p>她把额头贴在玻璃上。外面是岩壁，偶尔擦过一道白色的划线，那是三十年前施工队留下的记号。</p>'
+      + '<h2>一 · 冰与铁</h2>'
+      + '<figure><img src="__IMG1__" alt="冰封的湖面与废弃的轨道" width="1280" height="853" loading="lazy">'
+      + '<figcaption>图 1　湖面在凌晨四点结霜，铁轨像一条还没写完的句子。</figcaption></figure>'
+      + '<p>“你听。”她说。车轮与铁轨的接口处传来<strong>两短一长</strong>的撞击声，像某种旧式的电码。</p>'
+      + '<ul><li>零点十七分，第一次制动；</li><li>零点二十一分，车头熄灯；</li><li>零点三十四分，隧道尽头出现一线灰。</li></ul>'
+      + '<p>老人从口袋里摸出一枚铜扣，上面刻着一行几乎磨平的字。他用拇指抹了抹，把它放回掌心。</p>'
+      + '<h2>二 · 雪线以上</h2>'
+      + '<p>隧道的另一头没有站台。铁轨直接铺进雪里，雪没过枕木，只露出两条平行的黑线，一直伸到看不见的地方。</p>'
+      + '<p>她蹲下去，用手套拨开表层的雪。下面是冰，冰下面还是冰。老人说，这条线修到一半就停了，因为勘测队在一个冬天之后再也没有回来。</p>'
+      + '<p>“他们不是死了。”他说，“他们只是决定不再往前。”</p>'
+      + '<p>风从隧道口灌进来，带着煤烟和铁锈的味道。她把围巾往上拉了拉，只露出一双眼睛。</p>'
+      + '<blockquote><p>“那你为什么还在往前走？”</p><p>“因为后面也没有人。”</p></blockquote>'
+      + '<p>他们沿着铁轨走了很久。天色从灰蓝变成灰白，又从灰白变成一种说不清的、像是被水洗过的黄。</p>'
+      + '<p>她开始数枕木。一百、两百、三百……数到第七百根的时候，她发现老人已经停下来，正看着雪地里的什么东西。</p>'
+      + '<h2>三 · 铜扣</h2>'
+      + '<p>那是一枚铜扣，和她刚才在老人掌心里看到的那枚一模一样。它半埋在雪里，边缘结着一圈薄冰。</p>'
+      + '<p>老人把它捡起来，用袖子擦干净，然后递给她。“拿着。”他说，“下一站你会用得上。”</p>'
+      + '<p>她低头看那枚铜扣。上面的字已经被磨得几乎看不见了，只剩下一个模糊的轮廓，像是某种编号，又像是一个人的名字。</p>'
+      + '<p>“这是什么？”</p>'
+      + '<p>“车票。”老人说，“旧时候的。上车的时候交给列车员，下车的时候他会还给你。”</p>'
+      + '<p>“那如果我没有下车呢？”</p>'
+      + '<p>老人没有回答。他只是抬头看了看天，然后把帽檐往下压了压，继续往前走。</p>'
+      + '<p>她跟在后面，把那枚铜扣攥在手心里。铜是凉的，可攥得久了，也就慢慢暖了起来。</p>'
+      + '<p>隧道在他们身后越来越远，最后只剩下一个黑色的点。雪还在下，落在铁轨上，落在他们的肩上，落在那些没有人再走的路上。</p>'
+      + '<hr><p style="text-indent:0"><span style="font-size:12px">（本章完 · 下一章《木炭与铜》）</span></p>',
+    c2: '<h1 style="text-align:center">第二章 木炭与铜</h1>'
+      + '<p>车停在补给站。站台上堆着木炭，黑得像刚被夜色浸过。</p>'
+      + '<p>她数了数：一共十七袋，袋口用麻绳扎着，绳结朝向同一侧。</p>'
+      + '<blockquote><p>“铜是暖的，炭是冷的。”站长的声音从口罩后面传出来，“混在一起，才撑得住一个冬天。”</p></blockquote>'
+      + '<figure><img src="__IMG2__" alt="补给站台与木炭堆" width="1280" height="853" loading="lazy">'
+      + '<figcaption>图 2　站台的灯只亮了一半，另一半留给雪。</figcaption></figure>'
+      + '<p>她低头看表。秒针走到十二，又退回去一格——那是表坏了，还是时间本身在这里打了个嗝？</p>',
+    c3: '<h1 style="text-align:center">第三章 冰湖</h1>'
+      + '<p>隧道尽头是一片湖。湖面结着薄冰，冰下有一层更深的蓝。</p>'
+      + '<p>老人走在前面，靴底碾过霜，发出细碎的响声。<em>他没有回头。</em></p>'
+      + '<p>她忽然明白，所谓终点，不过是另一个人早就走过的路。</p>'
+  };
+  /* TXT：无章节标题 → 固定字数切块，只有段落（对应 spec §3.5 兜底） */
+  var TXT_CH = {
+    c1: '<p>我最后一次见到那片草原，是在一个没有风的下午。云压得很低，像一床晒过头的棉被。</p>'
+      + '<p>他们说，飞过这片草原的人，都会在夜里梦见同一条河。河水很浅，浅到能看见底下的石头，可没有人能走到对岸。</p>'
+      + '<p>我把这句话记在飞行日志的最后一页。那一页后来被雨打湿了，墨迹散开，像一小片真正的河。</p>'
+      + '<p style="text-indent:0"><span style="font-size:12px">（第 1 部分 · 20,000 字符）</span></p>',
+    c2: '<p>第二段的开头，总是从一次起飞说起。跑道尽头的灯在雾里排成一条虚线，飞机沿着虚线滑出去，像有人在纸上轻轻划了一笔。</p>'
+      + '<p>高度表跳到三千英尺的时候，我看见了日出。它不是慢慢升起来的，而是忽然就在那里了，像一个早就到了、只是一直没敲门的人。</p>'
+      + '<p style="text-indent:0"><span style="font-size:12px">（第 2 部分 · 20,000 字符）</span></p>',
+    c3: '<p>最后一段没有结尾。不是我没写完，是那天下午的风把稿纸吹走了两页。</p>'
+      + '<p>我追出去，只捡回一页，上面写着：「如果你读到这里，说明我已经飞过了那条河。」</p>'
+      + '<p style="text-indent:0"><span style="font-size:12px">（第 3 部分 · 13,040 字符）</span></p>'
+  };
+
+  /* 演示用图片：内联 SVG 由 token 计算值拼出（<img> 里的 SVG 读不到父页 CSS 变量），
+     所以这里只读 getComputedStyle，不写字面色值。
+     mock 允许 data: URI 只为离线可开；真实实现里 data: 图片一律丢弃（spec §3.7）。 */
+  function plate() {
+    var cs = getComputedStyle(document.documentElement);
+    function v(n) { return cs.getPropertyValue(n).trim(); }
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="853" viewBox="0 0 1280 853">'
+      + '<rect width="1280" height="853" fill="' + v("--bg-elev2") + '"/>'
+      + '<circle cx="980" cy="210" r="84" fill="' + v("--bg") + '"/>'
+      + '<path d="M0 636 L210 598 L430 664 L650 612 L870 656 L1090 600 L1280 636 L1280 853 L0 853 Z" fill="' + v("--bg-elev3") + '"/>'
+      + '<path d="M120 702 L1160 692 M120 730 L1160 720" stroke="' + v("--label3") + '" stroke-width="3"/>'
+      + '<path d="M0 636 L210 598 L430 664 L650 612 L870 656 L1090 600 L1280 636" fill="none" stroke="' + v("--label2") + '" stroke-width="2"/>'
+      + '<text x="640" y="802" fill="' + v("--label2") + '" font-family="' + v("--serif").replace(/"/g, "") + '" font-size="34" text-anchor="middle">冰湖与轨道 · 原图 1280×853</text></svg>');
+  }
+
+  function doc() { return book === "epub" ? DOC_EPUB : DOC_TXT; }
+  function chapterHtml(href) { return (book === "epub" ? CH : TXT_CH)[href] || ""; }
+  function imgSrc(n) { return (imgMode === "broken" && n === 2) ? "" : plate(); }
+  /* 演示数据自洽：chapters[].chars 直接由正文去标签后的源字符数算出，
+     数字与「源字符」口径永远一致（真实实现由 BookParser 在解析时统计）。 */
+  function srcChars(html) {
+    return html.replace(/__IMG1__/g, "").replace(/__IMG2__/g, "")
+      .replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().length;
+  }
+  [DOC_EPUB, DOC_TXT].forEach(function (d) {
+    var map = d.fmt === "epub" ? CH : TXT_CH, total = 0;
+    d.chapters.forEach(function (c) { c.chars = srcChars(map[c.href]); total += c.chars; });
+    d.totalChars = total;
+  });
+
+  function renderChapter() {
+    var d = doc(), ch = d.chapters[cur];
+    var html = chapterHtml(ch.href)
+      .replace(/__IMG1__/g, imgSrc(1))
+      .replace(/__IMG2__/g, imgSrc(2))
+      /* 缺图/越界：真实实现由 sanitizer 直接丢弃该 img；这里换成占位说明便于肉眼检查 */
+      .replace(/<img src=""[^>]*>/g, '<span class="missing">图片资源缺失或越界 · 已丢弃（不发请求）</span>');
+
+    $("chMeta").innerHTML = '<span class="ct">' + esc(ch.title) + '</span>'
+      + '<span>' + esc(d.fmt.toUpperCase()) + '</span><span>' + esc(ch.href) + '</span>'
+      + '<span class="num">' + num(ch.chars) + ' 字符</span><span>第 ' + (cur + 1) + ' / '
+      + d.chapters.length + ' 章</span>';
+    $("prose").innerHTML = html;
+    $("navTitle").textContent = d.title;
+    renderToc();
+    $("prev").disabled = cur === 0;
+    $("next").disabled = cur === d.chapters.length - 1;
+    $("scroller").scrollTop = 0;
+    $("errLine").style.display = "none";
+    $("docJson").textContent = JSON.stringify(d, null, 2);
+    $("callJson").textContent = 'Native.readChapter("' + d.id + '", "' + ch.href + '", 0, 200000)';
+    showSlice(0, 1000);
+    updateMeta();
+  }
+
+  /* 演示 readChapter 的源字符切片：真实实现按 cN.idx 二分，这里只演示返回形状与边界。 */
+  var sliceAt = 0, sliceLimit = 1000;
+  function showSlice(offset, limit) {
+    var ch = doc().chapters[cur];
+    sliceAt = offset; sliceLimit = limit;
+    var body;
+    if (offset < 0 || offset >= ch.chars) {
+      body = { start: 0, text: "", images: [], chars: 0 };
+    } else {
+      var used = Math.max(1, Math.min(limit, ch.chars - offset));
+      body = {
+        start: offset,
+        text: "<p>…（源字符 " + num(offset) + "–" + num(offset + used) + "）</p>",
+        images: [], chars: used
+      };
+    }
+    var step = Math.max(1, Math.floor(ch.chars * 0.4));
+    $("sliceJson").textContent = JSON.stringify(body);
+    /* 口径自检：本章 HTML 去标签后的源字符数应等于 chapters[].chars（演示数据里故意让 c1 对齐） */
+    var plain = chapterHtml(ch.href).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().length;
+    $("sliceCheck").textContent = "本章去标签源字符 " + num(plain) + " · chapters[].chars " + num(ch.chars)
+      + (plain === ch.chars ? " ✓ 同口径" : "（演示数据未逐字对齐，仅示意）");
+    $("blk0").classList.toggle("on", offset === 0 && limit === step);
+    $("blk1").classList.toggle("on", offset === step && limit === step);
+    $("blkEnd").classList.toggle("on", offset >= ch.chars);
+    $("blkOne").classList.toggle("on", limit === 1 && offset === ch.chars - 1);
+  }
+
+  function updateMeta() {
+    var d = doc();
+    var cover = d.cover === null ? "null" : '"' + d.cover + '"';
+    $("meta").textContent = "BookDoc " + d.id + " · " + d.fmt + " · " + d.chapters.length + " 章 · totalChars "
+      + num(d.totalChars) + " · cover=" + cover + " · 视口 " + width + " · " + scheme;
+  }
+
+  function renderToc() {
+    var d = doc();
+    $("toc").innerHTML = d.chapters.map(function (c, i) {
+      return '<button data-i="' + i + '"' + (i === cur ? ' class="on"' : '') + '>' + esc(c.title)
+        + '<em>' + num(c.chars) + ' 字</em></button>';
+    }).join("");
+    Array.prototype.forEach.call($("toc").querySelectorAll("button"), function (b) {
+      b.onclick = function () {
+        cur = Number(b.dataset.i);
+        $("toc").hidden = true;
+        renderChapter();
+      };
+    });
+  }
+
+  /* 导入进度重放：对应 spec §3.1 的 copy 0–30 / parse 30–92 / commit 92–100 */
+  var timer = null;
+  function replay() {
+    if (timer) clearInterval(timer);
+    var pct = 0;
+    $("progFill").style.width = "0";
+    $("pct").textContent = "0";
+    timer = setInterval(function () {
+      pct = Math.min(100, pct + (pct < 30 ? 6 : pct < 92 ? 5 : 2));
+      $("progFill").style.width = pct + "%";
+      $("pct").textContent = String(pct);
+      if (pct >= 100) { clearInterval(timer); timer = null; }
+    }, 90);
+  }
+
+  function setScheme(s) {
+    scheme = s;
+    document.documentElement.setAttribute("data-scheme", s);
+    $("thLight").classList.toggle("on", s === "light");
+    $("thDark").classList.toggle("on", s === "dark");
+    updateMeta();
+  }
+  function setWidth(w) {
+    width = w;
+    $("phone").style.width = w + "px";
+    $("vp390").classList.toggle("on", w === 390);
+    $("vp360").classList.toggle("on", w === 360);
+    updateMeta();
+  }
+  function setBook(b) {
+    book = b; cur = 0;
+    $("bkEpub").classList.toggle("on", b === "epub");
+    $("bkTxt").classList.toggle("on", b === "txt");
+    renderChapter();
+  }
+  function setImg(m) {
+    imgMode = m;
+    $("imgOk").classList.toggle("on", m === "ok");
+    $("imgBroken").classList.toggle("on", m === "broken");
+    renderChapter();
+  }
+
+  $("thLight").onclick = function () { setScheme("light"); };
+  $("thDark").onclick = function () { setScheme("dark"); };
+  $("blk0").onclick = function () { showSlice(0, Math.max(1, Math.floor(doc().chapters[cur].chars * 0.4))); };
+  $("blk1").onclick = function () {
+    var step = Math.max(1, Math.floor(doc().chapters[cur].chars * 0.4));
+    showSlice(step, step);
+  };
+  $("blkEnd").onclick = function () { showSlice(doc().chapters[cur].chars, 1000); };
+  $("blkOne").onclick = function () {
+    var ch = doc().chapters[cur];
+    showSlice(Math.max(0, ch.chars - 1), 1);
+  };
+  $("vp390").onclick = function () { setWidth(390); };
+  $("vp360").onclick = function () { setWidth(360); };
+  $("bkEpub").onclick = function () { setBook("epub"); };
+  $("bkTxt").onclick = function () { setBook("txt"); };
+  $("imgOk").onclick = function () { setImg("ok"); };
+  $("imgBroken").onclick = function () { setImg("broken"); };
+  $("prev").onclick = function () { if (cur > 0) { cur--; renderChapter(); } };
+  $("next").onclick = function () { if (cur < doc().chapters.length - 1) { cur++; renderChapter(); } };
+  $("replay").onclick = replay;
+  $("btnToc").onclick = function () { $("toc").hidden = !$("toc").hidden; };
+  $("btnBack").onclick = function () {
+    $("errLine").style.display = "block";
+    $("errLine").textContent = "返回书架：阅读页归 C，B 只提供数据与资源 URL。";
+  };
+  $("hitBad").onclick = function () {
+    $("serverLog").textContent =
+      "GET /book/b3f9a1c07d2e/../../update/pending.apk → 404（越界；getCanonicalPath 仍在 books/<id>/ 外）";
+  };
+
+  /* 直达状态：?scheme=dark&w=360&book=txt&img=broken&ch=1 */
+  (function () {
+    var q = new URLSearchParams(location.search);
+    if (q.get("scheme") === "dark") setScheme("dark");
+    if (q.get("w") === "360") setWidth(360);
+    if (q.get("book") === "txt") setBook("txt");
+    if (q.get("img") === "broken") setImg("broken");
+    var c = parseInt(q.get("ch"), 10);
+    if (!isNaN(c)) cur = Math.max(0, Math.min(2, c));
+    renderChapter();
+  })();
+})();
+</script>
+</body>
+</html>

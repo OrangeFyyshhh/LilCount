@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LilCount · 底部导航 5 格（reader-nav）spec 稿</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#8A8578;font-family:"PingFang SC","Noto Sans SC",-apple-system,sans-serif;
+  color:#1C1B18;padding:24px 24px 56px}
+.toolbar{max-width:1360px;margin:0 auto 18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  font-size:13px;color:#fff}
+.toolbar strong{font-weight:600;letter-spacing:.02em;margin-right:10px}
+.toolbar button{font:inherit;font-size:12px;padding:6px 12px;border:1px solid rgba(255,255,255,.55);
+  background:none;color:#fff;cursor:pointer;border-radius:0}
+.toolbar button.on{background:#fff;color:#1C1B18;border-color:#fff}
+.grid{max-width:1360px;margin:0 auto;display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap}
+figure{margin:0}
+figcaption{font-size:12px;color:#fff;margin-bottom:8px;letter-spacing:.03em;max-width:394px}
+.readout{max-width:1360px;margin:22px auto 0;font-size:12px;line-height:1.9;color:#fff;opacity:.9}
+.readout code{font-family:ui-monospace,Consolas,monospace;background:rgba(0,0,0,.22);padding:1px 5px}
+
+/* ── 以下 token 逐字取自 app/assets/index.html 第 13–38 行，mock 里不新增任何色值 ── */
+.phone{position:relative;overflow:hidden;outline:1px solid rgba(0,0,0,.3);background:var(--bg);
+  height:844px;display:flex;flex-direction:column}
+.phone[data-scheme="light"]{
+  --bg:#F7F4EE;--bg-elev2:#EFEBE3;--bg-elev3:#E6E1D6;
+  --label:#1C1B18;--label2:#5C574E;--label3:#9A9488;
+  --sep:rgba(28,27,24,.14);--hairline:rgba(28,27,24,.08);
+  --bar-bg:#F7F4EE;--green:#2F5D50;--teal:#3A5B7D;--pink:#A8492F;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,"Noto Sans SC",sans-serif;
+  --spring:cubic-bezier(.32,.72,0,1);--safe-b:0px;
+}
+.phone[data-scheme="dark"]{
+  --bg:#15140F;--bg-elev2:#1E1C16;--bg-elev3:#26231B;
+  --label:#F2EDE1;--label2:#BDB6A6;--label3:#847D6F;
+  --sep:rgba(242,237,225,.15);--hairline:rgba(242,237,225,.08);
+  --bar-bg:#15140F;--green:#7FB59C;--teal:#7C9FC4;--pink:#C8714F;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,"Noto Sans SC",sans-serif;
+  --spring:cubic-bezier(.32,.72,0,1);--safe-b:0px;
+}
+.phone .nav{height:50px;border-bottom:1px solid var(--sep);display:flex;align-items:center;
+  padding:0 20px;font-family:var(--serif);font-size:17px;font-weight:600;letter-spacing:.06em}
+.phone main{flex:1;position:relative;overflow:hidden}
+.phone .page{display:none;padding:0 20px 12px}
+.phone .page.active{display:block}
+.phone .large-title{font-family:var(--serif);font-size:30px;font-weight:600;margin:22px 0 10px}
+.phone .hintline{font-size:11px;color:var(--label3);letter-spacing:.04em;line-height:1.7}
+.phone .big{font-family:var(--serif);font-size:60px;font-weight:400;line-height:1;margin:12px 0 0}
+.phone .strip{display:flex;margin-top:14px;border-top:1px solid var(--sep);border-bottom:1px solid var(--sep)}
+.phone .strip div{flex:1;padding:7px 0 6px}
+.phone .strip div+div{border-left:1px solid var(--sep);padding-left:14px}
+.phone .strip .k{display:block;font-size:10px;color:var(--label3);letter-spacing:.08em}
+.phone .strip .v{display:block;font-family:var(--serif);font-size:17px;margin-top:4px}
+
+/* ── 导航：CSS 与几何逐字对应 spec §2.1–§2.2 ── */
+.tabbar{position:relative;background:var(--bar-bg);border-top:1px solid var(--sep);
+  padding-bottom:var(--safe-b)}
+.wheel{position:relative;height:62px;overflow:hidden;touch-action:pan-y;
+  user-select:none;-webkit-user-select:none}
+.wheel-blob{position:absolute;left:0;top:12px;height:38px;width:0;border-radius:19px;
+  background:var(--label);transform-origin:50% 50%;will-change:transform,width;
+  pointer-events:none;z-index:0}
+.tab{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:3px;padding:0 0 4px;border:0;background:none;
+  color:var(--label3);font:inherit;z-index:1;cursor:pointer;
+  transition:color 90ms var(--spring) 30ms}
+.tab[data-tab="ledger"]{left:0;width:20%}
+.tab[data-tab="stats"]{left:20%;width:20%}
+.tab[data-tab="fund"]{left:40%;width:20%}
+.tab[data-tab="me"]{left:60%;width:20%}
+.tab[data-tab="shelf"]{left:80%;width:20%}
+.tab-ico{display:grid;place-items:center;flex:none}
+.tab-ico svg{width:22px;height:22px}
+.tab-txt{font-size:11px;letter-spacing:.08em;line-height:1;white-space:nowrap}
+.tab.on{color:var(--bg)}
+.wheel:not(.ready) .tab.on{color:var(--label3)}
+.wheel:not(.ready) .tab.on::after{content:"";position:absolute;bottom:6px;width:16px;height:1px;background:var(--label2)}
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <strong>reader-nav · 底部导航 5 格</strong>
+  <button id="bLight" class="on">浅色</button>
+  <button id="bDark">深色</button>
+  <button id="b390" class="on">390</button>
+  <button id="b360">360</button>
+  <button id="bNojs">模拟无 JS 降级</button>
+</div>
+<div class="grid">
+  <figure>
+    <figcaption>可交互：横拖胶囊 / 点任意格 / 键盘 ←→</figcaption>
+    <div class="phone" id="phone" data-scheme="light" style="width:390px">
+      <div class="nav">LilCount</div>
+      <main>
+        <section class="page active" id="p-ledger">
+          <div class="large-title">账本</div>
+          <div class="big">¥0.00</div>
+          <div class="strip">
+            <div><span class="k">收入</span><span class="v">¥0.00</span></div>
+            <div><span class="k">存钱</span><span class="v">¥0.00</span></div>
+            <div><span class="k">结余</span><span class="v">¥0.00</span></div>
+          </div>
+          <p class="hintline">页面内容仅为占位，本 spec 只管导航的格数与几何。</p>
+        </section>
+        <section class="page" id="p-stats"><div class="large-title">统计</div><p class="hintline">占位</p></section>
+        <section class="page" id="p-fund"><div class="large-title">查询</div><p class="hintline">占位</p></section>
+        <section class="page" id="p-me"><div class="large-title">我的</div><p class="hintline">占位</p></section>
+        <section class="page" id="p-shelf"><div class="large-title">书架</div><p class="hintline">本轮占位：页内内容属 design/reader-view/spec.md</p></section>
+      </main>
+      <nav class="tabbar">
+        <div class="wheel" id="tabWheel" role="tablist" aria-label="主导航" tabindex="0" data-active="ledger">
+          <div class="wheel-blob" id="tabBlob" aria-hidden="true"></div>
+          <button class="tab on" data-tab="ledger" type="button" role="tab" aria-label="账本" aria-selected="true" aria-current="true">
+            <span class="tab-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg></span>
+            <span class="tab-txt">账本</span>
+          </button>
+          <button class="tab" data-tab="stats" type="button" role="tab" aria-label="统计" aria-selected="false" aria-current="false">
+            <span class="tab-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11M12 19V5M19 19v-6"/></svg></span>
+            <span class="tab-txt">统计</span>
+          </button>
+          <button class="tab" data-tab="fund" type="button" role="tab" aria-label="查询" aria-selected="false" aria-current="false">
+            <span class="tab-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span>
+            <span class="tab-txt">查询</span>
+          </button>
+          <button class="tab" data-tab="me" type="button" role="tab" aria-label="我的" aria-selected="false" aria-current="false">
+            <span class="tab-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg></span>
+            <span class="tab-txt">我的</span>
+          </button>
+          <button class="tab" data-tab="shelf" type="button" role="tab" aria-label="书架" aria-selected="false" aria-current="false">
+            <span class="tab-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h4v15H5z"/><path d="M10.5 4.5h3.5v15h-3.5z"/><path d="M16 5.2l3.4.9-3 14.1-3.4-.9z"/></svg></span>
+            <span class="tab-txt">书架</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </figure>
+</div>
+<p class="readout" id="readout"></p>
+
+<script>
+/* mock 里的手势实现按 spec §3 抄写真实公式（cell = W / items.length、1:1 跟手、6px/8px 阈值、
+   240ms 两段式吸附、90ms 反馈限流）；仅为演示，真实代码在 app/assets/app.js 的 mountTabWheel()。 */
+(function () {
+  var TAB_ORDER = ["ledger", "stats", "fund", "me", "shelf"];
+  var pages = { ledger: document.getElementById("p-ledger"), stats: document.getElementById("p-stats"),
+                fund: document.getElementById("p-fund"), me: document.getElementById("p-me"),
+                shelf: document.getElementById("p-shelf") };
+  var host = document.getElementById("tabWheel");
+  var blob = document.getElementById("tabBlob");
+  var items = Array.prototype.slice.call(host.querySelectorAll(".tab"));
+  var current = "ledger";
+  var pos = 0, target = 0, committed = 0, raf = 0, drag = null, keyAt = 0, lastCell = 0;
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function now() { return performance.now(); }
+  function easeOut(p) { return 1 - Math.pow(1 - p, 3); }
+  function cellOf() { return host.clientWidth / items.length; }
+  function paint(name) {
+    items.forEach(function (el) {
+      var on = el.dataset.tab === name;
+      el.classList.toggle("on", on);
+      el.setAttribute("aria-selected", on ? "true" : "false");
+      el.setAttribute("aria-current", on ? "true" : "false");
+    });
+    Object.keys(pages).forEach(function (k) { pages[k].classList.toggle("active", k === name); });
+    host.setAttribute("data-active", name);
+  }
+  function applyTab(name) {
+    if (name === current) return false;
+    current = name;
+    paint(name);
+    report();
+    return true;
+  }
+  function place() {
+    var W = host.clientWidth, cell = W / items.length;
+    var w = cell * 0.62;
+    blob.style.width = w.toFixed(2) + "px";
+    blob.style.transform = "translate3d(" + (cell * (pos + 0.5) - w / 2).toFixed(2) + "px,0,0)";
+    report();
+  }
+  function settleTo(t) {
+    target = clamp(Math.round(t), 0, items.length - 1);
+    cancelAnimationFrame(raf);
+    var cell = cellOf(), fromPos = pos, toPos = target, w0 = cell * 0.62;
+    var fromCx = cell * (fromPos + 0.5), toCx = cell * (toPos + 0.5);
+    var dist = toCx - fromCx, bridgeW = Math.abs(dist) + w0, midCx = (fromCx + toCx) / 2;
+    var dir = dist >= 0 ? 1 : -1, t0 = now(), P2 = 72, END = 240;
+    function land() { pos = target; place(); raf = 0; applyTab(TAB_ORDER[committed]); }
+    if (Math.abs(toPos - fromPos) < 0.004) { land(); return; }
+    (function gooey() {
+      var el = now() - t0;
+      if (el >= END) { land(); return; }
+      var cx, w, sy, sk;
+      if (el < P2) {
+        var e1 = easeOut(Math.min(1, el / 90));
+        cx = fromCx + (midCx - fromCx) * e1; w = w0 + (bridgeW - w0) * e1;
+        sy = 1 + (0.84 - 1) * e1; sk = dir * -4 * e1;
+      } else {
+        var e2 = easeOut(clamp((el - P2) / 168, 0, 1));
+        cx = midCx + (toCx - midCx) * e2; w = bridgeW + (w0 - bridgeW) * e2;
+        sy = 0.84 + (1 - 0.84) * e2; sk = dir * -4 * (1 - e2);
+      }
+      pos = clamp(cx / cell - 0.5, 0, items.length - 1);
+      blob.style.width = w.toFixed(2) + "px";
+      blob.style.transform = "translate3d(" + (cx - w / 2).toFixed(2) + "px,0,0) scaleY(" + sy.toFixed(3) +
+        ") skewX(" + sk.toFixed(2) + "deg)";
+      raf = requestAnimationFrame(gooey);
+    })();
+  }
+  function feedback() { var t = now(); if (t - keyAt < 90) return; keyAt = t; }
+  function tabAt(e) { var el = e.target; while (el && el !== host) { if (el.classList && el.classList.contains("tab")) return items.indexOf(el); el = el.parentNode; } return -1; }
+
+  host.addEventListener("pointerdown", function (e) {
+    cancelAnimationFrame(raf);
+    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, start: pos, active: false, abandon: false, tab: tabAt(e) };
+    lastCell = Math.round(pos);
+  });
+  host.addEventListener("pointermove", function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (!drag.active && !drag.abandon) {
+      if (Math.abs(dx) > 6 && Math.abs(dx) > 1.15 * Math.abs(dy)) { drag.active = true; try { host.setPointerCapture(drag.id); } catch (err) {} }
+      else if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) { drag.abandon = true; return; }
+      else return;
+    }
+    if (drag.abandon) return;
+    pos = clamp(drag.start - dx / cellOf(), 0, items.length - 1);
+    var c = Math.round(pos);
+    if (c !== lastCell) { lastCell = c; feedback(); }
+    place();
+  });
+  function endDrag(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var d = drag; drag = null;
+    try { host.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (!d.active) {
+      if (d.tab >= 0 && d.tab !== committed) { committed = d.tab; settleTo(d.tab); return; }
+      settleTo(committed); return;
+    }
+    committed = Math.round(pos);
+    settleTo(committed);
+  }
+  host.addEventListener("pointerup", function (e) { endDrag(e); });
+  host.addEventListener("pointercancel", function (e) { if (drag && drag.id === e.pointerId) { drag = null; settleTo(committed); } });
+  host.addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    var t = clamp(committed + (e.key === "ArrowRight" ? 1 : -1), 0, items.length - 1);
+    if (t === committed) return;
+    e.preventDefault();
+    committed = t; settleTo(t);
+  });
+
+  function report() {
+    var W = host.clientWidth, cell = W / items.length, w = cell * 0.62;
+    var left = cell * (pos + 0.5) - w / 2, right = left + w;
+    document.getElementById("readout").innerHTML =
+      "N=<code>" + items.length + "</code> · W=<code>" + W + "px</code> · cell=<code>" + cell.toFixed(2) +
+      "px</code> · 胶囊宽=<code>" + w.toFixed(2) + "px</code> · 当前=<code>" + current +
+      "</code> · pos=<code>" + pos.toFixed(3) + "</code> · 左缘=<code>" + left.toFixed(2) +
+      "</code> · 右缘=<code>" + right.toFixed(2) + "</code> · 越界=<code>" +
+      (left < -0.5 || right > W + 0.5 ? "是" : "否") + "</code> · 横滚=<code>" +
+      (host.scrollWidth > host.clientWidth ? "有" : "无") + "</code>";
+  }
+
+  document.getElementById("bLight").onclick = function () {
+    document.getElementById("phone").dataset.scheme = "light"; this.classList.add("on"); document.getElementById("bDark").classList.remove("on");
+  };
+  document.getElementById("bDark").onclick = function () {
+    document.getElementById("phone").dataset.scheme = "dark"; this.classList.add("on"); document.getElementById("bLight").classList.remove("on");
+  };
+  document.getElementById("b390").onclick = function () {
+    document.getElementById("phone").style.width = "390px"; this.classList.add("on"); document.getElementById("b360").classList.remove("on");
+    place();
+  };
+  document.getElementById("b360").onclick = function () {
+    document.getElementById("phone").style.width = "360px"; this.classList.add("on"); document.getElementById("b390").classList.remove("on");
+    place();
+  };
+  document.getElementById("bNojs").onclick = function () {
+    host.classList.toggle("ready"); place();
+  };
+
+  place();
+  host.classList.add("ready");
+  /* 截图用：?tab=shelf&scheme=dark&w=360&nojs=1 预设状态（不改变任何交互逻辑） */
+  (function () {
+    var q = String(window.location.search || "").replace(/^\?/, "").split("&");
+    var o = {};
+    q.forEach(function (kv) { var p = kv.split("="); if (p[0]) o[p[0]] = decodeURIComponent(p[1] || ""); });
+    if (o.w) { document.getElementById("phone").style.width = (+o.w) + "px"; }
+    if (o.scheme) { document.getElementById("phone").dataset.scheme = o.scheme; }
+    if (o.tab) { var i = TAB_ORDER.indexOf(o.tab); if (i >= 0) { committed = pos = target = i; applyTab(o.tab); place(); } }
+    if (o.nojs) { host.classList.remove("ready"); }
+  })();
+  window.__mock = { host: host, items: items, settleTo: settleTo, setIndex: function (i) { committed = i; pos = target = i; applyTab(TAB_ORDER[i]); place(); } };
+})();
+</script>
+</body>
+</html>

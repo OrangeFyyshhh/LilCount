@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LilCount · 书架 + 阅读页（reader-view 演示稿）</title>
+<style>
+/* ─────────────────────────────────────────────────────────────
+   演示稿。token 与组件规则逐字照抄 app/assets/index.html 的素纸体系；
+   这里的 JS 只用于演示，不可搬进 app.js —— 实现以 spec.md 为准。
+   本文件不新增十六进制色值：下面的色值全部来自 index.html 第 13–38 行。
+   ───────────────────────────────────────────────────────────── */
+:root{
+  --bg:#F7F4EE;--bg-elev:#F7F4EE;--bg-elev2:#EFEBE3;--bg-elev3:#E6E1D6;
+  --label:#1C1B18;--label2:#5C574E;--label3:#9A9488;
+  --sep:rgba(28,27,24,.14);--hairline:rgba(28,27,24,.08);
+  --blue:#2F5D50;--green:#2F5D50;--teal:#3A5B7D;--pink:#A8492F;
+  --serif:"Songti SC","Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti TC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,"Noto Sans SC",sans-serif;
+  --bar-bg:#F7F4EE;--toast-bg:#1C1B18;
+  --spring:cubic-bezier(.32,.72,0,1);
+  --safe-t:0px;--safe-b:0px;
+}
+html[data-scheme="dark"]{
+  --bg:#15140F;--bg-elev:#15140F;--bg-elev2:#1E1C16;--bg-elev3:#26231B;
+  --label:#F2EDE1;--label2:#BDB6A6;--label3:#847D6F;
+  --sep:rgba(242,237,225,.15);--hairline:rgba(242,237,225,.08);
+  --blue:#7FB59C;--green:#7FB59C;--teal:#7C9FC4;--pink:#C8714F;
+  --bar-bg:#15140F;--toast-bg:#F2EDE1;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+/* 演示台底色与文字只用 phone 已有的 token：不引入任何新色值 */
+body{background:var(--label3);color:var(--label);font-family:var(--sans);font-size:16px;line-height:1.4;
+  -webkit-font-smoothing:antialiased;padding:18px 0 48px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block}
+[hidden]{display:none !important}
+.num{font-family:var(--serif);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+/* ── 演示台（截图时整块隐藏） ── */
+.lab{max-width:860px;margin:0 auto 12px;padding:0 12px;color:var(--label)}
+.lab h1{font-family:var(--serif);font-size:20px;font-weight:600;margin:0 0 4px;letter-spacing:.02em}
+.lab p{margin:0;font-size:11px;opacity:.85;letter-spacing:.04em;line-height:1.7}
+.lab .warn{opacity:.72}
+.bar{max-width:860px;margin:0 auto 14px;padding:0 12px;display:flex;flex-wrap:wrap;gap:8px}
+.grp{display:flex;align-items:center;gap:4px;padding:5px 8px;background:var(--bg);border:1px solid var(--sep)}
+.grp b{font-weight:500;font-size:9px;color:var(--label3);letter-spacing:.12em;margin-right:2px}
+.grp button{font-size:11px;padding:3px 7px;border:1px solid transparent;color:var(--label2)}
+.grp button.on{color:var(--label);border-color:var(--label);background:var(--bg-elev2)}
+.grp button:active{background:var(--bg-elev3)}
+.stage{padding:0}
+
+/* ── 手机框 ── */
+.phone{width:390px;max-width:100%;height:844px;margin:0 auto;position:relative;overflow:hidden;
+  background:var(--bg);color:var(--label);outline:1px solid var(--sep);
+  display:flex;flex-direction:column}
+html.shot body{background:var(--bg);padding:0}
+html.shot .lab,html.shot .bar{display:none}
+html.shot .phone{outline:0;position:absolute;left:0;top:0;margin:0}
+
+/* ── 以下逐字取自 index.html 的既有规则（只保留本稿用到的） ── */
+.nav{position:relative;z-index:30;padding:calc(var(--safe-t) + 14px) 20px 10px;
+  background:var(--bar-bg);border-bottom:1px solid var(--sep)}
+.nav-row{display:flex;align-items:center;justify-content:space-between;height:26px}
+.wordmark{font-family:var(--serif);font-size:17px;font-weight:600;letter-spacing:.06em}
+main{flex:1;position:relative;overflow:hidden}
+.page{display:none;padding:0 20px 12px;height:100%;overflow-y:auto;overscroll-behavior:contain}
+.page.active{display:block;animation:pageIn .16s var(--spring) both}
+@keyframes pageIn{from{opacity:0}to{opacity:1}}
+.large-title{font-family:var(--serif);font-size:30px;font-weight:600;letter-spacing:.01em;
+  margin:22px 0 10px;display:flex;align-items:center;gap:10px}
+.listhead{display:flex;align-items:baseline;justify-content:space-between;margin:16px 0 4px}
+.listhead h2{font-size:11px;font-weight:500;color:var(--label3);letter-spacing:.1em;margin:0}
+.listhead em{font-style:normal;font-size:11px;color:var(--label3)}
+.card-action{display:flex;align-items:center;gap:10px;width:100%;padding:10px 0;
+  background:transparent;border-top:1px solid var(--sep);border-bottom:1px solid var(--sep);
+  font-size:14px;margin-top:12px;transition:background .12s}
+.card-action:active{background:var(--bg-elev3)}
+.card-action .chev{margin-left:auto;color:var(--label3)}
+.card-action[disabled]{opacity:.46}
+.ico{width:26px;height:26px;display:grid;place-items:center;flex:none;color:var(--label2)}
+.ico svg{width:17px;height:17px}
+.list{list-style:none;margin:0;padding:0}
+.row{display:flex;align-items:center;gap:12px;padding:11px 0;position:relative;transition:background .12s}
+.row:active{background:var(--bg-elev3)}
+.row + .row{border-top:1px solid var(--sep)}
+.row .txt{flex:1;min-width:0}
+.row .t1{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .t2{font-size:10px;color:var(--label3);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-empty{padding:10px 0;font-size:12px;color:var(--label3);letter-spacing:.02em}
+.empty{padding:26px 8px;text-align:center;color:var(--label3);font-size:13px;line-height:1.7}
+.empty .glyph{color:var(--sep);margin:0 auto 8px;width:34px;height:34px}
+.empty .glyph svg{width:34px;height:34px}
+.empty-t{font-size:14px;color:var(--label2);margin-bottom:2px}
+.hint{font-size:11px;color:var(--label3);margin:10px 0 0;line-height:1.6;letter-spacing:.02em}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;
+  font-size:15px;font-weight:500;letter-spacing:.02em;transition:opacity .16s,background .16s}
+.btn:active{opacity:.78}
+.btn-secondary{background:transparent;border:1px solid var(--sep);color:var(--label)}
+
+/* 书架（spec §2.1 / §5） */
+.shelf-row{cursor:pointer}
+.shelf-cover{width:44px;height:60px;flex:none;border:1px solid var(--sep);background:var(--bg-elev2);
+  display:grid;place-items:center;font-family:var(--serif);font-size:20px;color:var(--label2);
+  overflow:hidden}
+.shelf-cover img{width:100%;height:100%;object-fit:cover}
+.shelf-when{flex:none;font-size:10px;color:var(--label3);font-variant-numeric:tabular-nums;
+  letter-spacing:.02em;padding-left:4px}
+
+/* 底部导航：5 格，直接复用 reader-nav spec §2.1 的 20% 定位 */
+.tabbar{position:relative;background:var(--bar-bg);border-top:1px solid var(--sep);
+  padding-bottom:var(--safe-b);z-index:40}
+.wheel{position:relative;height:62px;overflow:hidden}
+.tab{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:3px;padding:0 0 4px;color:var(--label3);font:inherit;z-index:1}
+.tab[data-tab="ledger"]{left:0;width:20%}
+.tab[data-tab="stats"]{left:20%;width:20%}
+.tab[data-tab="fund"]{left:40%;width:20%}
+.tab[data-tab="me"]{left:60%;width:20%}
+.tab[data-tab="shelf"]{left:80%;width:20%}
+.tab-ico{display:grid;place-items:center;flex:none}
+.tab-ico svg{width:22px;height:22px}
+.tab-txt{font-size:11px;letter-spacing:.08em;line-height:1;white-space:nowrap}
+.tab.on{color:var(--label)}
+.tab.on::after{content:"";position:absolute;bottom:6px;width:16px;height:1px;background:var(--label2)}
+
+/* 遮罩 + 弹层（逐字取自 index.html） */
+.backdrop{position:absolute;inset:0;z-index:50;background:rgba(28,27,24,.36);opacity:0;
+  pointer-events:none;transition:opacity .24s}
+.backdrop.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:51;background:var(--bg);
+  border-top:1px solid var(--sep);padding:6px 20px calc(20px + var(--safe-b));
+  transform:translateY(102%);transition:transform .24s var(--spring);max-height:86%;overflow:auto}
+.sheet.on{transform:none}
+.grabber{width:32px;height:2px;background:var(--label3);margin:8px auto 12px}
+.sheet h2{font-family:var(--serif);font-size:22px;font-weight:600;margin:2px 0 2px;letter-spacing:.01em}
+.sheet .sub{font-size:11px;color:var(--label3);margin:0 0 14px;letter-spacing:.04em}
+.toast{position:absolute;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,8px);
+  background:var(--toast-bg);color:var(--bg);font-size:12px;letter-spacing:.04em;
+  padding:9px 16px;opacity:0;pointer-events:none;z-index:70;white-space:nowrap;
+  transition:opacity .2s,transform .24s var(--spring)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* ── 阅读页（spec §2.2 / §5）：全屏层，z-index 45，样式全部收在 #reader 里 ── */
+#reader{position:absolute;inset:0;z-index:45;display:none;flex-direction:column;background:var(--bg);
+  --rd-fs:18px}
+#reader.on{display:flex;animation:rdIn .16s var(--spring)}
+@keyframes rdIn{from{opacity:0}to{opacity:1}}
+.rd-bar{flex:none;display:flex;align-items:center;gap:6px;height:46px;padding:var(--safe-t) 8px 0 8px;
+  border-bottom:1px solid var(--sep)}
+.rd-btn{width:34px;height:34px;flex:none;display:grid;place-items:center;color:var(--label2)}
+.rd-btn:active{background:var(--bg-elev3)}
+.rd-btn svg{width:19px;height:19px}
+.rd-title{flex:1;min-width:0;font-family:var(--serif);font-size:14px;color:var(--label);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em}
+.rd-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+  padding:16px 20px 28px;font-family:var(--serif);font-size:var(--rd-fs);line-height:1.75;
+  color:var(--label);word-break:break-word;outline:none}
+/* 段距 / 缩进 / 对齐等 12 个白名单属性由 B 的内联值提供，C 样式表不声明 */
+.rd-body h2,.rd-body h3{font-family:var(--serif);line-height:1.5;letter-spacing:.02em}
+.rd-body h2{font-size:1.12em}
+.rd-body blockquote{border-left:1px solid var(--sep);color:var(--label2)}
+.rd-body hr{border:0;border-top:1px solid var(--sep)}
+.rd-fig{margin:1.2em 0}
+.rd-fig .ph{display:flex;align-items:center;justify-content:center;height:126px;
+  border:1px solid var(--sep);color:var(--label3)}
+.rd-fig .ph svg{width:64px;height:64px}
+.rd-fig figcaption{font-family:var(--sans);font-size:10px;color:var(--label3);
+  letter-spacing:.06em;margin-top:6px;text-align:center}
+.rd-imgfail{display:flex;align-items:center;justify-content:center;min-height:44px;
+  border:1px solid var(--sep);color:var(--label3);font-family:var(--sans);font-size:11px;
+  letter-spacing:.04em;margin:1.2em 0}
+.rd-note{margin:22vh auto 0;max-width:220px;text-align:center;color:var(--label3);
+  font-family:var(--sans);font-size:13px;line-height:1.8;letter-spacing:.02em}
+.rd-retry{margin:22vh auto 0;display:block;max-width:240px;width:100%;text-align:center;
+  padding:14px 12px;border:1px solid var(--sep);color:var(--label2);font-family:var(--sans);
+  font-size:13px;line-height:1.8}
+.rd-retry:active{background:var(--bg-elev3)}
+.rd-foot{flex:none;padding:8px 20px calc(10px + var(--safe-b));border-top:1px solid var(--sep)}
+.rd-line{height:1px;background:var(--sep);position:relative;margin-bottom:7px}
+.rd-line i{position:absolute;left:0;top:0;height:1px;background:var(--label2);
+  transition:width .16s linear}
+.rd-pos{font-size:10px;color:var(--label3);letter-spacing:.06em;font-variant-numeric:tabular-nums}
+
+/* 目录行 */
+.toc-item{cursor:pointer}
+.toc-item.on .t1{font-weight:600}
+.toc-item.on .t2{color:var(--label2)}
+
+@media (max-width:380px){
+  .rd-body{padding-left:18px;padding-right:18px}
+}
+</style>
+</head>
+<body>
+
+<div class="lab">
+  <h1>reader-view · 书架 + 阅读页</h1>
+  <p>390×844 基准；可切深浅、360 宽。交互：空书架 → 选文件 → 点书 → 目录切章 → 调字号；异常态用上面按钮直达。</p>
+  <p class="warn">演示稿：JS 只用于演示，不能搬进 app.js；实现以 spec.md 为准。阅读页在真机上是 position:fixed，本稿缩在手机框内。</p>
+</div>
+
+<div class="bar" id="bar">
+  <div class="grp"><b>状态</b>
+    <button data-go="empty">空书架</button>
+    <button data-go="books">有书</button>
+    <button data-go="reader">阅读页</button>
+    <button data-go="toc">目录</button>
+    <button data-go="note">空章</button>
+    <button data-go="fail">读取出错</button>
+    <button data-go="img">图片失败</button>
+    <button data-go="long">超长书名</button>
+  </div>
+  <div class="grp"><b>主题</b>
+    <button data-scheme="light" class="on">浅色</button><button data-scheme="dark">深色</button>
+  </div>
+  <div class="grp"><b>宽度</b>
+    <button data-w="390" class="on">390</button><button data-w="360">360</button>
+  </div>
+</div>
+
+<div class="stage">
+<div class="phone" id="phone">
+  <header class="nav"><div class="nav-row"><div class="wordmark">LilCount</div></div></header>
+
+  <main>
+    <section class="page active" id="p-shelf">
+      <div class="large-title">书架</div>
+      <button class="card-action" id="shelfAdd" type="button">
+        <span class="ico" id="shelfAddIcon"></span><span id="shelfAddTxt">选文件</span><span class="chev">›</span>
+      </button>
+      <div class="listhead"><h2>最近在读</h2><em id="shelfCount"></em></div>
+      <div id="shelfList"></div>
+      <p class="hint" id="shelfHint">支持 TXT 与 EPUB。文件只留在这台手机上。</p>
+    </section>
+
+  </main>
+
+  <nav class="tabbar">
+    <div class="wheel" id="tabWheel">
+      <button class="tab" data-tab="ledger" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg></span><span class="tab-txt">账本</span></button>
+      <button class="tab" data-tab="stats" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11M12 19V5M19 19v-6"/></svg></span><span class="tab-txt">统计</span></button>
+      <button class="tab" data-tab="fund" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="tab-txt">查询</span></button>
+      <button class="tab" data-tab="me" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg></span><span class="tab-txt">我的</span></button>
+      <button class="tab on" data-tab="shelf" type="button" aria-selected="true"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h4v15H5z"/><path d="M10.5 4.5h3.5v15h-3.5z"/><path d="M16 5.2l3.4.9-3 14.1-3.4-.9z"/></svg></span><span class="tab-txt">书架</span></button>
+    </div>
+  </nav>
+
+  <div id="reader" aria-hidden="true">
+    <div class="rd-bar">
+      <button class="rd-btn" id="rdBack" type="button" aria-label="返回"></button>
+      <div class="rd-title" id="rdTitle"></div>
+      <button class="rd-btn" id="rdToc" type="button" aria-label="目录"></button>
+      <button class="rd-btn" id="rdType" type="button" aria-label="字号"></button>
+    </div>
+    <div class="rd-body" id="rdBody" tabindex="0"></div>
+    <div class="rd-foot">
+      <div class="rd-line"><i id="rdPct"></i></div>
+      <div class="rd-pos" id="rdPos"></div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="backdrop"></div>
+  <div class="sheet" id="sheetToc">
+    <div class="grabber"></div>
+    <h2>目录</h2>
+    <p class="sub" id="tocSub"></p>
+    <div id="tocList"></div>
+    <button class="btn btn-secondary" id="tocClose" style="margin-top:12px">关闭</button>
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var ICON = {
+    book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h5v15H5z"/><path d="M10.5 4.5h3v15h-3z"/><path d="M15.5 5.4l3.4.9-3.6 13.4-3.2-.9z"/></svg>',
+    left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6l-6 6 6 6"/></svg>',
+    toc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
+    type: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V5h9v1.5M9.5 5v14M7.5 19h4"/><path d="M15 12h4M17 12v7"/></svg>',
+    wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M3 15c3-6 6 6 9 0s6 6 9 0"/><path d="M3 9.5c3-6 6 6 9 0s6 6 9 0" opacity=".55"/></svg>'
+  };
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  /* ---------- 演示数据（书名/作者/正文全部虚构） ---------- */
+  var TITLES = ["卷首", "河湾", "夜航", "灯下", "旧信", "渡口", "春寒", "长街", "回声", "雪后", "归途", "尾声"];
+  var BOOKS = [
+    { id: "b1", title: "苔痕集", author: "陈小满", cover: "苔", ch: 2, pct: 21, when: "今天" },
+    { id: "b2", title: "南方小站", author: "顾一苇", cover: "南", ch: 0, pct: 4, when: "昨天" },
+    { id: "b3", title: "夜航船笔记", author: "未知作者", cover: "夜", ch: 7, pct: 60, when: "11月28日" },
+    { id: "b4", title: "窗台上的第七天", author: "林晚", cover: "窗", ch: 0, pct: 0, when: "11月19日" }
+  ];
+  var LONG_BOOK = { id: "b9", title: "一个很长很长很长很长很长很长的书名用来验证单行省略是否生效", author: "沈野", cover: "长", ch: 0, pct: 1, when: "11月02日" };
+
+  var P1 = "雨停得很晚。屋檐底下还挂着水，风一过就整串落下来，砸在青石上，声音像有人在很远的地方翻书。";
+  var P2 = "她把窗推开一半，让潮湿的空气进来。桌面上摊着昨天没写完的信，墨迹被潮气泡开了一点，边角起了毛。";
+  var P3 = "街口的灯换了新的，比从前亮，也比从前冷。卖汤圆的老陈收摊时总要朝这边看一眼，像是确认这扇窗还亮着。";
+  var P4 = "有些事不必说破。比如河湾的水位每年这个时候都会退，比如渡口的船家认得每一个赶早的人，比如她把那句没说完的话一直留到了第二年春天。";
+
+  function chapterHtml(i, mode) {
+    var HS = ' style="margin:1.4em 0 .7em;text-indent:0;font-weight:600"',
+        PS = ' style="margin:0 0 .9em;text-indent:2em"',
+        BS = ' style="margin:1em 0;padding-left:12px"',
+        BP = ' style="margin:0 0 .9em;text-indent:0"';
+    var out = '<h2' + HS + '>' + esc(TITLES[i % TITLES.length]) + '</h2>';
+    for (var k = 0; k < 9; k++) out += '<p' + PS + '>' + [P1, P2, P3, P4][(i + k) % 4] + '</p>';
+    if (i % 4 === 1) out += '<blockquote' + BS + '><p' + BP + '>' + P4 + '</p></blockquote>';
+    if (i % 4 === 2) out += '<p' + PS + '>' + P2 + '</p><p' + PS + '>' + P1 + '</p>';
+    if (i === 3) {
+      out += (mode === "img" || mode === "imgfail")
+        ? '<div class="rd-imgfail">图片加载失败</div>'
+        : '<figure class="rd-fig"><div class="ph">' + ICON.wave + '</div><figcaption>图 · 河湾水位</figcaption></figure>';
+    }
+    out += '<p' + PS + '>' + P3 + '</p><p' + PS + '>' + P2 + '</p>';
+    return out;
+  }
+  function longChapterHtml() {
+    var HS = ' style="margin:1.4em 0 .7em;text-indent:0;font-weight:600"',
+        PS = ' style="margin:0 0 .9em;text-indent:2em"';
+    var s = '<h2' + HS + '>长街</h2>', k;
+    for (k = 0; k < 40; k++) s += '<p' + PS + '>' + [P1, P2, P3, P4][k % 4] + P4 + '</p>';
+    return s;
+  }
+
+  /* ---------- 状态 ---------- */
+  var ST = { books: BOOKS.slice(), open: null, ch: 0, fs: 1, mode: "normal", empty: false };
+  var FS = [16, 18, 20, 22];
+  var toastTimer;
+  function toast(msg) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("on"); }, 1600);
+  }
+
+  /* ---------- 书架 ---------- */
+  function paintShelf() {
+    var box = $("shelfList"), n = ST.books.length;
+    $("shelfCount").textContent = n ? n + " 本" : "";
+    $("shelfHint").hidden = n === 0;
+    if (!n) {
+      box.innerHTML = '<div class="empty"><div class="glyph">' + ICON.book + '</div>' +
+        '<div class="empty-t">书架还是空的</div>' +
+        '<div>选一个 TXT 或 EPUB，只留在这台手机上</div></div>';
+      return;
+    }
+    var h = '<ul class="list">';
+    ST.books.forEach(function (b) {
+      h += '<li class="row shelf-row" data-id="' + esc(b.id) + '" role="button" tabindex="0">' +
+        '<div class="shelf-cover">' + esc(b.cover) + '</div>' +
+        '<div class="txt"><div class="t1">' + esc(b.title) + '</div>' +
+        '<div class="t2">' + esc(b.author) + ' · ' + (b.pct ? b.pct + '%' : '未读') + '</div></div>' +
+        '<span class="shelf-when">' + esc(b.when) + '</span></li>';
+    });
+    box.innerHTML = h + '</ul>';
+  }
+
+  /* ---------- 阅读页 ---------- */
+  function paintReader() {
+    var b = ST.open, body = $("rdBody");
+    if (!b) return;
+    $("rdTitle").textContent = TITLES[ST.ch % TITLES.length];
+    body.scrollTop = 0;
+    if (ST.mode === "note") {
+      body.innerHTML = '<div class="rd-note">这一章是空的</div>';
+      $("rdPct").style.width = "0%";
+      $("rdPos").textContent = "第 " + (ST.ch + 1) + " / 12 章 · 0%";
+      return;
+    }
+    if (ST.mode === "fail") {
+      body.innerHTML = '<button class="rd-retry" type="button">这一章读不出来，点这里重试</button>';
+      $("rdPct").style.width = "0%";
+      $("rdPos").textContent = "第 " + (ST.ch + 1) + " / 12 章 · 0%";
+      return;
+    }
+    body.innerHTML = ST.mode === "long" ? longChapterHtml() : chapterHtml(ST.ch, ST.mode);
+    /* 演示进度落位：对齐到某个块的块首，模拟 spec §3.8 的「段落边界落位」 */
+    var blocks = body.children;
+    if (ST.mode === "long") seekBlock(blocks[3]);
+    else if (ST.mode === "img" || ST.mode === "imgfail") seekBlock(body.querySelector(".rd-imgfail"));
+    else if (b.ch === ST.ch && b.pct) {
+      seekBlock(blocks[Math.min(blocks.length - 1, Math.round(b.pct / 100 * blocks.length))]);
+    }
+    paintPos();
+  }
+  function seekBlock(el) {
+    var body = $("rdBody");
+    if (!el) { body.scrollTop = 0; return; }
+    var r = el.getBoundingClientRect(), b = body.getBoundingClientRect();
+    body.scrollTop += (r.top - b.top) - 16;
+  }
+  function paintPos() {
+    var body = $("rdBody");
+    if (ST.mode === "note" || ST.mode === "fail") {
+      $("rdPct").style.width = "0%";
+      $("rdPos").textContent = "第 " + (ST.ch + 1) + " / 12 章 · 0%";
+      return;
+    }
+    var max = Math.max(1, body.scrollHeight - body.clientHeight);
+    var p = Math.min(1, body.scrollTop / max);
+    var overall = Math.round(((ST.ch + p) / 12) * 100);
+    $("rdPct").style.width = Math.round(p * 100) + "%";
+    $("rdPos").textContent = "第 " + (ST.ch + 1) + " / 12 章 · " + overall + "%";
+  }
+  function openReader(book) {
+    ST.open = book;
+    ST.ch = book.ch;
+    ST.mode = "normal";
+    $("reader").classList.add("on");
+    $("reader").setAttribute("aria-hidden", "false");
+    $("reader").style.setProperty("--rd-fs", FS[ST.fs] + "px");
+    paintReader();
+  }
+  function closeReader() {
+    ST.open = null;
+    $("reader").classList.remove("on");
+    $("reader").setAttribute("aria-hidden", "true");
+    $("rdBody").innerHTML = "";
+  }
+  function openToc() {
+    var h = '<ul class="list">';
+    for (var i = 0; i < 12; i++) {
+      h += '<li class="row toc-item' + (i === ST.ch ? ' on' : '') + '" data-ch="' + i + '">' +
+        '<div class="txt"><div class="t1">' + (i === 0 ? "卷首" : "第 " + i + " 章 · " + TITLES[i % TITLES.length]) + '</div>' +
+        '<div class="t2">' + (1200 + i * 837).toLocaleString("en-US") + ' 字' + (i === ST.ch ? " · 当前" : "") + '</div></div></li>';
+    }
+    $("tocList").innerHTML = h + '</ul>';
+    $("tocSub").textContent = "共 12 章";
+    $("backdrop").classList.add("on");
+    $("sheetToc").classList.add("on");
+  }
+  function closeToc() {
+    $("backdrop").classList.remove("on");
+    $("sheetToc").classList.remove("on");
+  }
+
+  /* ---------- 事件 ---------- */
+  $("shelfAddIcon").innerHTML = ICON.book;
+  $("rdBack").innerHTML = ICON.left;
+  $("rdToc").innerHTML = ICON.toc;
+  $("rdType").innerHTML = ICON.type;
+
+  $("shelfAdd").addEventListener("click", function () {
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    $("shelfAddTxt").textContent = "正在导入…";
+    setTimeout(function () {
+      btn.disabled = false;
+      $("shelfAddTxt").textContent = "选文件";
+      if (!ST.books.length) ST.books = [BOOKS[0]];
+      else if (ST.books.length === 1) ST.books = BOOKS.slice();
+      paintShelf();
+      toast("已加入书架");
+    }, 1100);
+  });
+  $("shelfList").addEventListener("click", function (e) {
+    var row = e.target.closest && e.target.closest(".shelf-row");
+    if (row) openReader(ST.books.filter(function (b) { return b.id === row.dataset.id; })[0]);
+  });
+  $("shelfList").addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var row = e.target.closest && e.target.closest(".shelf-row");
+    if (row) { e.preventDefault(); openReader(ST.books.filter(function (b) { return b.id === row.dataset.id; })[0]); }
+  });
+  $("rdBack").addEventListener("click", closeReader);
+  $("rdToc").addEventListener("click", openToc);
+  $("tocClose").addEventListener("click", closeToc);
+  $("backdrop").addEventListener("click", closeToc);
+  $("rdType").addEventListener("click", function () {
+    ST.fs = (ST.fs + 1) % FS.length;
+    $("reader").style.setProperty("--rd-fs", FS[ST.fs] + "px");
+    toast("字号 " + FS[ST.fs]);
+  });
+  $("rdBody").addEventListener("scroll", paintPos);
+  $("rdBody").addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest(".rd-retry")) { ST.mode = "normal"; paintReader(); toast("已重新加载"); }
+  });
+  $("tocList").addEventListener("click", function (e) {
+    var li = e.target.closest && e.target.closest(".toc-item");
+    if (!li) return;
+    ST.ch = Number(li.dataset.ch);
+    ST.mode = "normal";
+    closeToc();
+    paintReader();
+  });
+
+  /* ---------- 演示台 ---------- */
+  function setScheme(s) {
+    document.documentElement.setAttribute("data-scheme", s);
+    var btns = document.querySelectorAll("[data-scheme]");
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("on", btns[i].dataset.scheme === s);
+  }
+  function setWidth(w) {
+    $("phone").style.width = w + "px";
+    var btns = document.querySelectorAll("[data-w]");
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("on", btns[i].dataset.w === String(w));
+  }
+  function go(name) {
+    if (name === "empty") {
+      ST.books = []; ST.empty = true; closeReader(); closeToc(); paintShelf();
+    } else if (name === "books") {
+      ST.books = BOOKS.slice(); closeReader(); closeToc(); paintShelf();
+    } else if (name === "long") {
+      ST.books = [LONG_BOOK].concat(BOOKS.slice(0, 2)); closeReader(); closeToc(); paintShelf();
+    } else if (name === "reader") {
+      ST.books = BOOKS.slice(); paintShelf(); openReader(BOOKS[0]);
+    } else if (name === "toc") {
+      ST.books = BOOKS.slice(); paintShelf(); if (!ST.open) openReader(BOOKS[0]); openToc();
+    } else {
+      ST.books = BOOKS.slice(); paintShelf(); openReader(BOOKS[0]);
+      ST.mode = name;
+      if (name === "img" || name === "imgfail") ST.ch = 3;
+      paintReader();
+    }
+    var btns = document.querySelectorAll("[data-go]");
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("on", btns[i].dataset.go === name);
+  }
+  $("bar").addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.go) go(b.dataset.go);
+    if (b.dataset.scheme) setScheme(b.dataset.scheme);
+    if (b.dataset.w) setWidth(b.dataset.w);
+  });
+
+  /* 截图模式：#shot,<state>,<light|dark>,<390|360> */
+  var hash = location.hash.replace(/^#/, "");
+  var parts = hash.split(",");
+  if (parts[0] === "shot") {
+    document.documentElement.classList.add("shot");
+    setScheme(parts[2] || "light");
+    setWidth(parts[3] || "390");
+    go(parts[1] || "books");
+  } else {
+    setScheme("light");
+    setWidth(390);
+    go("books");
+  }
+})();
+</script>
+</body>
+</html>
