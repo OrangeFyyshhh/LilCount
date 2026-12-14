@@ -186,11 +186,13 @@ ul ol li dl dt dd figure figcaption img a ruby rt rp table thead tbody tr td th 
   值含 `url(`/`expression`/`@import`/`javascript`/`\`/`<`/`>` 或长度 > 120 → 整条声明丢弃。
 - 当 `<style>` 块 / `<link rel=stylesheet>` / 外链 CSS → **整段丢弃**：没有 CSS 解析器与净化器，保留等于把 `@import`/`url(https://…)` 的联网与任意布局交给 WebView。
 - 当声明是 `color`/`background*`/`position`/`float`/`width`/`height` → 丢弃；颜色只由 C 的 token 决定，否则深色主题黑底黑字。
-- 当 `img@src` 能规范化为包内路径 → 改写为 `https://appassets.local/book/<id>/res/<路径>`，补 `alt`（缺省「图片」）与 `width`/`height`（`inJustDecodeBounds`，未知写 `0`）。**基准是本章 XHTML 所在目录**（`img@src` 相对章文件解析，不是相对 OPF 目录；S2 实测确认）。
+- 当 `img@src` 能规范化为包内路径 → 改写为 `https://appassets.local/book/<id>/res/<路径>?w=1280`，补 `alt`（缺省「图片」）与 `width`/`height`（`inJustDecodeBounds`，未知写 `0`）。**基准是本章 XHTML 所在目录**（`img@src` 相对章文件解析，不是相对 OPF 目录；S2 实测确认）。**正文图必须带 `?w=1280`**：不带时 `shouldInterceptRequest` 拿不到 `w`，原图直出，`.t/` 永不生成（S3 真机实测）。
+- 当写 `width`/`height` → 用 **EXIF 转正后**的显示尺寸：orientation 5–8 交换宽高。原始像素尺寸会让占位方向与显示方向相反，图片解码完成时整页跳动。
 - 当 `src` 是 `http(s)://`/`data:`/以 `/` 开头/规范化越界 → 丢该 `img`，不发任何网络请求。
 - 当 C 渲染时 → 必须 `img{max-width:100%;height:auto}`；固定宽高只用于占位比例。
 - 当 WebView 取图时 → **必须**经 `shouldInterceptRequest` 的 `https://appassets.local/book/...`，不能 `file://`。
-- 当请求带 `?w=N`（默认 1280，夹 64–1280）且原图最长边 > N 或文件 > 512KB → `inSampleSize` 采样到最长边 ≤ N，写 JPEG 82（有 alpha 用 PNG）进 `.t/`；失败/OOM 回退原文件。
+- 当请求带 `?w=N`（默认 1280，夹 64–1280）且原图最长边 > N 或文件 > 512KB → 先按 EXIF orientation 1–8 转正/镜像，再 `inSampleSize` 采样到最长边 ≤ N，写 JPEG 82（有 alpha 用 PNG）进 `.t/`；失败/OOM 回退原文件。**输出像素必须已正立且不再带 orientation 元数据**，否则重编码会把竖拍图放倒（S3 真机实测）。`.t/` 缓存名必须含 orientation，旧版无后缀的错向缓存不得命中。
+- 当原图无需缩放（最长边 ≤ N 且文件 ≤ 512KB）→ 直接回原文件：Chromium 自己尊重 EXIF，转正由浏览器完成。
 - 当输出 `img` 时 → 加 `loading="lazy"` + 固定宽高占位（Q2），长章不会一次性解码全部图片。
 
 ### 3.8 资源名越界防护
@@ -332,7 +334,9 @@ TXT 前置正文＝「开篇」；超长章＝「原标题（续）」「原标�
     （`marks.length == 0` 或 `src` 非严格递增 → `rebuildIdx`），重建后分块拼接 == 整章。
 6i. 不闭合的 DROP 标签不泄漏：`<body><script>LEAKTEXT`（未闭合）经 `sanitize()` 后输出不含 `LEAKTEXT`
     （正常闭合写法早已满足；兜底路径须先截断到第一个未闭合的 DROP 开标签）。
-7. 3000×2000 原图经 `/book/<id>/res/…` 返回的最长边 ≤1280；同 URL 第二次命中 `.t/` 缓存。
+7. 3000×2000 原图经 `/book/<id>/res/…?w=1280` 返回的最长边 ≤1280；同 URL 第二次命中 `.t/` 缓存。
+7a. EXIF 竖拍：orientation=6 的 300×150 封面经 `/cover?w=240` 输出像素正立（150×300）且无 orientation 元数据；正文 `img` 的 `width/height` 为转正后的 2000/3000，`?w=1280` 产物同样正立。
+7b. 写入式验证：缩图退回「不读 EXIF、直接采样」→ 7a 必须变红（像素高度 = 宽度或方向倒置）。
 8. `gb18030.txt` 无乱码（`�`）；`utf16le.txt` 正常；`utf8bom.txt` 首行无 `\uFEFF`。
 9. `noheading.txt`（60,000 字符）→ 3 章「第 1/2/3 部分」，每章 ≤ 20,000。
 10. 解析线程名 `lilcount-book-import`；主线程断言不触发。
