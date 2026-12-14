@@ -384,10 +384,11 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 .card-action[disabled]{opacity:.46}
 /* ── 阅读页（reader-view spec §2.2 / §5）：全屏层 z-index 45，样式全部收在 #reader 里 ──
    45 = 压住 .tabbar(40)、被 .backdrop(50)/.sheet(51)/.toast(70) 压住 */
-#reader{position:fixed;inset:0;z-index:45;display:none;flex-direction:column;background:var(--bg);--rd-fs:18px}
+#reader{position:fixed;inset:0;z-index:45;display:none;flex-direction:column;background:var(--bg);--rd-fs:18px;
+  padding-top:var(--safe-t)}
 #reader.on{display:flex;animation:rdIn .16s var(--spring)}
 @keyframes rdIn{from{opacity:0}to{opacity:1}}
-.rd-bar{flex:none;display:flex;align-items:center;gap:6px;height:46px;padding:var(--safe-t) 8px 0;
+.rd-bar{flex:none;display:flex;align-items:center;gap:6px;height:46px;padding:0 8px;
   border-bottom:1px solid var(--sep)}
 .rd-btn{width:34px;height:34px;flex:none;display:grid;place-items:center;color:var(--label2)}
 .rd-btn:active{background:var(--bg-elev3)}
@@ -395,7 +396,7 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 .rd-title{flex:1;min-width:0;font-family:var(--serif);font-size:14px;color:var(--label);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em}
 /* 段距 / 缩进 / 对齐等 12 个白名单属性由原生内联值提供，这里一律不声明（spec §3.5） */
-.rd-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+.rd-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;position:relative;
   padding:16px 20px 28px;font-family:var(--serif);font-size:var(--rd-fs);line-height:1.75;
   color:var(--label);word-break:break-word;outline:none}
 .rd-body h2,.rd-body h3{font-family:var(--serif);line-height:1.5;letter-spacing:.02em}
