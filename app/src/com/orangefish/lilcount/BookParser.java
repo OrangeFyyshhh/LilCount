@@ -723,7 +723,7 @@ public final class BookParser {
                     int[] wh = bounds(new File(resDir, rel));
                     String alt = attr(attrs, "alt");
                     if (alt == null || alt.isEmpty()) alt = "图片";
-                    String url = "https://appassets.local/book/" + bookId + "/res/" + rel;
+                    String url = "https://appassets.local/book/" + bookId + "/res/" + rel + "?w=1280";
                     out.append("<img loading=\"lazy\" src=\"").append(escAttr(url))
                             .append("\" alt=\"").append(escAttr(alt))
                             .append("\" width=\"").append(wh[0]).append("\" height=\"").append(wh[1]).append("\">");
@@ -985,7 +985,10 @@ public final class BookParser {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(f.getPath(), o);
-            return new int[]{Math.max(0, o.outWidth), Math.max(0, o.outHeight)};
+            int w = Math.max(0, o.outWidth);
+            int h = Math.max(0, o.outHeight);
+            // EXIF 5–8：Chromium 会转正显示，占位宽高也得跟着交换，否则加载前横占位、加载后跳竖图（spec §3.7）
+            return BookServer.orientation(f) >= 5 ? new int[]{h, w} : new int[]{w, h};
         } catch (Throwable t) {
             return new int[]{0, 0};
         }

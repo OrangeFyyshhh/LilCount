@@ -532,7 +532,11 @@ public final class BookStore {
             if (src != null && src.startsWith(prefix)) {
                 try {
                     JSONObject im = new JSONObject();
-                    im.put("name", src.substring(prefix.length()));
+                    // name 是书内相对名，不带正文图 URL 上的 ?w=1280（spec §2.1 / 6j）
+                    String name = src.substring(prefix.length());
+                    int q = name.indexOf('?');
+                    if (q >= 0) name = name.substring(0, q);
+                    im.put("name", name);
                     im.put("w", intOf(attrOf(tag, "width")));
                     im.put("h", intOf(attrOf(tag, "height")));
                     arr.put(im);

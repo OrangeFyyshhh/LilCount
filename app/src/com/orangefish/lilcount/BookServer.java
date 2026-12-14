@@ -3,6 +3,7 @@ package com.orangefish.lilcount;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.net.Uri;
 import android.webkit.WebResourceResponse;
 
@@ -51,14 +52,18 @@ public final class BookServer {
         }
     }
 
-    /** 命中/生成 books/&lt;id&gt;/.t/&lt;md5(name)&gt;-&lt;edge&gt;；失败或 OOM 回退原文件 */
+    /**
+     * 命中/生成 books/&lt;id&gt;/.t/&lt;md5(name)&gt;-&lt;edge&gt;-o&lt;orientation&gt;；失败或 OOM 回退原文件。
+     * 缓存键带 orientation：旧的横躺产物不再命中（spec §3.7）。
+     */
     private static File scaled(File src, int maxEdge) {
         try {
             File root = src.getParentFile();
             while (root != null && !(new File(root, "book.json")).isFile()) root = root.getParentFile();
             if (root == null) return src;
             String rel = src.getAbsolutePath().substring(root.getAbsolutePath().length() + 1);
-            File cache = new File(new File(root, ".t"), md5(rel) + "-" + maxEdge);
+            int ori = orientation(src);
+            File cache = new File(new File(root, ".t"), md5(rel) + "-" + maxEdge + "-o" + ori);
             if (cache.isFile() && cache.length() > 0) return cache;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
@@ -72,6 +77,13 @@ public final class BookServer {
             big.inSampleSize = sample;
             Bitmap bm = BitmapFactory.decodeFile(src.getPath(), big);
             if (bm == null) return src;
+            if (ori > 1) {
+                // 再编码不写回 EXIF：先按 orientation 转正/镜像，后面采样与压缩都在这张已转正的图上
+                Bitmap up = Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), upright(ori), true);
+                if (up == null) return src;
+                if (up != bm) bm.recycle();
+                bm = up;
+            }
             if (Math.max(bm.getWidth(), bm.getHeight()) > maxEdge) {
                 float scale = (float) maxEdge / Math.max(bm.getWidth(), bm.getHeight());
                 Bitmap small = Bitmap.createScaledBitmap(bm,
@@ -100,6 +112,94 @@ public final class BookServer {
         } catch (Throwable t) {
             return src;
         }
+    }
+
+    /** EXIF orientation 对应的转正矩阵（1 原样，2/4 镜像，3 转 180°，5–8 含 ±90° 与镜像） */
+    private static Matrix upright(int ori) {
+        Matrix m = new Matrix();
+        switch (ori) {
+            case 2: m.setScale(-1, 1); break;
+            case 3: m.setRotate(180); break;
+            case 4: m.setScale(1, -1); break;
+            case 5: m.setRotate(90); m.postScale(-1, 1); break;
+            case 6: m.setRotate(90); break;
+            case 7: m.setRotate(-90); m.postScale(-1, 1); break;
+            case 8: m.setRotate(-90); break;
+            default: break;
+        }
+        return m;
+    }
+
+    /**
+     * 只读文件头拿 EXIF orientation（1–8，读不到按 1）：JPEG 的 APP1 → TIFF 头 → IFD0 的 0x0112。
+     * 不用 ExifInterface：避免整图解码路径依赖，也让 JVM 侧能用真字节验证。
+     */
+    static int orientation(File f) {
+        InputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            byte[] b = new byte[1 << 16];
+            int n = 0;
+            for (int r; n < b.length && (r = in.read(b, n, b.length - n)) > 0; ) n += r;
+            if (n < 4 || (b[0] & 0xff) != 0xFF || (b[1] & 0xff) != 0xD8) return 1;
+            int i = 2;
+            while (i + 4 <= n) {
+                if ((b[i] & 0xff) != 0xFF) {
+                    i++;
+                    continue;
+                }
+                while (i + 1 < n && (b[i + 1] & 0xff) == 0xFF) i++;
+                if (i + 4 > n) break;
+                int marker = b[i + 1] & 0xff;
+                if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+                    i += 2;
+                    continue;
+                }
+                if (marker == 0xD9 || marker == 0xDA) break;
+                int len = ((b[i + 2] & 0xff) << 8) | (b[i + 3] & 0xff);
+                if (len < 2 || i + 2 + len > n) break;
+                if (marker == 0xE1 && len >= 8 && b[i + 4] == 'E' && b[i + 5] == 'x' && b[i + 6] == 'i'
+                        && b[i + 7] == 'f' && b[i + 8] == 0 && b[i + 9] == 0) {
+                    return tiff(b, i + 10, i + 2 + len);
+                }
+                i += 2 + len;
+            }
+            return 1;
+        } catch (Throwable t) {
+            return 1;
+        } finally {
+            if (in != null) try { in.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    /** TIFF 头 + IFD0 里找 0x0112；[t, end) 是 APP1 内的 TIFF 数据范围 */
+    private static int tiff(byte[] b, int t, int end) {
+        if (t + 8 > end) return 1;
+        boolean le = b[t] == 'I' && b[t + 1] == 'I';
+        if (!le && !(b[t] == 'M' && b[t + 1] == 'M')) return 1;
+        if (u16(b, t + 2, le) != 42) return 1;
+        int ifd = t + u32(b, t + 4, le);
+        if (ifd < t || ifd + 2 > end) return 1;
+        int count = u16(b, ifd, le);
+        for (int k = 0; k < count; k++) {
+            int e = ifd + 2 + k * 12;
+            if (e + 12 > end) break;
+            if (u16(b, e, le) == 0x0112) {
+                int v = u16(b, e + 8, le);
+                return v >= 1 && v <= 8 ? v : 1;
+            }
+        }
+        return 1;
+    }
+
+    private static int u16(byte[] b, int i, boolean le) {
+        return le ? ((b[i] & 0xff) | ((b[i + 1] & 0xff) << 8))
+                : (((b[i] & 0xff) << 8) | (b[i + 1] & 0xff));
+    }
+
+    private static int u32(byte[] b, int i, boolean le) {
+        return le ? ((b[i] & 0xff) | ((b[i + 1] & 0xff) << 8) | ((b[i + 2] & 0xff) << 16) | ((b[i + 3] & 0xff) << 24))
+                : (((b[i] & 0xff) << 24) | ((b[i + 1] & 0xff) << 16) | ((b[i + 2] & 0xff) << 8) | (b[i + 3] & 0xff));
     }
 
     private static WebResourceResponse notFound() {
