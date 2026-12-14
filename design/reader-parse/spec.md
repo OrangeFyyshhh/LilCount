@@ -177,13 +177,14 @@ ul ol li dl dt dd figure figcaption img a ruby rt rp table thead tbody tr td th 
 
 - 当标签不在白名单 → 保留子节点、丢标签；当属于 `script style iframe object embed form input button select textarea
   svg math video audio canvas noscript template link meta` → 连内容一起丢（`script` 文本不得出现在页面上）。
+- **例外**：`head` / `title` 同样**连内容一起丢**（S2 实测踩到：`<head><title>一</title></head>` 会把「一」漏进正文）。
 - 当有 `class`/`id`/`on*`/`data-*` → 全部丢弃；只保留 `href`（仅内部锚点）与 `img@src/alt/width/height`。
 - 当内联 `style` → 只留 `font-style font-weight text-align text-indent text-decoration list-style-type
   margin-top margin-bottom margin-left margin-right padding-left break-before break-after`；
   值含 `url(`/`expression`/`@import`/`javascript`/`\`/`<`/`>` 或长度 > 120 → 整条声明丢弃。
 - 当 `<style>` 块 / `<link rel=stylesheet>` / 外链 CSS → **整段丢弃**：没有 CSS 解析器与净化器，保留等于把 `@import`/`url(https://…)` 的联网与任意布局交给 WebView。
 - 当声明是 `color`/`background*`/`position`/`float`/`width`/`height` → 丢弃；颜色只由 C 的 token 决定，否则深色主题黑底黑字。
-- 当 `img@src` 能规范化为包内路径 → 改写为 `https://appassets.local/book/<id>/res/<路径>`，补 `alt`（缺省「图片」）与 `width`/`height`（`inJustDecodeBounds`，未知写 `0`）。
+- 当 `img@src` 能规范化为包内路径 → 改写为 `https://appassets.local/book/<id>/res/<路径>`，补 `alt`（缺省「图片」）与 `width`/`height`（`inJustDecodeBounds`，未知写 `0`）。**基准是本章 XHTML 所在目录**（`img@src` 相对章文件解析，不是相对 OPF 目录；S2 实测确认）。
 - 当 `src` 是 `http(s)://`/`data:`/以 `/` 开头/规范化越界 → 丢该 `img`，不发任何网络请求。
 - 当 C 渲染时 → 必须 `img{max-width:100%;height:auto}`；固定宽高只用于占位比例。
 - 当 WebView 取图时 → **必须**经 `shouldInterceptRequest` 的 `https://appassets.local/book/...`，不能 `file://`。
@@ -213,7 +214,7 @@ ul ol li dl dt dd figure figcaption img a ruby rt rp table thead tbody tr td th 
 - 当 C 插入时 → 整块 `innerHTML`，**不得 `esc()`**（会把 `<p>` 变文本）；安全由原生 sanitizer 保证。
 
 **实现代价（`.idx` sidecar）**：写 `cN.html` 时同写 `cN.idx`——每遇块级边界记一条 `{src, html}`（累计源字符数 / HTML 下标），
-纯文本一行一条 `src\thtml`，体积约章的 1/200（100k 字符章约 500 行）。
+纯文本一行一条 `src\thtml`。体积取决于**块级边界密度**：TXT 逐行最密（约 1/8；S2 实测 96,756 字章 HTML 289,231 B / idx 38,974 B / 3,263 行），EPUB 较疏。
 
 - 当 `readChapter` 收到请求 → 读 `cN.html` 与 `cN.idx`，在 `src` 上二分找**最后一个 `src ≤ offset` 的边界**，
   从它的 `html` 起切；当预算不足且该边界仍整块可达 → 少数一个边界，保证 `start ≤ offset`。
@@ -337,7 +338,7 @@ public final class BookParser {
   private static void parseEpub(File src, File outDir, Progress cb, org.json.JSONObject doc)
       throws ImportException;
   /** 返回净化后 HTML，并写入 cN.idx；charsOut[0] = 本章源字符数 */
-  private static String sanitize(String xhtml, String opfDir, String bookId, java.util.zip.ZipFile zip,
+  private static String sanitize(String xhtml, String chapterDir, String bookId, java.util.zip.ZipFile zip,
       java.util.List<org.json.JSONObject> imgs, java.util.List<int[]> idx, int[] charsOut);
 }
 
