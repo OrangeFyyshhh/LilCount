@@ -202,10 +202,11 @@ main{flex:1;position:relative}
   justify-content:center;gap:3px;padding:0 0 4px;border:0;background:none;
   color:var(--label3);font:inherit;z-index:1;
   transition:color 90ms var(--spring) 30ms}
-.tab[data-tab="ledger"]{left:0;width:25%}
-.tab[data-tab="stats"]{left:25%;width:25%}
-.tab[data-tab="fund"]{left:50%;width:25%}
-.tab[data-tab="me"]{left:75%;width:25%}
+.tab[data-tab="ledger"]{left:0;width:20%}
+.tab[data-tab="stats"]{left:20%;width:20%}
+.tab[data-tab="fund"]{left:40%;width:20%}
+.tab[data-tab="me"]{left:60%;width:20%}
+.tab[data-tab="shelf"]{left:80%;width:20%}
 .tab-ico{display:grid;place-items:center;flex:none}
 .tab-ico svg{width:22px;height:22px}
 .tab-txt{font-size:11px;letter-spacing:.08em;line-height:1;white-space:nowrap}
@@ -372,11 +373,59 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 .upd-error{font-size:12px;color:var(--pink);margin:10px 0 0;line-height:1.5}
 #sheetUpdate .btn-primary{margin-top:16px}
 #sheetUpdate .btn + .btn{margin-top:10px}
+/* ── 书架（reader-view spec §2.1 / §5）：封面 44×60、1px 细线、无圆角无投影 ── */
+.shelf-row{cursor:pointer}
+.shelf-cover{width:44px;height:60px;flex:none;border:1px solid var(--sep);background:var(--bg-elev2);
+  display:grid;place-items:center;font-family:var(--serif);font-size:20px;color:var(--label2);overflow:hidden}
+.shelf-cover img{width:100%;height:100%;object-fit:cover}
+.shelf-when{flex:none;font-size:10px;color:var(--label3);font-variant-numeric:tabular-nums;
+  letter-spacing:.02em;padding-left:4px}
+.empty-t{font-size:14px;color:var(--label2);margin-bottom:2px}
+.card-action[disabled]{opacity:.46}
+/* ── 阅读页（reader-view spec §2.2 / §5）：全屏层 z-index 45，样式全部收在 #reader 里 ──
+   45 = 压住 .tabbar(40)、被 .backdrop(50)/.sheet(51)/.toast(70) 压住 */
+#reader{position:fixed;inset:0;z-index:45;display:none;flex-direction:column;background:var(--bg);--rd-fs:18px}
+#reader.on{display:flex;animation:rdIn .16s var(--spring)}
+@keyframes rdIn{from{opacity:0}to{opacity:1}}
+.rd-bar{flex:none;display:flex;align-items:center;gap:6px;height:46px;padding:var(--safe-t) 8px 0;
+  border-bottom:1px solid var(--sep)}
+.rd-btn{width:34px;height:34px;flex:none;display:grid;place-items:center;color:var(--label2)}
+.rd-btn:active{background:var(--bg-elev3)}
+.rd-btn svg{width:19px;height:19px}
+.rd-title{flex:1;min-width:0;font-family:var(--serif);font-size:14px;color:var(--label);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em}
+/* 段距 / 缩进 / 对齐等 12 个白名单属性由原生内联值提供，这里一律不声明（spec §3.5） */
+.rd-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+  padding:16px 20px 28px;font-family:var(--serif);font-size:var(--rd-fs);line-height:1.75;
+  color:var(--label);word-break:break-word;outline:none}
+.rd-body h2,.rd-body h3{font-family:var(--serif);line-height:1.5;letter-spacing:.02em}
+.rd-body h2{font-size:1.12em}
+.rd-body img{max-width:100%;height:auto;display:block}
+.rd-body blockquote{border-left:1px solid var(--sep);color:var(--label2)}
+.rd-body hr{border:0;border-top:1px solid var(--sep)}
+.rd-body pre{overflow-x:auto;font-family:var(--sans)}
+.rd-note{margin:22vh auto 0;max-width:220px;text-align:center;color:var(--label3);
+  font-family:var(--sans);font-size:13px;line-height:1.8;letter-spacing:.02em}
+.rd-retry{margin:22vh auto 0;display:block;max-width:240px;width:100%;text-align:center;
+  padding:14px 12px;border:1px solid var(--sep);color:var(--label2);font-family:var(--sans);
+  font-size:13px;line-height:1.8}
+.rd-retry:active{background:var(--bg-elev3)}
+.rd-foot{flex:none;padding:8px 20px calc(10px + var(--safe-b));border-top:1px solid var(--sep)}
+.rd-line{height:1px;background:var(--sep);position:relative;margin-bottom:7px}
+.rd-line i{position:absolute;left:0;top:0;height:1px;background:var(--label2);transition:width .16s linear}
+.rd-pos{font-size:10px;color:var(--label3);letter-spacing:.06em;font-variant-numeric:tabular-nums}
+/* 目录行（>500 章时单次拼接 + content-visibility 自动跳过屏外项） */
+.toc-item{cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 44px}
+.toc-item.on .t1{font-weight:600}
+.toc-item.on .t2{color:var(--label2)}
+
 /* 360 宽：金额降一档（spec §0.1 / §5），间距收紧一点但不裁切 */
 @media (max-width:380px){
   .hero .big{font-size:52px}
   .hero .big.long{font-size:40px}
   .large-title{font-size:26px}
+  .rd-body{padding-left:18px;padding-right:18px}
+  .rd-btn{width:30px}
 }
 </style>
 </head>
@@ -542,6 +591,22 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
       <p class="hint">数据只存在这台手机上。换手机前记得导出。</p>
       <p class="hint" style="margin-top:18px;text-align:center" id="versionHint">LilCount · 记账</p>
     </section>
+
+    <section class="page" id="p-shelf">
+      <div class="large-title">书架</div>
+      <button class="card-action" id="shelfAdd" type="button">
+        <span class="ico" id="shelfAddIcon"></span>
+        选文件
+        <span class="chev">›</span>
+      </button>
+      <div class="listhead"><h2>最近在读</h2><em id="shelfCount"></em></div>
+      <div id="shelfList">
+        <div class="empty"><div class="glyph" id="shelfEmptyIcon"></div>
+          <div class="empty-t">书架还是空的</div>
+          <div>选一个 TXT 或 EPUB，只留在这台手机上</div></div>
+      </div>
+      <p class="hint" id="shelfHint" hidden>支持 TXT 与 EPUB。文件只留在这台手机上。</p>
+    </section>
   </main>
 
   <nav class="tabbar" id="tabbar">
@@ -570,6 +635,12 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>
         </span>
         <span class="tab-txt">我的</span>
+      </button>
+      <button class="tab" data-tab="shelf" type="button" role="tab" aria-label="书架" aria-selected="false" aria-current="false">
+        <span class="tab-ico">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h4v15H5z"/><path d="M10.5 4.5h3.5v15h-3.5z"/><path d="M16 5.2l3.4.9-3 14.1-3.4-.9z"/></svg>
+        </span>
+        <span class="tab-txt">书架</span>
       </button>
     </div>
   </nav>
@@ -682,6 +753,28 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
   <button class="btn btn-primary" id="updPrimary">下载并安装</button>
   <button class="btn btn-secondary" id="updSecondary">本版本不再提醒</button>
   <button class="btn btn-ghost" id="updClose">稍后</button>
+</div>
+
+<div id="reader" aria-hidden="true">
+  <div class="rd-bar">
+    <button class="rd-btn" id="rdBack" type="button" aria-label="返回"></button>
+    <div class="rd-title" id="rdTitle"></div>
+    <button class="rd-btn" id="rdToc" type="button" aria-label="目录"></button>
+    <button class="rd-btn" id="rdType" type="button" aria-label="字号"></button>
+  </div>
+  <div class="rd-body" id="rdBody" tabindex="0"></div>
+  <div class="rd-foot">
+    <div class="rd-line"><i id="rdPct"></i></div>
+    <div class="rd-pos" id="rdPos"></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetToc">
+  <div class="grabber"></div>
+  <h2>目录</h2>
+  <p class="sub" id="tocSub"></p>
+  <div id="tocList"></div>
+  <button class="btn btn-secondary" id="tocClose" style="margin-top:12px">关闭</button>
 </div>
 
 <div class="toast" id="toast"></div>
