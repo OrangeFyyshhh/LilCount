@@ -115,7 +115,7 @@ filesDir/books/
 ### 3.2 选书入口
 
 - 当面板返回文件时 → `openInputStream` 按 64KB 块拷到 `.in/<ts>.bin`，边拷边计数；`OpenableColumns.SIZE` 已知且超上限 → 不拷贝，直接 `too_large`。
-- 当 `SIZE` 为 `-1` → 以流计数，超限即中断并删临时文件；剩余空间 < `size × 2 + 32MB` → `nospace`，不开始拷贝。
+- 当 `SIZE` 为 `-1` → 以流计数，超限即中断并删临时文件；**上限按扩展名取**（`.txt` = `MAX_TXT` 32MB，其余 = `MAX_EPUB` 80MB；S2 实测确认）；剩余空间 < `size × 2 + 32MB` → `nospace`，不开始拷贝。
 - 当拷贝完成时 → 扩展名 `.epub`/`.txt` 定格式；不认识则嗅前 2 字节：`PK` → EPUB，否则 TXT。
 - 当解析结束时 → `finally` 删 `.in/<ts>.bin`；冷启动或每次导入开始时删 `.in/*` 与无 `book.json` 的 `<id>/`。
 
