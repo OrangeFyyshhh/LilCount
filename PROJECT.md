@@ -257,6 +257,11 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   **r3 复审（approve）新增三条待办**：`badIdx` 只校验 `src` 严格递增，不校验 `html` 下标越界
   （严格递增但内容坏掉的 `.idx` 不会自愈，只可能来自外部篡改）；`cutUnclosedDrop` 对无 `>` 的畸形
   `<script` 只会转义、不会截断；只有空标签的章可在 C 侧改判「可见文本为空」。
+  **图片缩放那轮（2026-12-15，approve）留下五条**：① EXIF APP1 落在文件前 64KB 之外时读不到方向
+  （扫描/修图软件导出的大 EXIF 可能触发，表现为不转正而非崩溃）；② 同 id 的旧书 `reused` 不重解析，
+  竖拍占位修正只对新导入生效，旧书要删掉重导；③ 章内 `<base href>` 未解析（基线 sanitizer 的边界）；
+  ④ `.t/` 缓存的临时文件用固定 `cache+".tmp"`，并发写同一张图时最坏是重复计算，未见写坏；
+  ⑤ `0x0112` 只接受 SHORT（type==3），LONG 型 orientation 按规范拒绝——宁可丢失方向也不误读。
 - **发版默认双发（见 `AGENTS.md` §11）**：同一个 APK 同时发 GitHub Release（`v<ver>` 标签 + 安装包，归档用）与
   Gitee `master`（`update.json` + `dl/LilCount-<ver>.apk`，App 实际更新源）。`app.js` 的 `UPDATE_JSON_URL` 指向
   `https://gitee.com/<owner>/lil-count/raw/master/update.json`。先改 `AndroidManifest.xml` 版本号再用 `build.ps1` 出签名包，

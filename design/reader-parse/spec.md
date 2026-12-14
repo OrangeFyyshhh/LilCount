@@ -188,6 +188,7 @@ ul ol li dl dt dd figure figcaption img a ruby rt rp table thead tbody tr td th 
 - 当声明是 `color`/`background*`/`position`/`float`/`width`/`height` → 丢弃；颜色只由 C 的 token 决定，否则深色主题黑底黑字。
 - 当 `img@src` 能规范化为包内路径 → 改写为 `https://appassets.local/book/<id>/res/<路径>?w=1280`，补 `alt`（缺省「图片」）与 `width`/`height`（`inJustDecodeBounds`，未知写 `0`）。**基准是本章 XHTML 所在目录**（`img@src` 相对章文件解析，不是相对 OPF 目录；S2 实测确认）。**正文图必须带 `?w=1280`**：不带时 `shouldInterceptRequest` 拿不到 `w`，原图直出，`.t/` 永不生成（S3 真机实测）。
 - 当写 `width`/`height` → 用 **EXIF 转正后**的显示尺寸：orientation 5–8 交换宽高。原始像素尺寸会让占位方向与显示方向相反，图片解码完成时整页跳动。
+- 当尺寸未知（`inJustDecodeBounds` 取不到，如 SVG / WEBP / GIF / 损坏图）→ **`img` 不输出 `width`/`height` 属性**（`width="0" height="0"` 会被 Chromium 当成 0×0，永远不显示，也不会回退到内在尺寸）；`images[].w/h` 仍按 `0` 报。
 - 当 `src` 是 `http(s)://`/`data:`/以 `/` 开头/规范化越界 → 丢该 `img`，不发任何网络请求。
 - 当 C 渲染时 → 必须 `img{max-width:100%;height:auto}`；固定宽高只用于占位比例。
 - 当 WebView 取图时 → **必须**经 `shouldInterceptRequest` 的 `https://appassets.local/book/...`，不能 `file://`。
