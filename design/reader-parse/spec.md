@@ -218,11 +218,21 @@ ul ol li dl dt dd figure figcaption img a ruby rt rp table thead tbody tr td th 
 - 当 C 插入时 → 整块 `innerHTML`，**不得 `esc()`**（会把 `<p>` 变文本）；安全由原生 sanitizer 保证。
 
 **实现代价（`.idx` sidecar）**：写 `cN.html` 时同写 `cN.idx`——每遇块级边界记一条 `{src, html}`（累计源字符数 / HTML 下标），
-纯文本一行一条 `src\thtml`。体积取决于**块级边界密度**：TXT 逐行最密（约 1/8；S2 实测 96,756 字章 HTML 289,231 B / idx 38,974 B / 3,263 行），EPUB 较疏。
+纯文本一行一条 `src\thtml`；**`src` 严格递增，同 `src` 只留第一条**（见 §3.9 的 S4c 裁决）。
+体积取决于**块级边界密度**：TXT 逐行最密（约 1/8；S2 实测 96,756 字章 HTML 289,231 B / idx 38,974 B / 3,263 行），EPUB 较疏。
 
 - 当 `readChapter` 收到请求 → 读 `cN.html` 与 `cN.idx`，在 `src` 上二分找**最后一个 `src ≤ offset` 的边界**，
   从它的 `html` 起切；当预算不足且该边界仍整块可达 → 少数一个边界，保证 `start ≤ offset`。
   再从 `html` 向后按标签边界累计源字符直到 `limit`，切在最近的块级边界（不足一个块则整块返回，允许略超 `limit`）。
+- **`src` 必须严格递增（S4c 裁决）**：写入 `.idx` 时，**同一 `src` 只保留第一条**
+  （`idx.get(idx.size()-1)[0] == src` 时不追加）。理由：零文本块（纯 `<img>` 段）不推进 `src`，
+  与前一条同 `src`；若两条都留，`srcAt` / `slice` 的「最后一个 `src ≤ offset`」会取到**后一条**，
+  前一条的 HTML 被整段跳过 → 静默丢图。
+- **预算从 `offset` 计，不是从 `start` 计（S4c 裁决）**：`walk` 的预算是 `limit + (offset − start)`。
+  理由：`start ≤ offset` 意味着 `start` 到 `offset` 之间已有 `offset − start` 个源字符属于本次请求；
+  按 `limit` 计会让返回块停在 `offset` 之前，C 侧向上补块按「首块 start − RD_SEG」再取就够不到首块起点，
+  留下**永久缺口**（实跑：首块 `[13000,25000)`、向上补 `[0,12500)`、缺口 500 字）。
+  改后实跑首块 `[13000,36000)`、向上补 `[0,13000)`，紧邻。
 - 当 **不得**在 `readChapter` 里重新解析整章 HTML（那是 O(章长) 的 DOM/正则重跑，正是父契约要避免的）。
 - 当 `images` 组装时 → 只回本次 `text` 里真正出现的 `img`，顺序与出现顺序一致。
 - 当 `.idx` 缺失（旧书）→ 退化：`start = offset`，从 HTML 开头扫到第一个块级边界后整体返回；只补一次 `.idx`，之后走快路径。
@@ -301,6 +311,10 @@ TXT 前置正文＝「开篇」；超长章＝「原标题（续）」「原标�
     `limit=0` / `limit=999999` → 分别按 1 / 200000 夹取。
 6c. 纯图片章（`chapters[].chars === 0`）`readChapter(id,href,0,200000)` → `start===0`、`chars===0`、
     `text` 含 `<img`、`images.length >= 1`；同一章 `offset=1` / `offset=-1` 仍是 6b 的空对象。
+6d. 零文本块不丢图：正文 12,000 字 + 一个纯 `<img>` 段（该段 `src` 与前一段相同）+ 后续正文，
+    按 `limit=12000` 从 `offset=0` 连续取到章尾，拼接结果 == 整章 HTML，`<img` 出现次数与整章相同（不丢、不重）。
+6e. 预算从 `offset` 计：同一章取首块（`at = floor(off/12000)*12000`）后再取 `at' = max(0, start − 12000)`，
+    第二次返回的 `start + chars >= 第一次的 start`（C 侧才能裁到紧邻，不留缺口）。
 7. 3000×2000 原图经 `/book/<id>/res/…` 返回的最长边 ≤1280；同 URL 第二次命中 `.t/` 缓存。
 8. `gb18030.txt` 无乱码（`�`）；`utf16le.txt` 正常；`utf8bom.txt` 首行无 `\uFEFF`。
 9. `noheading.txt`（60,000 字符）→ 3 章「第 1/2/3 部分」，每章 ≤ 20,000。
