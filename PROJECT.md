@@ -240,6 +240,11 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 - 桌面小组件需要用户自己在桌面长按 → 微件 → 拖出来；拖出后数据才会刷新
 - 截图 OCR 同步方案已放弃（用户改为「金额 + 盈亏」手输，离线可用）；`readText`/导入入口仍在代码里但 UI 已撤
 - 可继续做：快捷模板（早餐 8 元这类点一下就记）、预算与超支提醒、统计里加收入分类、分享卡多做几种版式
+- **阅读器待办（S3 r2 评审留下，2026-12-14）**：`deleteBook` 对坏 id 仍返回 `__ERR__io`（spec 写 `__ERR__badid`）。
+  不改的理由：C 第一版不调用它，在 `MainActivity` 里判 id 要么复制一份 `ID_RE`、要么超 60 行预算；
+  等真要接「删除书」功能时，连同 `BookStore.delete` 的返回值一起改。
+  另两条按 nit 保留：只有空标签的章（`<p></p>`）显示空白而非「这一章是空的」；单个块超过 72k 源字符时
+  C 的常驻上限会被突破（不影响正确性，待真实书确认）。
 - **发版默认双发（见 `AGENTS.md` §11）**：同一个 APK 同时发 GitHub Release（`v<ver>` 标签 + 安装包，归档用）与
   Gitee `master`（`update.json` + `dl/LilCount-<ver>.apk`，App 实际更新源）。`app.js` 的 `UPDATE_JSON_URL` 指向
   `https://gitee.com/<owner>/lil-count/raw/master/update.json`。先改 `AndroidManifest.xml` 版本号再用 `build.ps1` 出签名包，
