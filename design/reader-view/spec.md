@@ -184,12 +184,21 @@ URL 与正文图片同一虚拟源前缀（单数 `book`），**不拼 `file://`
 - `R.blocks` = 已加载块数组（按 `start` 升序），每项 `{start, chars, el}`；`el` 是 `<div class="rd-seg" data-start="{start}" data-chars="{chars}">`，包住 `text`。
   块与块**紧邻**（后一块的 `start` = 前一块的 `start + chars`），所以正文连续、无缝。
 - 打开（恢复进度）：`at = floor(off / RD_SEG) * RD_SEG`，**只取这一块**，不循环回溯；
-  落位 `scrollTop = el.offsetTop + (off − start) / chars × el.offsetHeight`（一次读高度）。
+  落位 `scrollTop = max(0, el.offsetTop − pad + (off − start) / chars × el.offsetHeight)`（一次读高度）。
+  `.rd-body` 必须是 `position:relative`（`offsetTop` 与 `scrollTop` 才同源）；`pad` 是 `.rd-body` 的
+  `padding-top`（从 `getComputedStyle` 读一次并缓存，不在 scroll 回调里读），
+  减掉它才能让 `off = 0` 落在 `scrollTop === 0`（§7.16）。S4b 裁决：字面口径（不减 `pad`）会把 §7.16 打红，不采用。
 - 向下补：`scroll` 里判断「距底 < 1200px 且 `!R.busy` 且最后一块终点 < 章长」→ `rAF` 里 `at = 最后一块终点`。
 - 向上补：`scrollTop < 600` 且第一块 `start > 0` → `at = max(0, first.start − RD_SEG)`，
   前插后按 `新 scrollHeight − 旧 scrollHeight` 补偿 `scrollTop`（一次测量）。
 - 内存上限：块数 > 6 时丢弃离视口最远的一块（向下翻就丢最上面的），同样按高度差补偿 `scrollTop`；
-  单章常驻 ≤ 72k 源字符，切章整组丢弃。`chars<=0` 或 `text` 为空立即停（防 B 端 bug 死循环）；返回 `null` / `""` / 解析异常 → `.rd-retry`（§6）。
+  单章常驻 ≤ 72k 源字符，切章整组丢弃。**空响应判定 = `chars <= 0` 且 `text` 为空且 `images` 为空，三者皆空才算空**
+  （S4b 裁决：纯图片章 `chars` 恒为 0 但有 `<img>`，不能当空章）；补块遇到空响应立即停（防 B 端 bug 死循环）；
+  返回 `null` / `""` / 解析异常 → `.rd-retry`（§6）。
+  - **块与块必须紧邻（S4b 裁决）**：B 只保证 `start <= offset`（切点落在块级边界上），所以补块拿到的尾部可能与已有块重叠。
+    向上补：按源字符把 `text` 裁到「已有首块的 `start`」再插（裁剪口径与 B 的 `walk()/step()` 一致：
+    `<…>` 不计数、`&…;` 算 1、代理对算 1，截断点只在标签外）；整块落在首块区间内则丢弃。
+    向下补：`res.start < at`（回退）时丢弃，不重复追加。
 - `scroll` 回调只做常数判断；`at` 的计算与写 DOM 全在 `rAF` / 去抖里。热路径不查 DOM、不做布局读取。
 - **空章判定**：只有「本章第一块（`at=0`）返回 `{start:0,text:"",images:[],chars:0}`」才显示 `.rd-note`；
   后续补块遇到空只停止追加，不把已有正文替换成空态。
@@ -229,7 +238,8 @@ C 只保证 `img` 不溢出容器、正文 token 不被覆盖（B 净化时丢�
 - 保存时机：滚动停 600ms 去抖、`rdGoto` / `rdClose`、`document.visibilitychange` 转隐藏、`pagehide`、字号变更后。
   写入用 `try{}catch` 包住；**不写正文、不写 `lilcount.v1`**。读失败按 `{}` 处理（不迁移、不删除）。
 - 采样实现：`#rdBody` 内每块有 `data-start` / `data-chars`；用 `R.blocks` 里的块（不查 DOM）二分找「包含 `scrollTop + 16`」的块，
-  `off = start + (scrollTop + 16 − el.offsetTop) / el.offsetHeight × chars`，取整并夹在 `[start, start+chars]`。
+  `off = start + (scrollTop + pad − el.offsetTop) / el.offsetHeight × chars`，取整并夹在 `[start, start+chars]`；
+  这里的 `pad` 与落位用的是同一个值（§3.4），不写死 `16`。
 - `type` 与 `pos` 独立更新：`rdApplyType()` 只写 `type`，`rdSample()/rdSave()` 只写 `pos[book.id]`；
   两者都走 `rdStore()` 的「读一次 JSON → 改一个字段 → 写回」最短路径，不做整棵对象重建。
 - 恢复：`off` 落位到**块内比例**，不逐字精确；同一套采样/恢复公式保证来回切不漂移。
@@ -349,7 +359,8 @@ C 只保证 `img` 不溢出容器、正文 token 不被覆盖（B 净化时丢�
 - 8. 滚到距底 <1200px 时向下补 1 块；补完 `#rdBody` 的 `scrollTop` 与补前相同（差值 ≤ 2px）。
 - 8b. 从块 3 滚回顶（`scrollTop < 600`）时向上补 1 块，补完视口内文字与补前一致（`scrollTop` 变化 ≈ 新块高度，不跳字）。
 - 8c. 同一章连续向下翻 7 块后，`#rdBody` 内 `.rd-seg` 数量 ≤ 6；`scrollTop` 不跳。
-9. 章节 `chars` 为 0 / `text` 为空时 `#rdBody` 出现 `.rd-note`，文案为 `这一章是空的`。
+9. 章节 `chars` 为 0 **且** `text` 为空 **且** `images` 为空时 `#rdBody` 出现 `.rd-note`，文案为 `这一章是空的`；
+   纯图片章（`chars === 0` 但 `text` 含 `<img>`）必须正常插块，页脚不出现「这一章是空的」。
 10. `readChapter` 返回 `null`（或 `""` / 解析异常）时 `#rdBody` 出现 `.rd-retry`，点击后重新发起同一段请求（调用次数 +1）。
 11. `readChapter` 返回的 `text` 里 `<blockquote>` 保留左侧 1px `--sep` 竖线、`img` 宽度不超过容器；`<p style="text-indent:2em">` 的内联 `text-indent` 原样生效（C 样式表不声明该属性）。
 12. `img` 的 `src` 以 `https://appassets.local/book/` 开头，页面内不存在 `file://`。

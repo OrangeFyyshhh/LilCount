@@ -209,6 +209,10 @@ ul ol li dl dt dd figure figcaption img a ruby rt rp table thead tbody tr td th 
 - 当切点落在标签中间 → 向后吸附到标签结束（`>` 之后），`start` 如实回传吸附后的值（允许 `start ≥ offset`），不伪造请求值。
 - 当 `limit` → 夹在 `1–200,000`；当 `offset < 0` 或 `≥ 本章 chars` →
   `{"start":0,"text":"","images":[],"chars":0}`（空章同此，不是 `null`）。
+  **唯一例外**：`本章 chars == 0` 且 `offset == 0` 时继续往下读（S4b 裁决）——
+  纯图片章 `chars` 恒为 0，`0 >= 0` 会让图片页永远读不出来；此时返回
+  `{"start":0,"text":"<img …>","images":[…],"chars":0}`，`start + chars = 0 ≤ 0` 仍自洽。
+  真·空章（HTML 为空）行为不变，仍是空对象。
 - 当读失败（id/href 非法、文件缺失、IO、`.idx` 损坏）→ `null`（**不是** `""`），C 显示「这一章打不开了」。
 - 当单章已 ≤ 100,000 → 常走 `offset=0, limit=200000` 一次取整章；C 按自己 ≤72k 源字符的常驻上限分块取，口径不变。
 - 当 C 插入时 → 整块 `innerHTML`，**不得 `esc()`**（会把 `<p>` 变文本）；安全由原生 sanitizer 保证。
@@ -295,6 +299,8 @@ TXT 前置正文＝「开篇」；超长章＝「原标题（续）」「原标�
     每次 `start+chars ≤ chapters[].chars`，用上次 `start+chars` 作下次 `offset` 时不丢字、不重字。
 6b. `offset = chapters[].chars` 或为负 → `{"start":0,"text":"","images":[],"chars":0}`（不是 `null`）；
     `limit=0` / `limit=999999` → 分别按 1 / 200000 夹取。
+6c. 纯图片章（`chapters[].chars === 0`）`readChapter(id,href,0,200000)` → `start===0`、`chars===0`、
+    `text` 含 `<img`、`images.length >= 1`；同一章 `offset=1` / `offset=-1` 仍是 6b 的空对象。
 7. 3000×2000 原图经 `/book/<id>/res/…` 返回的最长边 ≤1280；同 URL 第二次命中 `.t/` 缓存。
 8. `gb18030.txt` 无乱码（`�`）；`utf16le.txt` 正常；`utf8bom.txt` 首行无 `\uFEFF`。
 9. `noheading.txt`（60,000 字符）→ 3 章「第 1/2/3 部分」，每章 ≤ 20,000。
