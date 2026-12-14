@@ -245,6 +245,9 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   等真要接「删除书」功能时，连同 `BookStore.delete` 的返回值一起改。
   另两条按 nit 保留：只有空标签的章（`<p></p>`）显示空白而非「这一章是空的」；单个块超过 72k 源字符时
   C 的常驻上限会被突破（不影响正确性，待真实书确认）。
+  **r3 复审（approve）新增三条待办**：`badIdx` 只校验 `src` 严格递增，不校验 `html` 下标越界
+  （严格递增但内容坏掉的 `.idx` 不会自愈，只可能来自外部篡改）；`cutUnclosedDrop` 对无 `>` 的畸形
+  `<script` 只会转义、不会截断；只有空标签的章可在 C 侧改判「可见文本为空」。
 - **发版默认双发（见 `AGENTS.md` §11）**：同一个 APK 同时发 GitHub Release（`v<ver>` 标签 + 安装包，归档用）与
   Gitee `master`（`update.json` + `dl/LilCount-<ver>.apk`，App 实际更新源）。`app.js` 的 `UPDATE_JSON_URL` 指向
   `https://gitee.com/<owner>/lil-count/raw/master/update.json`。先改 `AndroidManifest.xml` 版本号再用 `build.ps1` 出签名包，
