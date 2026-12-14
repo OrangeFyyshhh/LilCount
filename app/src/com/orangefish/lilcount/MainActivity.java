@@ -50,7 +50,7 @@ public class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     static final int REQ_PICK_BOOK = 4301;
     private volatile boolean importing;
-    private long lastProgressAt;
+    private long lastProgressAt; private String lastPhase;
     private final BookParser.Progress progress = new BookParser.Progress() {
         public void onProgress(String phase, int pct) { postProgress(phase, pct); }
     };
@@ -93,7 +93,6 @@ public class MainActivity extends Activity {
         if (requestCode == UpdateManager.REQ_INSTALL && updater != null) {
             updater.onInstallResult(resultCode);
         }
-        /* 选书回执：拷到 books/.in 后交给后台解析（spec B §8.3） */
         if (requestCode == REQ_PICK_BOOK) {
             if (data != null && data.getData() != null) startImport(data.getData());
             else postImport("{\"ok\":false,\"error\":\"cancelled\"}");
@@ -114,15 +113,16 @@ public class MainActivity extends Activity {
 
     private void postProgress(final String phase, final int pct) {
         long now = android.os.SystemClock.uptimeMillis();
-        if (pct < 100 && now - lastProgressAt < 200) return;
-        lastProgressAt = now;
+        if (pct < 100 && phase.equals(lastPhase) && now - lastProgressAt < 200) return; // 阶段切换不被 200ms 节流吞掉
+        lastProgressAt = now; lastPhase = phase;
         postJs("__bookProgress", "{\"phase\":\"" + phase + "\",\"pct\":" + pct + "}");
     }
 
     private void postJs(final String fn, final String json) {
         mainHandler.post(new Runnable() {
             public void run() {
-                web.evaluateJavascript("window." + fn + " && window." + fn + "("
+                WebView w = web;
+                if (w != null) w.evaluateJavascript("window." + fn + " && window." + fn + "("
                         + org.json.JSONObject.quote(json) + ")", null);
             }
         });
@@ -404,8 +404,6 @@ public class MainActivity extends Activity {
             return updater == null ? "__ERR__noupdater" : updater.openPermission();
         }
 
-        /* ---------------- 阅读器（spec B §8.3：pickBook/listBooks 零参，readChapter 4 参） ---------------- */
-
         @JavascriptInterface public String pickBook() {
             if (importing) return "__ERR__busy";
             importing = true;
@@ -440,6 +438,7 @@ public class MainActivity extends Activity {
         if (web != null) {
             web.destroy();
             web = null;
+            importing = false;
         }
         super.onDestroy();
     }
