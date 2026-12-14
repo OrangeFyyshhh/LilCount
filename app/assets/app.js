@@ -24,7 +24,10 @@
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
     wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="17" height="12" rx="2.5"/><path d="M3.5 10h17"/><path d="M16.5 14.2h.01"/></svg>',
     receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v13.5L17 18l-2.5 1.5L12 18l-2.5 1.5L7 18l-2.5 1.5V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8.5 9h7M8.5 12.5h4"/></svg>',
-    update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg>'
+    update: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8 10.5l4 4 4-4"/><path d="M5 19h14"/></svg>',
+    book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h5v15H5z"/><path d="M10.5 4.5h3v15h-3z"/><path d="M15.5 5.4l3.4.9-3.6 13.4-3.2-.9z"/></svg>',
+    toc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
+    type: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V5h9v1.5M9.5 5v14M7.5 19h4"/><path d="M15 12h4M17 12v7"/></svg>'
   };
 
   var CATS = [
@@ -284,8 +287,8 @@
      交互契约完全继承原轮盘（拖动阈值 6px / 纵向交还 / 90ms 限流 / per-call silent /
      pointercancel 不提交 / 返回键抢拖动）；形态换成「四等分格子 + 一枚墨胶囊」。
      胶囊由 place() 只写 width + translate3d；四项位置固定在 CSS，不再写 transform。 */
-  var TAB_ORDER = ["ledger", "stats", "fund", "me"];
-  var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me") };
+  var TAB_ORDER = ["ledger", "stats", "fund", "me", "shelf"];
+  var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me"), shelf: $("p-shelf") };
   var currentTab = "ledger";
   var wheel = null;   /* mountTabWheel() 返回的控制器；结构缺失时为 null */
 
@@ -312,11 +315,13 @@
     if (name === "ledger") renderLedger();
     if (name === "stats") renderStats();
     if (name === "fund") renderFundPage();
+    if (name === "shelf") renderShelf();
     return true;
   }
   /* 外部入口（返回键 / 快捷方式 / 代码）：先收掉进行中的拖动，再渲染 + 同步胶囊位置 */
   function switchTab(name) {
     wheelCancelDrag();
+    if (R.open) rdClose();   /* 阅读页开着时切 tab：先收全屏层，不留悬空层（reader-view §1） */
     if (!applyTab(name)) return;
     wheelSetIndex(TAB_ORDER.indexOf(name), true);
   }
@@ -357,7 +362,7 @@
       for (var k = 0; k < items.length; k++) if (items[k].dataset.tab === name) return k;
       return 0;
     }
-    function cellOf() { return (host.clientWidth || lastW || 360) / 4; }
+    function cellOf() { return (host.clientWidth || lastW || 360) / items.length; }
     function reducedMotion() {
       try {
         return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -400,7 +405,7 @@
     function place() {
       var W = host.clientWidth || lastW || 360;
       lastW = W;
-      var cell = W / 4;
+      var cell = W / items.length;
       var w = blobW == null ? cell * 0.62 : blobW;
       if (!blob) return;
       var cx = cell * (pos + 0.5);
@@ -2665,6 +2670,7 @@
   setInterval(checkDayRollover, 60000);
 
   function resetView() {
+    if (R.open) rdClose();
     currentTab = "ledger";
     wheelCancelDrag();
     paintTabState("ledger");
@@ -2681,6 +2687,7 @@
   window.__back = function () {
     try {
       if (sheetOpen) { dismiss(); return; }
+      if (R.open) { rdClose(); return; }   /* 先关阅读页，再谈「非账本回账本」（reader-view §1） */
       if (currentTab !== "ledger") { switchTab("ledger"); return; }
       /* finishApp 是零参原生方法：壳在的时候由壳退出 App（返回 undefined）。
          返回 null 只表示没有壳或调用失败，这时才退回浏览器 history.back()。 */
@@ -2688,6 +2695,416 @@
     } catch (e) {}
   };
   window.__nativeReady = true;
+
+  /* ---------------- 阅读器：书架 + 全屏阅读页（design/reader-view/spec.md，C 块） ----------------
+     桥面按 split/20261214-reader.md §2.1 冻结：listBooks / pickBook 零参走 nativeCall；
+     readChapter 4 参直调 window.Native.readChapter（nativeCall 只转发一个实参，PROJECT.md §10）。
+     正文 text 是原生已净化的 HTML，整块 innerHTML，不再 esc()；只有书名/作者/章名/字数过 esc()。 */
+  var RD_KEY = "lilcount.reader";      /* 新键：进度只写这里，不动 lilcount.v1 */
+  var RD_SEG = 12000;                  /* 源字符/块，远低于 B 的 limit 上限 200,000 */
+  var RD_TYPES = [16, 18, 20, 22];     /* 字号档位，默认 18 */
+  var R = { book: null, ch: 0, off: 0, chars: 0, blocks: [], busy: false, open: false, fs: 1 };
+  var rdBooks = [];                    /* 上次 renderShelf 的结果：行点击按 id 取 BookDoc */
+  var rdRaf = 0, rdSaveTimer = 0;
+
+  /* 进度读写：{v:1, type:字号档, pos:{"<书 id>":{ch,off,at}}}。
+     每次「读一次 JSON → 改一个字段 → 写回」，不做整棵对象重建；读失败按 {} 处理（spec §3.8）。 */
+  function rdStore(mut) {
+    var v = { v: 1, type: 1, pos: {} }, raw = null;
+    try { raw = localStorage.getItem(RD_KEY); } catch (e) {}
+    if (raw) {
+      try {
+        var p = JSON.parse(raw);
+        if (p && typeof p === "object") v = { v: 1, type: p.type | 0, pos: p.pos || {} };
+      } catch (e) {}
+    }
+    if (!mut) return v;          /* 只读：不落盘（切到书架不写无意义的空结构） */
+    mut(v);
+    try { localStorage.setItem(RD_KEY, JSON.stringify(v)); } catch (e) {}
+    return v;
+  }
+  function rdTypeIndex(n) { n = n | 0; return n >= 0 && n < RD_TYPES.length ? n : 1; }
+  function rdThousands(n) {
+    return String(Number(n) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  /* 页脚进度唯一公式：(ch + min(1, off/chars)) / chapters.length（spec §3.3） */
+  function rdPctOf() {
+    var n = R.book ? R.book.chapters.length : 0;
+    if (!n) return 0;
+    var f = R.chars > 0 ? Math.min(1, Math.max(0, R.off / R.chars)) : 0;
+    return Math.max(0, Math.min(100, Math.round(((R.ch + f) / n) * 100)));
+  }
+  function rdPaint() {
+    var n = R.book ? R.book.chapters.length : 0, pct = rdPctOf();
+    $("rdPct").style.width = pct + "%";
+    $("rdPos").textContent = "第 " + (R.ch + 1) + " / " + n + " 章 · " + pct + "%";
+  }
+  function rdPctZero() {
+    $("rdPct").style.width = "0%";
+    $("rdPos").textContent = "第 " + (R.ch + 1) + " / " + (R.book ? R.book.chapters.length : 0) + " 章 · 0%";
+  }
+
+  /* ---------------- 书架 ---------------- */
+  function renderShelf() {
+    var box = $("shelfList"), cnt = $("shelfCount"), hint = $("shelfHint");
+    var raw = nativeCall("listBooks"), list = null;
+    if (raw) { try { list = JSON.parse(raw); } catch (e) { list = null; } }
+    rdBooks = [];
+    if (!Array.isArray(list)) {
+      /* 桥没起来 / 返回空串 / 解析失败：一行提示，不弹 toast（spec §3.1 / §6） */
+      box.innerHTML = '<ul class="list"><li class="row-empty">书架读不出来，退出重进试试</li></ul>';
+      cnt.textContent = "";
+      hint.hidden = true;
+      return;
+    }
+    var pos = rdStore().pos || {}, rows = [];
+    list.forEach(function (b, i) {
+      if (!b || !b.id || !b.title || !b.chapters || !b.chapters.length) return;
+      var p = pos[b.id] || null;
+      rows.push({ b: b, p: p, at: p && p.at ? p.at : -1, i: i });
+    });
+    /* 最近阅读倒序；没有进度的保持原生顺序排在后面（spec §3.1 / §7.3） */
+    rows.sort(function (x, y) { return x.at === y.at ? x.i - y.i : y.at - x.at; });
+    rows.forEach(function (it) { rdBooks.push(it.b); });
+    cnt.textContent = rows.length ? rows.length + " 本" : "";
+    hint.hidden = rows.length === 0;
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty"><div class="glyph">' + I.book + '</div>' +
+        '<div class="empty-t">书架还是空的</div>' +
+        '<div>选一个 TXT 或 EPUB，只留在这台手机上</div></div>';
+      return;
+    }
+    var h = '<ul class="list">';
+    rows.forEach(function (it) {
+      var b = it.b, p = it.p, n = b.chapters.length, ch = 0, pct = 0;
+      if (p) {
+        ch = Math.min(Math.max(0, p.ch | 0), n - 1);
+        var cc = b.chapters[ch].chars || 0;
+        pct = Math.round(((ch + (cc > 0 ? Math.min(1, Math.max(0, (p.off | 0) / cc)) : 0)) / n) * 100);
+        pct = Math.max(0, Math.min(100, pct));
+      }
+      var ch0 = String(b.title).charAt(0);
+      h += '<li class="row shelf-row" data-id="' + esc(b.id) + '" role="button" tabindex="0">' +
+        '<div class="shelf-cover" data-ch="' + esc(ch0) + '">' +
+        (b.cover ? '<img src="https://appassets.local/book/' + esc(b.id) + '/cover?w=240" alt="">' : esc(ch0)) +
+        '</div><div class="txt"><div class="t1">' + esc(b.title) + '</div>' +
+        '<div class="t2">' + esc(b.author || "未知作者") + " · " + (p ? pct + "%" : "未读") + '</div></div>' +
+        '<span class="shelf-when">' + (p && p.at ? esc(dayLabel(p.at)) : "") + '</span></li>';
+    });
+    box.innerHTML = h + '</ul>';
+  }
+
+  /* 选文件：只有 pickBook 回 "__ASYNC__" 才进进行中态（spec §3.2） */
+  function rdAddText(s) {
+    var b = $("shelfAdd");
+    if (!b) return;
+    for (var i = 0; i < b.childNodes.length; i++) {
+      var n = b.childNodes[i];
+      if (n.nodeType === 3 && /\S/.test(n.nodeValue)) { n.nodeValue = s; return; }
+    }
+  }
+  function rdImportDone() {
+    var b = $("shelfAdd");
+    if (b) b.disabled = false;
+    rdAddText("选文件");
+  }
+  /* 导入回推：成功/失败/取消同一入口，成功才进书架，因此不存在「半本书」（spec §3.2） */
+  window.__bookImported = function (json) {
+    var res = null;
+    try { res = JSON.parse(String(json)); } catch (e) { res = null; }
+    rdImportDone();
+    if (!res) return;
+    if (res.ok && res.doc) { toast("已加入书架"); renderShelf(); return; }
+    if (res.error === "cancelled") return;          /* 取消：静默 */
+    if (res.message) toast(res.message);         /* 文案由原生给，C 不映射 error */
+  };
+  function rdBookById(id) {
+    for (var i = 0; i < rdBooks.length; i++) if (rdBooks[i].id === id) return rdBooks[i];
+    return null;
+  }
+  function rdRowOf(el) {
+    while (el && el !== document) {
+      if (el.classList && el.classList.contains("shelf-row")) return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
+  function rdOpenRow(row) {
+    if (!row) return;
+    var b = rdBookById(row.dataset.id);
+    if (!b) return;
+    haptic(6);
+    rdOpen(b);
+  }
+
+  /* ---------------- 阅读页 ---------------- */
+  function rdRead(ch, at) {
+    var b = R.book, c = b && b.chapters[ch];
+    if (!c) return null;
+    try {
+      var host = window.Native;
+      if (!host || typeof host.readChapter !== "function") return null;
+      var raw = host.readChapter(b.id, c.href, at, RD_SEG);
+      if (raw == null || raw === "") return null;
+      var res = JSON.parse(raw);
+      if (!res || typeof res.text !== "string" || typeof res.chars !== "number") return null;
+      return res;
+    } catch (e) { return null; }
+  }
+  function rdSeg(res, at) {
+    var el = document.createElement("div");
+    el.className = "rd-seg";
+    el.dataset.start = String(typeof res.start === "number" ? res.start : at);
+    el.dataset.chars = String(res.chars);
+    el.innerHTML = res.text;    /* 原生已净化：整块插入，二次转义会把 <p> 变文本（spec §8.3） */
+    return el;
+  }
+  function rdNote() {
+    $("rdBody").innerHTML = '<div class="rd-note">这一章是空的</div>';
+    rdPctZero();
+  }
+  function rdFail() {
+    $("rdBody").innerHTML = '<button class="rd-retry" type="button">这一章读不出来，点这里重试</button>';
+    rdPctZero();
+  }
+  function rdTitle() {
+    var c = R.book && R.book.chapters[R.ch];
+    var t = c && c.title ? String(c.title) : "";
+    $("rdTitle").textContent = t || ("第 " + (R.ch + 1) + " 章");
+  }
+  /* 落位到块内比例：rdLoad 时容器里只有这一块，块顶就是内容顶，直接按块高比例滚（一次读高度） */
+  function rdSeek() {
+    var b = R.blocks[0];
+    if (!b) return;
+    var k = b.chars > 0 ? Math.min(1, Math.max(0, (R.off - b.start) / b.chars)) : 0;
+    $("rdBody").scrollTop = Math.round((b.el.offsetHeight || 0) * k);
+  }
+  /* 打开 / 切章：只取一块，不循环回溯（spec §3.4 / §7.7） */
+  function rdLoad(off) {
+    var body = $("rdBody");
+    R.off = Math.max(0, off | 0);
+    R.blocks = [];
+    body.innerHTML = "";
+    body.scrollTop = 0;
+    rdTitle();
+    var at = R.chars > 0 ? Math.floor(R.off / RD_SEG) * RD_SEG : 0;
+    R.busy = true;
+    var res = rdRead(R.ch, at);
+    R.busy = false;
+    if (!res) { rdFail(); return; }
+    /* 空响应只有「本章起点」算空章；补块遇到空只停，不把正文换成空态（spec §3.4） */
+    if (!(res.chars > 0) || !res.text) { rdNote(); return; }
+    var el = rdSeg(res, at);
+    body.appendChild(el);
+    R.blocks.push({ start: Number(el.dataset.start), chars: res.chars, el: el });
+    rdSeek();
+    rdPaint();
+  }
+  function rdEnd() {
+    var b = R.blocks[R.blocks.length - 1];
+    return b ? b.start + b.chars : 0;
+  }
+  /* 双向补块：块与块紧邻；前插后按高度差补偿 scrollTop（spec §3.4 / §8b） */
+  function rdMore(down) {
+    var body = $("rdBody");
+    if (!R.blocks.length) return;
+    var keep = body.scrollTop, before = body.scrollHeight;
+    var at = down ? rdEnd() : Math.max(0, R.blocks[0].start - RD_SEG);
+    if (down && at >= R.chars) return;
+    R.busy = true;
+    var res = rdRead(R.ch, at);
+    R.busy = false;
+    if (!res || !(res.chars > 0) || !res.text) return;
+    var el = rdSeg(res, at), item = { start: Number(el.dataset.start), chars: res.chars, el: el };
+    if (down) {
+      body.appendChild(el);
+      R.blocks.push(item);
+      body.scrollTop = keep;
+    } else {
+      body.insertBefore(el, body.firstChild);
+      R.blocks.unshift(item);
+      body.scrollTop = keep + (body.scrollHeight - before);
+    }
+    rdTrim();
+  }
+  /* 内存上限：块数 > 6 丢离视口最远的一块；丢顶块时按高度差补偿 scrollTop（spec §3.4 / §8c） */
+  function rdTrim() {
+    var body = $("rdBody");
+    while (R.blocks.length > 6) {
+      var f = R.blocks[0], l = R.blocks[R.blocks.length - 1];
+      var topDist = body.scrollTop - (f.el.offsetTop + (f.el.offsetHeight || 0));
+      var botDist = l.el.offsetTop - (body.scrollTop + body.clientHeight);
+      if (topDist > botDist) {
+        var before = body.scrollHeight;
+        body.removeChild(f.el);
+        R.blocks.shift();
+        body.scrollTop = Math.max(0, body.scrollTop - (before - body.scrollHeight));
+      } else {
+        body.removeChild(l.el);
+        R.blocks.pop();
+      }
+    }
+  }
+  /* 采样：不查 DOM，在 R.blocks 里二分找包含 scrollTop+16 的块（spec §3.8） */
+  function rdOff() {
+    var body = $("rdBody"), bs = R.blocks;
+    if (!bs.length) return R.off;
+    var y = body.scrollTop + 16, lo = 0, hi = bs.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (bs[mid].el.offsetTop <= y) lo = mid; else hi = mid - 1;
+    }
+    var b = bs[lo], h = b.el.offsetHeight || 0;
+    var k = h > 0 ? Math.min(1, Math.max(0, (y - b.el.offsetTop) / h)) : 0;
+    return Math.min(b.start + b.chars, b.start + Math.round(k * b.chars));
+  }
+  function rdSave() {
+    if (!R.book) return;
+    var id = R.book.id, ch = R.ch, off = R.off;
+    rdStore(function (v) { v.pos[id] = { ch: ch, off: off, at: Date.now() }; });
+  }
+  function rdSample() {
+    clearTimeout(rdSaveTimer);
+    if (!R.open || !R.book) return;
+    if (R.blocks.length) { R.off = rdOff(); rdPaint(); }
+    rdSave();
+  }
+  /* scroll 回调只做常数判断；测量与写 DOM 全收在一次 rAF 里（spec §3.4 / §3.9） */
+  function rdTick() {
+    rdRaf = 0;
+    if (!R.open) return;
+    var body = $("rdBody");
+    if (!R.busy) {
+      if (body.scrollTop < 600 && R.blocks.length && R.blocks[0].start > 0) rdMore(false);
+      else if (rdEnd() < R.chars && body.scrollHeight - body.scrollTop - body.clientHeight < 1200) rdMore(true);
+    }
+    R.off = rdOff();
+    $("rdPct").style.width = rdPctOf() + "%";    /* 滚动中每帧只改宽度，不重排文字 */
+    clearTimeout(rdSaveTimer);
+    rdSaveTimer = setTimeout(rdSample, 600);      /* 停 600ms 才写文字 + 存进度 */
+  }
+  function rdScroll() {
+    if (!R.open || rdRaf) return;
+    rdRaf = (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(rdTick);
+  }
+  function rdApplyType(quiet) {
+    var px = RD_TYPES[rdTypeIndex(R.fs)];
+    $("reader").style.setProperty("--rd-fs", px + "px");
+    if (!quiet) toast("字号 " + px);
+    rdStore(function (v) { v.type = rdTypeIndex(R.fs); });
+  }
+  function rdOpen(book) {
+    var st = rdStore(), p = st.pos[book.id] || null, n = book.chapters.length;
+    var ch = 0, off = 0;
+    if (p) { ch = Math.min(Math.max(0, p.ch | 0), n - 1); off = Math.max(0, p.off | 0); }
+    R.book = book;
+    R.ch = ch;
+    R.chars = book.chapters[ch].chars || 0;
+    R.blocks = [];
+    R.busy = false;
+    R.open = true;
+    R.fs = rdTypeIndex(st.type);
+    R.off = Math.min(off, R.chars);
+    $("rdBody").innerHTML = "";
+    $("rdBody").scrollTop = 0;
+    $("reader").classList.add("on");
+    $("reader").setAttribute("aria-hidden", "false");
+    rdApplyType(true);
+    rdLoad(R.off);
+  }
+  function rdClose() {
+    if (!R.open) return;
+    rdSample();                                   /* 退出前落一次进度（spec §3.8） */
+    R.open = false;
+    R.book = null;
+    R.blocks = [];
+    R.chars = 0;
+    R.off = 0;
+    R.busy = false;
+    clearTimeout(rdSaveTimer);
+    $("reader").classList.remove("on");
+    $("reader").setAttribute("aria-hidden", "true");
+    $("rdBody").innerHTML = "";                   /* 释放当前章：正文不进常驻内存（§3.9 / §7.22） */
+  }
+  function rdGoto(ch) {
+    if (!R.book) return;
+    var n = R.book.chapters.length;
+    ch = Math.max(0, Math.min(n - 1, ch | 0));
+    if (R.blocks.length) { R.off = rdOff(); rdSave(); }   /* 先存当前位置 */
+    R.ch = ch;
+    R.chars = R.book.chapters[ch].chars || 0;
+    R.blocks = [];
+    dismiss();
+    rdLoad(0);
+    rdSave();
+  }
+  function rdRenderToc() {
+    if (!R.book) return;
+    var h = '<ul class="list">';
+    R.book.chapters.forEach(function (c, i) {
+      h += '<li class="row toc-item' + (i === R.ch ? " on" : "") + '" data-ch="' + i + '">' +
+        '<div class="txt"><div class="t1">' + esc(c.title || ("第 " + (i + 1) + " 章")) + '</div>' +
+        '<div class="t2">' + rdThousands(c.chars) + ' 字' + (i === R.ch ? " · 当前" : "") + '</div></div></li>';
+    });
+    $("tocList").innerHTML = h + '</ul>';      /* 一次拼完，不逐条 createElement（spec §2.4 / §3.7） */
+    $("tocSub").textContent = "共 " + R.book.chapters.length + " 章";
+  }
+  function rdBodyErr(e) {
+    var t = e.target;
+    if (!t || t.tagName !== "IMG") return;
+    t.setAttribute("alt", "图片加载失败");
+    t.style.minHeight = "44px";
+    t.style.border = "1px solid var(--sep)";    /* 图框保留，无新增 class / 色值（spec §6） */
+  }
+
+  /* 绑定 */
+  $("shelfAddIcon").innerHTML = I.book;
+  $("rdBack").innerHTML = I.left;
+  $("rdToc").innerHTML = I.toc;
+  $("rdType").innerHTML = I.type;
+  if ($("shelfEmptyIcon")) $("shelfEmptyIcon").innerHTML = I.book;
+  $("shelfAdd").addEventListener("click", function () {
+    if (this.disabled) return;
+    haptic(6);
+    if (nativeCall("pickBook") !== "__ASYNC__") { toast("选文件没打开，再试一次"); return; }
+    this.disabled = true;
+    rdAddText("正在导入…");
+  });
+  $("shelfList").addEventListener("click", function (e) { rdOpenRow(rdRowOf(e.target)); });
+  $("shelfList").addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var row = rdRowOf(e.target);
+    if (!row) return;
+    e.preventDefault();
+    rdOpenRow(row);
+  });
+  /* 封面加载失败：捕获型 error，替换整个 .shelf-cover 内容为首字（spec §2.1） */
+  $("shelfList").addEventListener("error", function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== "IMG") return;
+    var cover = t.parentNode;
+    if (!cover || !cover.classList || !cover.classList.contains("shelf-cover")) return;
+    cover.textContent = cover.dataset.ch || "";
+  }, true);
+  $("rdBack").addEventListener("click", rdClose);
+  $("rdToc").addEventListener("click", function () { haptic(6); rdRenderToc(); openSheet("sheetToc"); });
+  $("rdType").addEventListener("click", function () { haptic(6); R.fs = (rdTypeIndex(R.fs) + 1) % RD_TYPES.length; rdApplyType(); });
+  $("rdBody").addEventListener("scroll", rdScroll);
+  $("rdBody").addEventListener("error", rdBodyErr, true);
+  $("rdBody").addEventListener("click", function (e) {
+    var t = e.target;
+    if (!t || !t.closest || !t.closest(".rd-retry")) return;
+    rdLoad(R.off);                              /* 重试当前段：同一参数再发一次（spec §6） */
+  });
+  $("tocList").addEventListener("click", function (e) {
+    var li = e.target && e.target.closest ? e.target.closest(".toc-item") : null;
+    if (!li) return;
+    haptic(6);
+    rdGoto(Number(li.dataset.ch));
+  });
+  $("tocClose").addEventListener("click", dismiss);
+  document.addEventListener("visibilitychange", function () { if (document.hidden) rdSample(); });
+  window.addEventListener("pagehide", function () { if (R.open) rdSample(); });
 
   /* ---------------- 基金估值查询 ---------------- */
   var fundCur = null;      /* 当前展示的基金 */
