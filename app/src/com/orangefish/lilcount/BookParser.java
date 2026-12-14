@@ -77,8 +77,29 @@ public final class BookParser {
             + "text-decoration list-style-type margin-top margin-bottom margin-left margin-right padding-left "
             + "break-before break-after").split(" "));
 
+    /** 兜底输入用：DROP 元素的整段内容（`(?is)` = 大小写不敏感 + DOTALL）与自闭合/未闭合标签本身 */
+    private static final Pattern DROP_BLOCK = Pattern.compile(
+            "(?is)<\\s*(" + dropNames() + ")\\b[^>]*>.*?<\\s*/\\s*\\1\\s*>");
+    private static final Pattern DROP_TAG = Pattern.compile(
+            "(?is)<\\s*/?\\s*(?:" + dropNames() + ")\\b[^>]*>");
+
+    private static String dropNames() {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < DROP.size(); i++) {
+            if (i > 0) b.append('|');
+            b.append(DROP.get(i));
+        }
+        return b.toString();
+    }
+
+    /** 单个 ZIP 条目与整次导入的实际解压字节上限（不信元数据；spec §3.3 附加） */
+    private static final long MAX_ENTRY = 32L << 20;
+    private static final long MAX_UNZIP = 400L << 20;
+
     /** 单次导入的 60s 截止（同一时刻只允许一个导入） */
     private static long deadline;
+    /** 本次导入已解压的实际字节总数（parseEpub 开头清零） */
+    private static long unzipTotal;
     /** 当前导入章的图片落盘目录（sanitize 签名里没有 outDir，spec B §8.2） */
     private static File resDir;
 
@@ -198,7 +219,8 @@ public final class BookParser {
             if (j >= text.length()) break;
         }
         boolean hasHead = !headLine.isEmpty();
-        int limit = hasHead ? MAX_CHAPTER_CHARS : FALLBACK_CHUNK;
+        // §3.5：标题匹配累计 > 2s 已停正则时，余下按 FALLBACK_CHUNK 兜底（不能再用 100k 切「标题章」）
+        int limit = (hasHead && !stopped) ? MAX_CHAPTER_CHARS : FALLBACK_CHUNK;
         StringBuilder html = new StringBuilder();
         ArrayList<int[]> idx = new ArrayList<>();
         ArrayList<JSONObject> chapters = new ArrayList<>();
@@ -359,6 +381,7 @@ public final class BookParser {
 
     private static void parseEpub(File src, File outDir, Progress cb, JSONObject doc) throws ImportException {
         ZipFile zip = null;
+        unzipTotal = 0;
         try {
             zip = new ZipFile(src);
             ZipEntry mt = zip.getEntry("mimetype");
@@ -445,7 +468,11 @@ public final class BookParser {
         }
     }
 
-    /** 压缩炸弹/超大件防护：条目 ≤ 10,000、单条目 ≤ 32MB、总量 ≤ 400MB */
+    /**
+     * 压缩炸弹/超大件防护：条目 ≤ 10,000、单条目 ≤ 32MB、总量 ≤ 400MB。
+     * 这里只做元数据快速检查：getSize() <= 0 视为不可信（不自拒绝、不计入总量），
+     * 真实上限由 readEntry/copyEntry 的实字节计数（account）硬截断。
+     */
     private static void guardZip(ZipFile zip) throws ImportException {
         int count = 0;
         long sum = 0;
@@ -454,9 +481,10 @@ public final class BookParser {
             ZipEntry e = en.nextElement();
             if (++count > 10_000) throw new ImportException("too_large", MSG_EPUB_BIG);
             long s = e.getSize();
-            if (s > (32L << 20)) throw new ImportException("too_large", MSG_EPUB_BIG);
-            if (s > 0) sum += s;
-            if (sum > (400L << 20)) throw new ImportException("too_large", MSG_EPUB_BIG);
+            if (s <= 0) continue; // 伪造/未知尺寸：交给实字节计数
+            if (s > MAX_ENTRY) throw new ImportException("too_large", MSG_EPUB_BIG);
+            sum += s;
+            if (sum > MAX_UNZIP) throw new ImportException("too_large", MSG_EPUB_BIG);
         }
     }
 
@@ -564,7 +592,7 @@ public final class BookParser {
         }
     }
 
-    private static boolean copyCover(ZipFile zip, String opfDir, String href, File outDir) {
+    private static boolean copyCover(ZipFile zip, String opfDir, String href, File outDir) throws ImportException {
         String path = BookStore.normalize(opfDir, href);
         if (path == null) return false;
         try {
@@ -580,6 +608,8 @@ public final class BookParser {
                 return false;
             }
             return dst.isFile();
+        } catch (ImportException e) {
+            throw e;
         } catch (Throwable t) {
             return false;
         }
@@ -602,8 +632,8 @@ public final class BookParser {
 
     /* ---------------- 净化（EPUB 章 → 已净化 HTML + .idx） ---------------- */
 
-    private static String sanitize(String xhtml, String opfDir, String bookId, ZipFile zip,
-            List<JSONObject> imgs, List<int[]> idx, int[] charsOut) {
+    private static String sanitize(String xhtml, String chapterDir, String bookId, ZipFile zip,
+            List<JSONObject> imgs, List<int[]> idx, int[] charsOut) throws ImportException {
         StringBuilder out = new StringBuilder();
         ArrayList<String> stack = new ArrayList<>();
         int src = 0;
@@ -647,7 +677,7 @@ public final class BookParser {
                 }
                 if ("img".equals(name)) {
                     String s = attr(attrs, "src");
-                    String rel = s == null ? null : BookStore.normalize(opfDir, s);
+                    String rel = s == null ? null : BookStore.normalize(chapterDir, s);
                     if (rel == null) continue;
                     ZipEntry ze = entryOf(zip, rel);
                     if (ze == null) continue;
@@ -678,7 +708,10 @@ public final class BookParser {
                     continue;
                 }
                 boolean block = BookStore.isBlock(name);
-                if (block) idx.add(new int[]{src, out.length()});
+                // 同一 src 只留第一条：零文本块（纯 <img> 段）不推进 src，重复条目会让二分跳过整段（S4c C1）
+                if (block && (idx.isEmpty() || idx.get(idx.size() - 1)[0] != src)) {
+                    idx.add(new int[]{src, out.length()});
+                }
                 stack.add(name);
                 out.append('<').append(name);
                 if ("a".equals(name)) {
@@ -709,11 +742,13 @@ public final class BookParser {
             out.append(esc(t));
         }
         while (!stack.isEmpty()) out.append("</").append(stack.remove(stack.size() - 1)).append('>');
-        if (src == 0 && !xhtml.trim().isEmpty()) {
-            // 不良构兜底：去标签 + 转义 + 逐行 <p>（绝不把原文当 HTML 插）
-            out.setLength(0);
+        if (src == 0 && out.length() == 0 && !xhtml.trim().isEmpty()) {
+            // 不良构兜底：只在确实什么都没产出时启用（纯图片章已写出 <img>，这里 out 必为空，不会清掉图片）；
+            // 输入先剥掉 DROP 元素的整段内容，head / title / script 的文本不得漏进正文
+            out.setLength(0); // 条件已保证 out 为空：防御性保留，不清任何已产出的内容
             idx.clear();
-            for (String row : unescape(xhtml.replaceAll("<[^>]*>", "\n")).split("\n")) {
+            String kept = DROP_TAG.matcher(DROP_BLOCK.matcher(xhtml).replaceAll(" ")).replaceAll(" ");
+            for (String row : unescape(kept.replaceAll("<[^>]*>", "\n")).split("\n")) {
                 String t = collapse(row).trim();
                 if (t.isEmpty()) continue;
                 idx.add(new int[]{src, out.length()});
@@ -879,6 +914,32 @@ public final class BookParser {
         if ("quot".equals(ent)) return 34;
         if ("apos".equals(ent)) return 39;
         if ("nbsp".equals(ent)) return 32;
+        // 常见排版实体（用户要「保留排版」：字面量 &mdash; 是可见缺陷），码位全部为 BMP
+        if ("mdash".equals(ent)) return 0x2014;
+        if ("ndash".equals(ent)) return 0x2013;
+        if ("hellip".equals(ent)) return 0x2026;
+        if ("ldquo".equals(ent)) return 0x201C;
+        if ("rdquo".equals(ent)) return 0x201D;
+        if ("lsquo".equals(ent)) return 0x2018;
+        if ("rsquo".equals(ent)) return 0x2019;
+        if ("laquo".equals(ent)) return 0xAB;
+        if ("raquo".equals(ent)) return 0xBB;
+        if ("copy".equals(ent)) return 0xA9;
+        if ("reg".equals(ent)) return 0xAE;
+        if ("trade".equals(ent)) return 0x2122;
+        if ("deg".equals(ent)) return 0xB0;
+        if ("plusmn".equals(ent)) return 0xB1;
+        if ("times".equals(ent)) return 0xD7;
+        if ("divide".equals(ent)) return 0xF7;
+        if ("middot".equals(ent)) return 0xB7;
+        if ("bull".equals(ent)) return 0x2022;
+        if ("dagger".equals(ent)) return 0x2020;
+        if ("euro".equals(ent)) return 0x20AC;
+        if ("pound".equals(ent)) return 0xA3;
+        if ("yen".equals(ent)) return 0xA5;
+        if ("cent".equals(ent)) return 0xA2;
+        if ("sect".equals(ent)) return 0xA7;
+        if ("para".equals(ent)) return 0xB6;
         try {
             if (ent.startsWith("#x") || ent.startsWith("#X")) return Integer.parseInt(ent.substring(2), 16);
             if (ent.startsWith("#")) return Integer.parseInt(ent.substring(1));
@@ -926,16 +987,28 @@ public final class BookParser {
         }
     }
 
-    private static byte[] readEntry(ZipFile zip, ZipEntry e) throws IOException {
+    private static byte[] readEntry(ZipFile zip, ZipEntry e) throws IOException, ImportException {
         InputStream in = zip.getInputStream(e);
         try {
             ByteArrayOutputStream bo = new ByteArrayOutputStream((int) Math.max(64, Math.min(e.getSize(), 1 << 20)));
             byte[] buf = new byte[65536];
-            for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
+            long n = 0;
+            for (int r; (r = in.read(buf)) > 0; ) {
+                bo.write(buf, 0, r);
+                n += r;
+                account(n, r); // 实际字节：单条 32MB / 总量 400MB 硬截断
+            }
             return bo.toByteArray();
         } finally {
             in.close();
         }
+    }
+
+    /** 读到实际字节 n（本条累计）、本次增量 delta：超单条 32MB 或整次导入 400MB → too_large */
+    private static void account(long n, long delta) throws ImportException {
+        if (n > MAX_ENTRY) throw new ImportException("too_large", MSG_EPUB_BIG);
+        unzipTotal += delta;
+        if (unzipTotal > MAX_UNZIP) throw new ImportException("too_large", MSG_EPUB_BIG);
     }
 
     /** ZIP 条目：先精确，再小写表回退 */
@@ -952,14 +1025,19 @@ public final class BookParser {
         return null;
     }
 
-    private static void copyEntry(ZipFile zip, ZipEntry e, File dst) throws IOException {
+    private static void copyEntry(ZipFile zip, ZipEntry e, File dst) throws IOException, ImportException {
         File parent = dst.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("mkdirs");
         InputStream in = zip.getInputStream(e);
         OutputStream out = new FileOutputStream(dst);
         try {
             byte[] buf = new byte[65536];
-            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            long n = 0;
+            for (int r; (r = in.read(buf)) > 0; ) {
+                out.write(buf, 0, r);
+                n += r;
+                account(n, r); // 实际字节：单条 32MB / 总量 400MB 硬截断
+            }
         } finally {
             try { in.close(); } catch (IOException ignored) { }
             out.close();

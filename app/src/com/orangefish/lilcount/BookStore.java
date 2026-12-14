@@ -136,7 +136,8 @@ public final class BookStore {
         if (!"cover".equals(name) && !name.startsWith("res/")) return null;
         if (name.indexOf("..") >= 0 || name.indexOf('\\') >= 0 || name.startsWith("/")) return null;
         try {
-            File f = new File(bookDir, name);
+            // 封面存在 res/cover（BookParser.copyCover），URL 名仍叫 cover（spec §3.10 Q3）
+            File f = new File(bookDir, "cover".equals(name) ? "res/cover" : name);
             String root = bookDir.getCanonicalPath() + File.separator;
             if (!f.getCanonicalPath().startsWith(root)) return null;
             return f.isFile() ? f : null;
@@ -180,15 +181,20 @@ public final class BookStore {
             }
         }
         if (chapterChars < 0) return null;
-        if (offset < 0 || offset >= chapterChars) return emptyChapter();
+        if (offset < 0 || offset >= chapterChars) {
+            // 纯图片章 chars 恒为 0：唯一例外——本章 chars == 0 且 offset == 0 时继续往下读（§3.9）
+            if (chapterChars > 0 || offset != 0) return emptyChapter();
+        }
         File htmlFile = new File(bookDir, href + ".html");
         File idxFile = new File(bookDir, href + ".idx");
         String body = readText(htmlFile);
-        if (body == null) return null;
-        if (readIdx(idxFile) == null) rebuildIdx(idxFile, body); // 旧书退化：只补一次
-        int[] slice = sliceBySrc(idxFile, htmlFile, offset, limit);
-        if (slice == null) return null;
+        if (body == null) return chapterChars == 0 ? emptyChapter() : null; // 真·空章：空对象而不是失败
         int[][] marks = srcMarks(idxFile);
+        if (marks == null) { // 旧书退化：只补一次 .idx
+            rebuildIdx(idxFile, body);
+            marks = srcMarks(idxFile);
+        }
+        int[] slice = slice(body, marks, offset, limit); // 已读的 body/marks 直接复用（不重读整章）
         int start = marks == null ? offset : srcAt(marks, offset);
         int to = slice[1] < 0 ? body.length() : Math.min(slice[1], body.length());
         int from = Math.min(slice[0], to);
@@ -247,13 +253,17 @@ public final class BookStore {
     }
 
     /** cN.idx：每行 "src\thtml"；返回 {start, end} 两个 HTML 下标（end = -1 表示到章尾） */
-    static int[] sliceBySrc(File idxf, File htmlf, int offset, int limit) {
-        String body = readText(htmlf);
+    static int[] sliceBySrc(File idx, File html, int offset, int limit) {
+        String body = readText(html);
         if (body == null) return null;
-        int[][] marks = srcMarks(idxf);
+        return slice(body, srcMarks(idx), offset, limit);
+    }
+
+    /** 同 sliceBySrc，但复用已读的章 HTML 与 .idx（readChapterJson 用它，每块只读一次文件） */
+    private static int[] slice(String body, int[][] marks, int offset, int limit) {
         int from = 0;
+        int at = -1;
         if (marks != null && marks.length > 0) {
-            int at = -1;
             int lo = 0;
             int hi = marks.length - 1;
             while (lo <= hi) {
@@ -268,7 +278,9 @@ public final class BookStore {
             if (at < 0) at = 0;
             from = Math.min(marks[at][1], body.length());
         }
-        int[] w = walk(body, from, limit);
+        // 预算从 offset 计：start..offset 这段本来就属于本次请求，否则向上补块会留永久缺口（S4c C2）
+        int budget = limit + (at < 0 ? 0 : Math.max(0, offset - marks[at][0]));
+        int[] w = walk(body, from, budget);
         return new int[]{from, w[0]};
     }
 
@@ -285,9 +297,10 @@ public final class BookStore {
             try {
                 size = Long.parseLong(meta[1]);
             } catch (Exception ignored) { }
-            // §3.2：SIZE 已知超上限不拷贝、空间不足不开始拷贝（两条都在建 .in / 开流之前）
-            long max = BookParser.precheck(size, name, dir(c));
+            // §3.2：空间检查读的是 books/ 的可用空间，目录不存在时 getUsableSpace() 为 0，
+            // 所以先建 .in/（连带 books/），再判「SIZE 超上限不拷贝 / 空间不足 nospace」
             if (!tmp.getParentFile().isDirectory()) tmp.getParentFile().mkdirs();
+            long max = BookParser.precheck(size, name, dir(c));
             InputStream in = c.getContentResolver().openInputStream(uri);
             if (in == null) throw new IOException("open");
             OutputStream out = new FileOutputStream(tmp);
@@ -374,10 +387,6 @@ public final class BookStore {
         return out.toArray(new int[out.size()][]);
     }
 
-    private static int[][] readIdx(File f) {
-        return f.isFile() ? srcMarks(f) : null;
-    }
-
     private static int srcAt(int[][] marks, int offset) {
         int at = -1;
         int lo = 0;
@@ -394,22 +403,22 @@ public final class BookStore {
         return at < 0 ? 0 : marks[at][0];
     }
 
-    /** .idx 缺失时按块级开标签补一份（旧书只走一次） */
+    /**
+     * .idx 缺失时按块级开标签补一份（旧书只走一次）。
+     * 口径必须与 sanitize 写出的 .idx 一致：同一 src 只留首条（不要求 src > 0），首条非 0 时补 "0\t0"。
+     */
     private static void rebuildIdx(File idxf, String body) {
-        StringBuilder b = new StringBuilder();
+        ArrayList<int[]> marks = new ArrayList<>();
         int src = 0;
-        int last = -1;
-        b.append(0).append('\t').append(0).append('\n');
         int i = 0;
         while (i < body.length()) {
             char ch = body.charAt(i);
             if (ch == '<') {
                 int j = body.indexOf('>', i);
                 if (j < 0) break;
-                String name = tagName(body, i, j);
-                if (isBlockOpen(body, i, j) && i != last && src > 0) {
-                    b.append(src).append('\t').append(i).append('\n');
-                    last = i;
+                if (isBlockOpen(body, i, j)
+                        && (marks.isEmpty() || marks.get(marks.size() - 1)[0] != src)) {
+                    marks.add(new int[]{src, i});
                 }
                 i = j + 1;
             } else {
@@ -417,6 +426,12 @@ public final class BookStore {
                 src += e[1];
                 i = e[0];
             }
+        }
+        StringBuilder b = new StringBuilder();
+        // 与 BookParser.flushChapter 写 .idx 的规则逐字对应（首条补 "0\t0"、每行 "src\thtml"）
+        if (marks.isEmpty() || marks.get(0)[0] != 0) b.append(0).append('\t').append(0).append('\n');
+        for (int k = 0; k < marks.size(); k++) {
+            b.append(marks.get(k)[0]).append('\t').append(marks.get(k)[1]).append('\n');
         }
         try {
             FileOutputStream out = new FileOutputStream(idxf);
@@ -535,7 +550,11 @@ public final class BookStore {
         }
     }
 
+    /** 仅用于核对 §9 的读放大（生产逻辑不读它；测试用反射取） */
+    private static long ioReads;
+
     static String readText(File f) {
+        ioReads++;
         if (!f.isFile()) return null;
         long len = f.length();
         if (len <= 0 || len > (16L << 20)) return null;
