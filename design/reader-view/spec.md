@@ -163,7 +163,7 @@ URL 与正文图片同一虚拟源前缀（单数 `book`），**不拼 `file://`
 点 `#shelfAdd` → `haptic(6)`；`nativeCall("pickBook")` 返回 `"__ASYNC__"` 就进入进行中态：
 `#shelfAdd.disabled = true`、文案改成 `正在导入…`（`#shelfAdd` 的第一个文本节点替换，图标与箭头不动）。
 `window.__bookImported(json)` 回来时 `JSON.parse` 并统一收尾（成功/失败/取消都复原按钮）：
-`ok && doc` → `toast("已加入书架")` + `renderShelf()`；`error === "cancel"` → 静默；其余失败 `message` 非空才 `toast(message)`
+`ok && doc` → `toast("已加入书架")` + `renderShelf()`；`error === "cancelled"` → 静默；其余失败 `message` 非空才 `toast(message)`
 （B 已给中文，C 不把 `error` 映射成文案）。`pickBook` 未返回 `"__ASYNC__"`（桥没起来）→ 不进进行中态 + `toast("选文件没打开，再试一次")`。
 **失败不产生半本书**：只有 `ok:true` 才进书架，因此书架里不存在「读不了的书」这种状态。
 
@@ -195,6 +195,8 @@ URL 与正文图片同一虚拟源前缀（单数 `book`），**不拼 `file://`
   单章常驻 ≤ 72k 源字符，切章整组丢弃。**空响应判定 = `chars <= 0` 且 `text` 为空且 `images` 为空，三者皆空才算空**
   （S4b 裁决：纯图片章 `chars` 恒为 0 但有 `<img>`，不能当空章）；补块遇到空响应立即停（防 B 端 bug 死循环）；
   返回 `null` / `""` / 解析异常 → `.rd-retry`（§6）。
+  这里的 `text` 按**字面**判（`""` 才算空）：只有空标签的章（`<p></p>`）`text` 非空、`chars === 0`、`images` 为空，
+  页面显示空白而不是 `.rd-note`。极罕见，按 nit 保留现状，不为它加「剥标签看可见文本」的逻辑。
   - **块与块必须紧邻（S4b 裁决）**：B 只保证 `start <= offset`（切点落在块级边界上），所以补块拿到的尾部可能与已有块重叠。
     向上补：按源字符把 `text` 裁到「已有首块的 `start`」再插（裁剪口径与 B 的 `walk()/step()` 一致：
     `<…>` 不计数、`&…;` 算 1、代理对算 1，截断点只在标签外）；整块落在首块区间内则丢弃。
@@ -281,7 +283,7 @@ C 只保证 `img` 不溢出容器、正文 token 不被覆盖（B 净化时丢�
 | 行副标题 | `陈小满 · 37%`；未读 `陈小满 · 未读`；无作者 `未知作者` |
 | 行右侧时间 | `今天` / `昨天` / `11月28日`（沿用既有 `dayLabel()` 口径） |
 | 书架读取失败 | `书架读不出来，退出重进试试` |
-| 导入结果 toast | 成功 `已加入书架`；失败显示 B 的 `message` 原文（`error` 只用于识别 `cancel`，不映射文案）；`error="cancel"` 或 `message` 为空不弹；桥未就绪 `选文件没打开，再试一次` |
+| 导入结果 toast | 成功 `已加入书架`；失败显示 B 的 `message` 原文（`error` 只用于识别 `cancelled`，不映射文案）；`error="cancelled"` 或 `message` 为空不弹；桥未就绪 `选文件没打开，再试一次` |
 | 阅读页标题 | 当前章名；章名为空时 `第 3 章`（章序号从 1 起） |
 | 页脚进度 | `第 3 / 12 章 · 37%`；章数未知时不出现（`listBooks` 已过滤无章节书，故恒有值） |
 | 字号 toast | `字号 20` |
@@ -328,7 +330,7 @@ C 只保证 `img` 不溢出容器、正文 token 不被覆盖（B 净化时丢�
 | 情形 | 显示 |
 |---|---|
 | 书架零数据 | 空态块（glyph + 两行字），无 toast、无报错色、无按钮（入口在上面的 `.card-action`） |
-| 选书取消（B 回 `error:"cancel"`） | 什么都不显示，按钮复原 |
+| 选书取消（B 回 `error:"cancelled"`） | 什么都不显示，按钮复原 |
 | 选书失败：非 TXT/EPUB | `toast(message)`（B 已给中文），书架保持不变 |
 | 选书失败：复制/读取失败 | `toast(message)`（B 已给中文），书架保持不变 |
 | 解析失败（损坏 / 加密 / 编码不可识别） | `toast(message)`（B 已给中文），**不落盘**，书架保持不变 |
@@ -361,6 +363,9 @@ C 只保证 `img` 不溢出容器、正文 token 不被覆盖（B 净化时丢�
 - 8c. 同一章连续向下翻 7 块后，`#rdBody` 内 `.rd-seg` 数量 ≤ 6；`scrollTop` 不跳。
 9. 章节 `chars` 为 0 **且** `text` 为空 **且** `images` 为空时 `#rdBody` 出现 `.rd-note`，文案为 `这一章是空的`；
    纯图片章（`chars === 0` 但 `text` 含 `<img>`）必须正常插块，页脚不出现「这一章是空的」。
+   **章尾零文本块必须可达（S4d 裁决）**：B 侧把「切点之后只剩零文本块」并入上一块（见 `reader-parse/spec.md` §3.9），
+   所以「首块 `chars === R.chars` 且正文之后还有图片」时，图片就在首块里，`#rdBody` 必须有该 `<img>`——
+   不能因为「没有下一次补块」而丢图。
 10. `readChapter` 返回 `null`（或 `""` / 解析异常）时 `#rdBody` 出现 `.rd-retry`，点击后重新发起同一段请求（调用次数 +1）。
 11. `readChapter` 返回的 `text` 里 `<blockquote>` 保留左侧 1px `--sep` 竖线、`img` 宽度不超过容器；`<p style="text-indent:2em">` 的内联 `text-indent` 原样生效（C 样式表不声明该属性）。
 12. `img` 的 `src` 以 `https://appassets.local/book/` 开头，页面内不存在 `file://`。
@@ -370,7 +375,7 @@ C 只保证 `img` 不溢出容器、正文 token 不被覆盖（B 净化时丢�
 16. 点目录第 `i+1` 行 → `#rdTitle` 等于该行 `.t1` 去掉 `第 {i} 章 · ` 前缀后的章名、`scrollTop === 0`、`#sheetToc` 无 `.on`。
 17. 滚动停 600ms 后 `localStorage["lilcount.reader"].pos[id].off` 与滚动前的值不同（向下滚则增大）；`localStorage["lilcount.v1"]` 字符串与操作前逐字相同；`lilcount.v1` 内不存在 `books` / `pos` 字段。
 18. 退出阅读页再点同一本书：`#rdBody.scrollTop` 与退出前沿用同一比例（误差 ≤ 1 屏）。
-19. 导入中 `#shelfAdd.disabled === true` 且文本为 `正在导入…`；`__bookImported({"ok":false,"error":"fmt","message":"只支持 TXT 与 EPUB"})` 后按钮复原、`toast` 为该 `message`、书架行数不变。
+19. 导入中 `#shelfAdd.disabled === true` 且文本为 `正在导入…`；`__bookImported({"ok":false,"error":"not_epub","message":"只支持 TXT 与 EPUB"})` 后按钮复原、`toast` 为该 `message`、书架行数不变。
 20. `__bookImported({"ok":true,"doc":…})` 后书架行数 +1、`toast` 为 `已加入书架`；`message` 为空的失败体只复原按钮、不弹 toast。
 21. `index.html` 的十六进制色值数量与改动前相同；`#reader` 作用域内所有声明只引用 `var(--*)` 或既有数值。
 22. 关闭阅读页后 `#rdBody.innerHTML === ""`（当前章内容不进常驻内存）。
