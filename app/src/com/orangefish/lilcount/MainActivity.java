@@ -48,6 +48,12 @@ public class MainActivity extends Activity {
     private boolean pendingLedger = false;
     private UpdateManager updater;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    static final int REQ_PICK_BOOK = 4301;
+    private volatile boolean importing;
+    private long lastProgressAt;
+    private final BookParser.Progress progress = new BookParser.Progress() {
+        public void onProgress(String phase, int pct) { postProgress(phase, pct); }
+    };
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -87,6 +93,39 @@ public class MainActivity extends Activity {
         if (requestCode == UpdateManager.REQ_INSTALL && updater != null) {
             updater.onInstallResult(resultCode);
         }
+        /* 选书回执：拷到 books/.in 后交给后台解析（spec B §8.3） */
+        if (requestCode == REQ_PICK_BOOK) {
+            if (data != null && data.getData() != null) startImport(data.getData());
+            else postImport("{\"ok\":false,\"error\":\"cancelled\"}");
+            return;
+        }
+    }
+
+    private void startImport(final Uri uri) {
+        new Thread(new Runnable() {
+            public void run() { postImport(BookStore.importFrom(MainActivity.this, uri, progress)); }
+        }, "lilcount-book-import").start();
+    }
+
+    private void postImport(final String json) {
+        importing = false;
+        postJs("__bookImported", json);
+    }
+
+    private void postProgress(final String phase, final int pct) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (pct < 100 && now - lastProgressAt < 200) return;
+        lastProgressAt = now;
+        postJs("__bookProgress", "{\"phase\":\"" + phase + "\",\"pct\":" + pct + "}");
+    }
+
+    private void postJs(final String fn, final String json) {
+        mainHandler.post(new Runnable() {
+            public void run() {
+                web.evaluateJavascript("window." + fn + " && window." + fn + "("
+                        + org.json.JSONObject.quote(json) + ")", null);
+            }
+        });
     }
 
     @Override
@@ -127,6 +166,8 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                WebResourceResponse book = BookServer.serve(MainActivity.this, req.getUrl());
+                if (book != null) return book;
                 String path = req.getUrl().getPath();
                 if (path == null || path.isEmpty() || "/".equals(path)) {
                     path = "/index.html";
@@ -361,6 +402,25 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String openInstallPermission() {
             return updater == null ? "__ERR__noupdater" : updater.openPermission();
+        }
+
+        /* ---------------- 阅读器（spec B §8.3：pickBook/listBooks 零参，readChapter 4 参） ---------------- */
+
+        @JavascriptInterface public String pickBook() {
+            if (importing) return "__ERR__busy";
+            importing = true;
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain",
+                            "application/epub+zip", "application/zip", "application/octet-stream"}), REQ_PICK_BOOK);
+            return "__ASYNC__";
+        }
+
+        @JavascriptInterface public String listBooks() { return BookStore.listJson(MainActivity.this); }
+        @JavascriptInterface public String readChapter(String id, String href, int offset, int limit) {
+            return BookStore.readChapterJson(MainActivity.this, id, href, offset, limit);
+        }
+        @JavascriptInterface public String deleteBook(String id) {
+            return BookStore.delete(MainActivity.this, id) ? "ok" : "__ERR__io";
         }
     }
 
