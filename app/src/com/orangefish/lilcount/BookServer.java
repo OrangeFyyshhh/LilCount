@@ -53,8 +53,9 @@ public final class BookServer {
     }
 
     /**
-     * 命中/生成 books/&lt;id&gt;/.t/&lt;md5(name)&gt;-&lt;edge&gt;-o&lt;orientation&gt;；失败或 OOM 回退原文件。
+     * 命中/生成 books/&lt;id&gt;/.t/&lt;md5(name)&gt;-&lt;edge&gt;-o&lt;orientation&gt;-v2；失败或 OOM 回退原文件。
      * 缓存键带 orientation：旧的横躺产物不再命中（spec §3.7）。
+     * 末尾的 -v2 是「生成算法代数」：采样循环改成「只降不补」后像素变了，老产物（750×500）必须作废。
      */
     private static File scaled(File src, int maxEdge) {
         try {
@@ -63,7 +64,7 @@ public final class BookServer {
             if (root == null) return src;
             String rel = src.getAbsolutePath().substring(root.getAbsolutePath().length() + 1);
             int ori = orientation(src);
-            File cache = new File(new File(root, ".t"), md5(rel) + "-" + maxEdge + "-o" + ori);
+            File cache = new File(new File(root, ".t"), md5(rel) + "-" + maxEdge + "-o" + ori + "-v2");
             if (cache.isFile() && cache.length() > 0) return cache;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
@@ -71,8 +72,10 @@ public final class BookServer {
             int longest = Math.max(o.outWidth, o.outHeight);
             if (longest <= 0) return src;
             if (longest <= maxEdge && src.length() <= 512 * 1024) return src;
+            // 取「最大的 2 的幂，使采样后仍 ≥ maxEdge」：剩下的差额交给 createScaledBitmap 精确缩。
+            // 反写成「最小的 2 的幂使采样后 ≤ maxEdge」会缩过头（3000 边 → sample 4 → 750×500，永远不再进缩放分支）。
             int sample = 1;
-            while (longest / sample > maxEdge) sample *= 2;
+            while (longest / (sample * 2) >= maxEdge) sample *= 2;
             BitmapFactory.Options big = new BitmapFactory.Options();
             big.inSampleSize = sample;
             Bitmap bm = BitmapFactory.decodeFile(src.getPath(), big);
@@ -185,6 +188,7 @@ public final class BookServer {
             int e = ifd + 2 + k * 12;
             if (e + 12 > end) break;
             if (u16(b, e, le) == 0x0112) {
+                if (u16(b, e + 2, le) != 3) return 1; // 只认 SHORT；type 换成 LONG/BYTE 时按 SHORT 读会得 0（大端）
                 int v = u16(b, e + 8, le);
                 return v >= 1 && v <= 8 ? v : 1;
             }

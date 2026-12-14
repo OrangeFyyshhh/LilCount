@@ -725,8 +725,13 @@ public final class BookParser {
                     if (alt == null || alt.isEmpty()) alt = "图片";
                     String url = "https://appassets.local/book/" + bookId + "/res/" + rel + "?w=1280";
                     out.append("<img loading=\"lazy\" src=\"").append(escAttr(url))
-                            .append("\" alt=\"").append(escAttr(alt))
-                            .append("\" width=\"").append(wh[0]).append("\" height=\"").append(wh[1]).append("\">");
+                            .append("\" alt=\"").append(escAttr(alt)).append('"');
+                    // 0×0 = 尺寸未知（SVG / WEBP / GIF / 损坏图）：写 width="0" height="0" 后浏览器不会用内在尺寸
+                    // 替换，图永远是 0×0（评审 1.3）。两个都为 0 就不输出这两个属性，交回内在尺寸自适应。
+                    if (wh[0] != 0 || wh[1] != 0) {
+                        out.append(" width=\"").append(wh[0]).append("\" height=\"").append(wh[1]).append('"');
+                    }
+                    out.append('>');
                     try {
                         JSONObject im = new JSONObject();
                         im.put("name", "res/" + rel);
