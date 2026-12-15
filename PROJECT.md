@@ -166,7 +166,10 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   `0 blocker / 1 major / 0 minor / 0 nit` → r4 `0/1/0/1` → r5 `0/1/0/0`，四轮都是同一条
   `spec §3.1`：预热点落在某条手势的 `pointerdown → pointerup` 里。最终收敛成单变量 `heldPtr`（39 增 / 46 删，
   删掉 2s 看门狗与全部时间启发式）。评审文件在 `design/tab-wheel/review-gooey-c-20261204*.md`。
-- 阅读器（TXT / EPUB 解析 + 书架与全屏阅读页，底部第 5 格）：S2 实现 + S4 修复已并入 `main`，**未发版**（版本号未动）。
+- 0.40.0：**阅读器**（TXT / EPUB 解析 + 书架与全屏阅读页，底部第 5 格）首次发版。EPUB 正文图按 `?w=1280` 缩放、
+  竖拍照片按 EXIF 转正（缓存键带代数 `-v2`，旧缓存不命中就重算），封面 `?w=240`。修掉大图采样只降不补（放大后画面糊）、
+  0 尺寸图写坏宽高、章尾图片页读不到、首次导入误报空间不足、EPUB 封面 404、压缩炸弹可绕过上限、导入中退出崩溃。
+  评审轨迹 S3 r1 `2 blocker / 4 major` → r2 `1 blocker` → r3 `approve`；图片缩放那轮 r1 `1 major`（`inSampleSize` 只降不补）→ r2 `approve`。
 
 ## 9. 安装与验证
 
