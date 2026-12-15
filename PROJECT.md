@@ -280,6 +280,11 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
     修法是两处都只补 pointerId 判定、不新增状态变量：`pointerdown` 只在同 id 时早退（不同 id 重建会话），
     两个 host listener 只清自己的 `heldPtr`。评审见 `design/tab-wheel/review-gooey-c-20261205-r6.md`（打回）
     与 `review-gooey-c-20261205-r7.md`（approve），增补 spec `design/tab-wheel/spec-gooey-c-addendum-20261205.md`。
+  - **0.40.0 已出签名包并双发**：`out/LilCount-0.40.0.apk`（296,190 字节，versionCode 42 / versionName 0.40.0），
+    `sha256=606c7d482aeb715ffafd17189bb9c75972170f0489f147cc3ca0bd24a5fc8053`；Gitee `master`（`update.json` +
+    `dl/LilCount-0.40.0.apk`）与 GitHub Release `v0.40.0` 是同一份，两边回下载 sha256 / 大小一致。
+    签名证书与 0.39.1 同一把（`SHA-256 255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28`），可直接覆盖安装；
+    `v0.39` / `v0.39.1` 标签未改写。
   - **0.39.1 已出签名包并双发**：`out/LilCount-0.39.1.apk`（267,518 字节，versionCode 41 / versionName 0.39.1），
     `sha256=f2b5b90c5628271b2e96ccef008a701d22fc13644c53f537cb07a21a89391196`；Gitee `master`（`update.json` +
     `dl/LilCount-0.39.1.apk`）与 GitHub Release `v0.39.1` 是同一份，两边回下载 sha256 一致；`v0.39` 标签未改写。
