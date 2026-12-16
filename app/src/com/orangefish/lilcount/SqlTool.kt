@@ -167,6 +167,9 @@ object SqlTool {
             if (ch == '\'') {
                 if (first) return "只接受单条 SELECT"
                 if (sawSemi) return "多条语句被拒绝（只接受单条 SELECT）"
+                /* SQLite 允许字符串字面量出现在 FROM/JOIN 的表名位置（`FROM 'sqlite_master' ledger`），
+                   别名会让计划层只看到别名，所以表源位置一律拒绝，与 " ` [ 三种引法同口径。 */
+                if (expectSource[depth] || sourceDone[depth]) return "表源只允许裸标识符或 (SELECT …)"
                 first = false
                 var j = i + 1
                 var closed = false

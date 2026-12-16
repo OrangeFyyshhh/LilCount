@@ -152,7 +152,7 @@
   }
   /* 内存 S.ledger 与库保持一致：重复 id 后者胜（保留首次出现位置），与 INSERT OR REPLACE 一致 */
   function importNormalize(list) {
-    var out = [], seen = {};
+    var out = [], seen = Object.create(null);
     for (var i = 0; i < list.length; i++) {
       var r = normRec(list[i], i);
       if (!r) continue;
