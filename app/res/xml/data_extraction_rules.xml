@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+（API 31+）的备份规则（spec-s2-runtime.md §14.2 / split §8 S2-1）。
+  与 backup_rules.xml 同义：只排除 `agent` prefs（BYOK 的 key / baseUrl），
+  账本、书架、阅读进度与其它 prefs 照旧备份。
+  `disableIfNoEncryptionCapabilities="false"`：云端备份不强制设备加密，行为与 0.40 一致。
+-->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="false">
+        <exclude domain="sharedpref" path="agent.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="agent.xml" />
+    </device-transfer>
+</data-extraction-rules>

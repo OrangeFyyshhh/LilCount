@@ -202,11 +202,12 @@ main{flex:1;position:relative}
   justify-content:center;gap:3px;padding:0 0 4px;border:0;background:none;
   color:var(--label3);font:inherit;z-index:1;
   transition:color 90ms var(--spring) 30ms}
-.tab[data-tab="ledger"]{left:0;width:20%}
-.tab[data-tab="stats"]{left:20%;width:20%}
-.tab[data-tab="fund"]{left:40%;width:20%}
-.tab[data-tab="me"]{left:60%;width:20%}
-.tab[data-tab="shelf"]{left:80%;width:20%}
+.tab[data-tab="ledger"]{left:0;width:16.6667%}
+.tab[data-tab="stats"]{left:16.6667%;width:16.6667%}
+.tab[data-tab="fund"]{left:33.3333%;width:16.6667%}
+.tab[data-tab="me"]{left:50%;width:16.6667%}
+.tab[data-tab="shelf"]{left:66.6667%;width:16.6667%}
+.tab[data-tab="agent"]{left:83.3333%;width:16.6667%}
 .tab-ico{display:grid;place-items:center;flex:none}
 .tab-ico svg{width:22px;height:22px}
 .tab-txt{font-size:11px;letter-spacing:.08em;line-height:1;white-space:nowrap}
@@ -382,6 +383,48 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
   letter-spacing:.02em;padding-left:4px}
 .empty-t{font-size:14px;color:var(--label2);margin-bottom:2px}
 .card-action[disabled]{opacity:.46}
+
+/* ── agent 对话页（spec-s2 §1 / §15）：临时 WebView 界面，S3 整页换原生。
+   只复用既有 token 与 .row/.empty/.sheet/.backdrop，不新增色值、圆角、投影。 ── */
+#p-agent{padding-bottom:calc(150px + var(--safe-b))}
+.ag-gauge{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  font-size:10px;color:var(--label3);letter-spacing:.04em;font-variant-numeric:tabular-nums;
+  padding:6px 0;border-bottom:1px solid var(--hairline);margin:0 0 4px;min-height:22px}
+.ag-gauge span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag-msg{padding:11px 0;border-bottom:1px solid var(--hairline)}
+.ag-msg:last-child{border-bottom:0}
+.ag-role{font-size:10px;color:var(--label3);letter-spacing:.08em;margin-bottom:4px}
+.ag-text{font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--label)}
+.ag-msg.me .ag-text{color:var(--label2)}
+.ag-tool{font-size:11px;color:var(--label3);line-height:1.6;margin-top:6px;
+  font-family:ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}
+.ag-snip{border-left:1px solid var(--sep);padding:2px 0 2px 10px;margin:8px 0 0}
+.ag-src{font-size:10px;color:var(--label3);letter-spacing:.04em;margin-bottom:2px}
+.ag-snip p{margin:0;font-size:13px;line-height:1.65;color:var(--label2);word-break:break-word}
+.ag-note{font-size:11px;color:var(--label3);line-height:1.6;margin:10px 0 0;letter-spacing:.02em}
+.ag-note.warn{color:var(--pink)}
+.ag-bar{position:fixed;left:0;right:0;bottom:calc(62px + var(--safe-b));z-index:39;
+  background:var(--bg);border-top:1px solid var(--sep);padding:8px 20px 10px;
+  display:flex;align-items:center;gap:8px}
+.ag-bar input{flex:1;min-width:0;height:40px;border-radius:0;background:var(--bg-elev2);border:0;
+  padding:0 12px;font-size:15px;outline:none;-webkit-appearance:none}
+.ag-bar input::placeholder{color:var(--label3)}
+.ag-bar input:disabled{opacity:.55}
+.ag-send{flex:none;height:40px;padding:0 14px;border:1px solid var(--sep);font-size:13px;color:var(--blue)}
+.ag-send:active{background:var(--bg-elev3)}
+.ag-send[disabled]{opacity:.46}
+.ag-tools{display:flex;gap:14px;align-items:center;margin:12px 0 0;font-size:11px;color:var(--label3)}
+.ag-tools button{color:var(--label3);font-size:11px;letter-spacing:.04em}
+.ag-tools button:active{color:var(--label)}
+.ag-diff{font-family:ui-monospace,monospace;font-size:13px;line-height:1.7;white-space:pre-wrap;
+  word-break:break-word;background:var(--bg-elev2);padding:12px 14px;margin:0 0 12px;color:var(--label2)}
+.ag-btns{display:flex;flex-direction:column;gap:10px;margin-top:4px}
+.ag-btns .btn{margin:0}
+.ag-who{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;
+  border-bottom:1px solid var(--sep)}
+.ag-who .t1{font-size:14px}
+.ag-who .t2{font-size:10px;color:var(--label3);margin-top:3px;word-break:break-all}
+.ag-who .pick{flex:none;font-size:11px;color:var(--blue)}
 /* ── 阅读页（reader-view spec §2.2 / §5）：全屏层 z-index 45，样式全部收在 #reader 里 ──
    45 = 压住 .tabbar(40)、被 .backdrop(50)/.sheet(51)/.toast(70) 压住 */
 #reader{position:fixed;inset:0;z-index:45;display:none;flex-direction:column;background:var(--bg);--rd-fs:18px;
@@ -608,7 +651,26 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
       </div>
       <p class="hint" id="shelfHint" hidden>支持 TXT 与 EPUB。文件只留在这台手机上。</p>
     </section>
+
+    <section class="page" id="p-agent">
+      <div class="large-title">对话</div>
+      <div class="ag-gauge" id="agGauge"><span id="agGaugeL">还没有这一轮的用量</span><span id="agGaugeR"></span></div>
+      <div id="agFeed"></div>
+      <div class="ag-tools">
+        <button type="button" id="agSettingsBtn">设置</button>
+        <button type="button" id="agClearBtn">清屏</button>
+        <span id="agHint"></span>
+      </div>
+      <p class="ag-note" id="agNote"></p>
+    </section>
   </main>
+
+  <div class="ag-bar" id="agBar" hidden>
+    <input id="agInput" type="text" autocomplete="off" autocorrect="off" spellcheck="false"
+      enterkeyhint="send" placeholder="说点什么">
+    <button class="ag-send" type="button" id="agSend">发送</button>
+    <button class="ag-send" type="button" id="agStop" hidden>停</button>
+  </div>
 
   <nav class="tabbar" id="tabbar">
     <div class="wheel" id="tabWheel" role="tablist" aria-label="主导航" tabindex="0" data-active="ledger">
@@ -642,6 +704,12 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h4v15H5z"/><path d="M10.5 4.5h3.5v15h-3.5z"/><path d="M16 5.2l3.4.9-3 14.1-3.4-.9z"/></svg>
         </span>
         <span class="tab-txt">书架</span>
+      </button>
+      <button class="tab" data-tab="agent" type="button" role="tab" aria-label="对话" aria-selected="false" aria-current="false">
+        <span class="tab-ico">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5h15v9.5h-8.5L7 20v-4H4.5z"/><path d="M8.5 10h7M8.5 12.8h4"/></svg>
+        </span>
+        <span class="tab-txt">对话</span>
       </button>
     </div>
   </nav>
@@ -779,6 +847,53 @@ html[data-scheme="dark"] .field input[type=date]{color-scheme:dark}
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- agent 确认卡（spec-s2 §10）：一次一卡，底部弹层，主按钮文案由原生给 -->
+<div class="sheet" id="sheetCard">
+  <div class="grabber"></div>
+  <h2 id="cardTitle">记这笔？</h2>
+  <p class="sub" id="cardSub"></p>
+  <div class="ag-diff" id="cardDiff"></div>
+  <div class="ag-btns" id="cardBtns"></div>
+</div>
+
+<!-- agent 设置（spec-s2 §13 / §14）：key 只显示后 4 位，不回填明文 -->
+<div class="sheet" id="sheetAgent">
+  <div class="grabber"></div>
+  <h2>对话设置</h2>
+  <p class="sub" id="agSetSub">key 只存这台手机，不进备份、不进导出</p>
+  <div id="agWhoList"></div>
+  <div class="field"><label>模型名</label>
+    <input id="agModel" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="例如 gpt-4o-mini"></div>
+  <div class="field"><label>API key</label>
+    <input id="agKey" type="password" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="sk-…"></div>
+  <div class="field"><label>等待回答的时限</label>
+    <input id="agTimeout" type="text" inputmode="numeric" placeholder="60">
+    <p class="hint" style="margin-top:6px">10–300 秒，超时只显示本地结果</p></div>
+  <div class="field"><label>上下文窗口（token）</label>
+    <input id="agWindow" type="text" inputmode="numeric" placeholder="128000"></div>
+  <ul class="list">
+    <li class="row" id="agRowVector"><div class="txt"><div class="t1">书库按意思检索</div>
+      <div class="t2">需要另配 embedding 端点</div></div><div class="switch" id="agSwVector"></div></li>
+    <li class="row" id="agRowLan"><div class="txt"><div class="t1">允许局域网 HTTP</div>
+      <div class="t2">只对本机与内网地址放行明文</div></div><div class="switch" id="agSwLan"></div></li>
+    <li class="row" id="agRowProactive"><div class="txt"><div class="t1">主动指正</div>
+      <div class="t2">记账后本地规则提醒，不调模型</div></div><div class="switch" id="agSwProactive"></div></li>
+  </ul>
+  <p class="ag-note" id="agKeyState"></p>
+  <button class="btn btn-primary" id="agSetSave" style="margin-top:12px">保存</button>
+  <button class="btn btn-secondary" id="agSetClose" style="margin-top:10px">关闭</button>
+</div>
+
+<!-- 首次外发告知（spec-s2 §14.3）：不阻断输入 -->
+<div class="sheet" id="sheetConsent">
+  <div class="grabber"></div>
+  <h2>对话会把数据发给模型厂商</h2>
+  <p class="sub">账单、书片段与你输入的内容会发给你在设置里选的模型厂商做分析。</p>
+  <p class="hint" style="margin:0 0 14px">key 只存这台手机，不进备份、不进导出。不想发可以不开这个页面。</p>
+  <button class="btn btn-primary" id="agConsentOk">知道了</button>
+  <button class="btn btn-secondary" id="agConsentSet" style="margin-top:10px">去设置</button>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  spec-s2-runtime.md §14.2（`Q15` 保守解，split §8 S2-1）：
+  保留 allowBackup="true"（账本备份照旧），只把 `agent` 这个 SharedPreferences 排除出系统备份——
+  BYOK 的 key / baseUrl 存在那里，不能被系统备份带走。
+  账本（SQLite `lilcount.db`）、书架、阅读进度、其它 prefs 都不动。
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="agent.xml" />
+</full-backup-content>
