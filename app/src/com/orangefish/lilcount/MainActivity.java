@@ -29,6 +29,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.orangefish.lilcount.agent.AgentSink;
+import com.orangefish.lilcount.agent.AgentWiring;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -52,6 +55,7 @@ public class MainActivity extends Activity {
     private boolean pendingLedger = false;
     private UpdateManager updater;
     private DataStore dataStore;
+    private AgentWiring agent;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     static final int REQ_PICK_BOOK = 4301;
     private volatile boolean importing;
@@ -114,6 +118,17 @@ public class MainActivity extends Activity {
     private void postImport(final String json) {
         importing = false;
         postJs("__bookImported", json);
+        /* spec-s2 §7.1：导入完成后静默入队建索引（单线程串行，不阻塞阅读与对话） */
+        if (agent != null) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                if (o.optBoolean("ok")) {
+                    String id = o.optJSONObject("doc") == null ? "" : o.optJSONObject("doc").optString("id", "");
+                    if (!id.isEmpty()) agent.enqueueBook(id);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void postProgress(final String phase, final int pct) {
@@ -200,6 +215,15 @@ public class MainActivity extends Activity {
         });
         setContentView(web);
         updater = new UpdateManager(this, web);
+        /* S2 agent 运行时（spec-s2 §2）：构造点在 AgentWiring，桥只做一行转发。
+           数据面经 DataStore.agentHost() 复用同一条写连接，这里不建第二套。 */
+        agent = new AgentWiring(this, dataStore, new AgentSink() {
+            public void delta(String json) { postJs("__agentDelta", json); }
+            public void done(String json) { postJs("__agentDone", json); }
+            public void confirm(String json) { postJs("__agentConfirm", json); }
+            public void degraded(String json) { postJs("__agentDegraded", json); }
+        });
+        agent.onColdStart();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
     }
@@ -429,6 +453,93 @@ public class MainActivity extends Activity {
             return BookStore.delete(MainActivity.this, id) ? "ok" : "__ERR__io";
         }
 
+        /* ---------------- S2 agent 桥（spec-s2 §2 表，语义固定） ---------------- */
+
+        /** 用户输入：立即返回 {"runId":…}；已有 run 时 ERROR E_BUSY。 */
+        @JavascriptInterface
+        public String agentSend(String text) {
+            return agent == null ? "ERROR E_DENY: 运行时未就绪\nhint: 重启 App 再试"
+                    : agent.send(text == null ? "" : text);
+        }
+
+        /** 取消当前流：已出文本保留。 */
+        @JavascriptInterface
+        public String agentCancel(String runId) {
+            return agent == null ? "ok" : agent.cancel(runId == null ? "" : runId);
+        }
+
+        /** 确认卡结果：buttonId ∈ cancel/keep/accept；返回里的 mirror 由网页写回 lilcount.v1。 */
+        @JavascriptInterface
+        public String agentConfirmResult(String cardId, String buttonId) {
+            return agent == null ? "ERROR E_DENY: 运行时未就绪"
+                    : agent.confirm(cardId == null ? "" : cardId, buttonId == null ? "cancel" : buttonId);
+        }
+
+        /** 设置面（只给 key 的后 4 位，不回填明文）。 */
+        @JavascriptInterface
+        public String agentSettings() {
+            return agent == null ? "{}" : agent.settings();
+        }
+
+        /** 保存设置；返回 {"ok":true,"mirror":"<lilcount.v1 原文>"}。 */
+        @JavascriptInterface
+        public String agentSettingsSave(String json) {
+            return agent == null ? "ERROR E_DENY: 运行时未就绪"
+                    : agent.saveSettings(json == null ? "{}" : json);
+        }
+
+        /** 进 agent tab：记忆衰减一次 + 补推内存里已有的确认卡（spec §8.3 / §10）。 */
+        @JavascriptInterface
+        public String agentTabOpen() {
+            if (agent != null) agent.onTabOpen();
+            return "ok";
+        }
+
+        /** 网页重载后从 agent_msg 恢复对话（spec §15）。 */
+        @JavascriptInterface
+        public String agentHistory(String limit) {
+            int n = 40;
+            try { n = Integer.parseInt(limit); } catch (Throwable ignored) {}
+            return agent == null ? "{\"messages\":[]}" : agent.history(n);
+        }
+
+        /** 首次外发告知（spec §14.3）：未设置过 consent 时网页弹一次。 */
+        @JavascriptInterface
+        public String agentConsent() {
+            return agent == null ? "ok" : agent.consent();
+        }
+
+        /** 书籍索引入队（spec §7.1：导入完成后静默建索引）。 */
+        @JavascriptInterface
+        public String agentEnqueueBook(String bookId) {
+            if (agent != null) agent.enqueueBook(bookId == null ? "" : bookId);
+            return "ok";
+        }
+
+        @JavascriptInterface
+        public String agentIndexStatus() {
+            return agent == null ? "{\"books\":[]}" : agent.indexStatus();
+        }
+
+        /** 删书确认卡（split §8 S2-2）：返回 {"card":"<cardId>"} 或 ERROR。 */
+        @JavascriptInterface
+        public String agentBookDeleteCard(String bookId, String title) {
+            return agent == null ? "ERROR E_DENY: 运行时未就绪"
+                    : agent.bookDeleteCard(bookId == null ? "" : bookId, title == null ? "" : title);
+        }
+
+        /** 主动指正角标文本（spec §12）：无内容返回空串。 */
+        @JavascriptInterface
+        public String agentBadge() {
+            return agent == null ? "" : agent.proactiveBadge();
+        }
+
+        /** S1 遗留 2 取「经桥读快照」：导出前拿库里的真值，镜像落后时不再导旧数据（spec-s1 §3.5）。 */
+        @JavascriptInterface
+        public String dataSnapshot() {
+            return dataStore == null ? "" : dataStore.snapshot();
+        }
+
         /* ---------------- S1 数据层桥（spec-s1-data §1，0/1 参、全返回字符串） ---------------- */
 
         @JavascriptInterface
@@ -539,6 +650,7 @@ public class MainActivity extends Activity {
             updater.detach();
             updater = null;
         }
+        agent = null;
         if (dataStore != null) {
             dataStore.shutdown();   // 停 worker 关库；文件保留，下次启动重开
             dataStore = null;

@@ -342,7 +342,12 @@
   }
   window.addEventListener("popstate", function () {
     closeSheets();
+    var wasCard = AG.cardShown;
     sheetOpen = false;
+    AG.cardShown = false;
+    /* 返回键关掉一张卡 = 取消它（spec §10「卡不自动消失」但返回键要能退出） */
+    if (wasCard && AG.card) { agResolve(AG.card.cardId, "cancel"); return; }
+    agNextCard();   /* 排队的确认卡：别的弹层关掉后接着弹 */
   });
   $("backdrop").addEventListener("click", dismiss);
 
@@ -350,8 +355,8 @@
      交互契约完全继承原轮盘（拖动阈值 6px / 纵向交还 / 90ms 限流 / per-call silent /
      pointercancel 不提交 / 返回键抢拖动）；形态换成「四等分格子 + 一枚墨胶囊」。
      胶囊由 place() 只写 width + translate3d；四项位置固定在 CSS，不再写 transform。 */
-  var TAB_ORDER = ["ledger", "stats", "fund", "me", "shelf"];
-  var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me"), shelf: $("p-shelf") };
+  var TAB_ORDER = ["ledger", "stats", "fund", "me", "shelf", "agent"];
+  var pages = { ledger: $("p-ledger"), stats: $("p-stats"), fund: $("p-fund"), me: $("p-me"), shelf: $("p-shelf"), agent: $("p-agent") };
   var currentTab = "ledger";
   var wheel = null;   /* mountTabWheel() 返回的控制器；结构缺失时为 null */
 
@@ -372,6 +377,7 @@
   function applyTab(name) {
     if (name === currentTab) return false;
     if (currentTab === "stats" && name !== "stats") resetTrendScrub();   /* 离开统计页：清掉选中 */
+    if (currentTab === "agent") agLeave();   /* 离开对话页：收输入栏，不留悬空层 */
     currentTab = name;
     paintTabState(name);
     haptic(6);
@@ -379,6 +385,7 @@
     if (name === "stats") renderStats();
     if (name === "fund") renderFundPage();
     if (name === "shelf") renderShelf();
+    if (name === "agent") agEnter();
     return true;
   }
   /* 外部入口（返回键 / 快捷方式 / 代码）：先收掉进行中的拖动，再渲染 + 同步胶囊位置 */
@@ -1407,10 +1414,16 @@
   });
   $("recDelete").addEventListener("click", function () {
     if (!currentRec) return;
-    S.ledger = S.ledger.filter(function (x) { return x.id !== currentRec.id; });
-    save({ op: "ledger.delete", id: currentRec.id });
-    audio.thud(); haptic(14);
-    dismiss(); renderLedger(); toast("已删除");
+    /* spec-s2 §10：删除类无例外都要确认卡（split §8 S2-2「只加确认、不改视觉」） */
+    var r = currentRec;
+    var line = "− " + dayKey(r.ts) + " · " + catOf(r.cat).name + " · " +
+      (isIncome(r) || isSave(r) ? "+" : "-") + "¥" + money(r.amount);
+    agConfirmLocal("删掉这笔？", line + "\n删了就找不回来", "删除", function () {
+      S.ledger = S.ledger.filter(function (x) { return x.id !== r.id; });
+      save({ op: "ledger.delete", id: r.id });
+      audio.thud(); haptic(14);
+      renderLedger(); toast("已删除");
+    });
   });
 
   /* ---------------- 外观 ---------------- */
@@ -1488,14 +1501,20 @@
   $("rowExport").addEventListener("click", function () {
     $("dataTitle").textContent = "导出备份";
     $("dataSub").textContent = "复制下面的文字存好，换手机时粘回来。";
-    /* S1（§3.5）：{ledger,portfolio,prefs}；ledger 按 ts ASC, id ASC，amount 为元 */
-    var exLedger = S.ledger.slice().sort(function (a, b) {
+    /* S1 §3.5：{ledger,portfolio,prefs}；ledger 按 ts ASC, id ASC，amount 为元。
+       S1 遗留 2（经桥读快照）：镜像可能落后于库，优先用 dataSnapshot() 的真值。 */
+    var snap = null;
+    var raw = nativeCall("dataSnapshot");
+    if (raw) { try { snap = JSON.parse(String(raw)); } catch (e) { snap = null; } }
+    var exLedger = (snap && Array.isArray(snap.ledger) ? snap.ledger : S.ledger).slice().sort(function (a, b) {
       return (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     }).map(function (r) {
       return { id: r.id, ts: r.ts, amount: r.amount, kind: r.kind, cat: r.cat, note: r.note };
     });
     $("dataArea").value = JSON.stringify({
-      ledger: exLedger, portfolio: S.portfolio, prefs: S.prefs
+      ledger: exLedger,
+      portfolio: (snap && Array.isArray(snap.portfolio)) ? snap.portfolio : S.portfolio,
+      prefs: (snap && snap.prefs) ? snap.prefs : S.prefs
     }, null, 1);
     $("dataArea").readOnly = true;
     $("dataAction").textContent = "复制";
@@ -2697,6 +2716,428 @@
     haptic(6);
   });
 
+  /* ---------------- agent 对话页（spec-s2 §1 / §2 / §10 / §11 / §13 / §14 / §15）
+     S2 阶段跑在 WebView 里，S3 整页换原生 View：这里只求正确、不求好看。
+     桥面（MainActivity.Bridge）：agentSend / agentCancel / agentConfirmResult / agentSettings /
+     agentSettingsSave / agentTabOpen / agentConsent / agentBookDeleteCard；原生回推四个
+     __agentDelta / __agentDone / __agentConfirm / __agentDegraded。
+     确认卡接受后返回的 mirror 必须写回 localStorage["lilcount.v1"]（W2 接缝提醒）。 */
+  var AG = {
+    runId: null, busy: false, card: null, cardShown: false, cards: [], providers: [], active: "chat",
+    configured: false, keyInvalid: false, timeoutMs: 60, ctxWindow: 128000,
+    vector: false, lan: false, proactive: true, model: "", entered: false, sawText: false
+  };
+
+  function agSet(html) { $("agFeed").innerHTML = html; }
+  function agFeedPush(html) {
+    var box = $("agFeed");
+    var empty = box.querySelector(".empty");
+    if (empty) box.innerHTML = "";   /* 第一条消息到了：撤空态 */
+    var el = document.createElement("div");
+    el.innerHTML = html;
+    while (el.firstChild) box.appendChild(el.firstChild);
+    agScroll();
+    return box.lastElementChild;
+  }
+  function agScroll() {
+    try { window.scrollTo(0, document.body.scrollHeight); } catch (e) {}
+  }
+  function agEmpty() {
+    agSet('<div class="empty"><div class="glyph">' + I.search + '</div>' +
+      '<div class="empty-t">还没有对话</div><div>问账本、问书里怎么说都行</div></div>');
+  }
+  function agMsgHtml(role, text) {
+    var me = role === "user";
+    return '<div class="ag-msg' + (me ? ' me' : '') + '"><div class="ag-role">' +
+      (me ? "你" : "它") + '</div><div class="ag-text">' + esc(text) + '</div></div>';
+  }
+
+  /* 仪表细条（spec §5.3）：模型与用户看同一份数字，不显示金额 / 成本 */
+  function agGauge(u) {
+    if (!u) return;
+    /* 与 spec §5.3 例子一致：12.4k / 128k（整千不带小数） */
+    function k(n) {
+      if (n < 1000) return String(n);
+      var v = n / 1000;
+      return (v === Math.round(v) ? String(Math.round(v)) : v.toFixed(1)) + "k";
+    }
+    var left = "ctx " + k(u.ctx || 0) + "/" + k(AG.ctxWindow);
+    var right = "in " + k(u.in || 0) + " out " + k(u.out || 0);
+    if (u.ms) right += " · " + (u.ms / 1000).toFixed(1) + "s";
+    if (u.tools && u.tools.length) right += " · tools " + u.tools.length;
+    $("agGaugeL").textContent = left;
+    $("agGaugeR").textContent = right;
+  }
+
+  /* 输入区状态（spec §15「未配 key：输入框禁用，一行引导」） */
+  function agPaint() {
+    var input = $("agInput"), send = $("agSend"), stop = $("agStop");
+    if (!input) return;
+    var ok = AG.configured && !AG.busy;
+    input.disabled = !AG.configured;
+    send.disabled = !ok;
+    stop.hidden = !AG.busy;
+    send.hidden = AG.busy;
+    var hint = $("agHint");
+    if (!AG.configured) hint.textContent = "先在设置里填模型 key";
+    else if (AG.busy) hint.textContent = "正在回答";
+    else hint.textContent = AG.keyInvalid ? "key 失效了" : "";
+    var note = $("agNote");
+    if (AG.keyInvalid) { note.textContent = "模型 key 失效，去设置里换一个"; note.className = "ag-note warn"; }
+    else { note.textContent = ""; note.className = "ag-note"; }
+  }
+
+  /* 进入 tab：跑一次记忆衰减、补推内存里的卡、首次弹外发告知（spec §8.3 / §10 / §14.3） */
+  function agEnter() {
+    $("agBar").hidden = false;
+    nativeCall("agentTabOpen");
+    agLoadSettings();
+    if (!AG.entered) {
+      AG.entered = true;
+      agRestore();   /* 重载后从 agent_msg 恢复对话（spec §15） */
+      var raw = nativeCall("agentSettings");
+      var consent = false;
+      try { consent = !!(raw && JSON.parse(String(raw)).consent); } catch (e) {}
+      if (!consent) openSheet("sheetConsent");
+    }
+    agPaint();
+  }
+
+  /* 网页重载后从会话表回填消息（只读，不重发请求） */
+  function agRestore() {
+    var raw = nativeCall("agentHistory", "40");
+    var list = null;
+    try { list = JSON.parse(String(raw)).messages; } catch (e) { list = null; }
+    if (!Array.isArray(list) || !list.length) { agEmpty(); return; }
+    var h = "";
+    list.forEach(function (m) {
+      if (!m || !m.content) return;
+      if (m.role !== "user" && m.role !== "assistant") return;
+      h += agMsgHtml(m.role, m.content);
+    });
+    if (!h) { agEmpty(); return; }
+    agSet(h);
+  }
+
+  function agLeave() { $("agBar").hidden = true; }
+
+  function agLoadSettings() {
+    var raw = nativeCall("agentSettings");
+    if (raw == null || String(raw).indexOf("ERROR") === 0) return;
+    var o = null;
+    try { o = JSON.parse(String(raw)); } catch (e) { return; }
+    if (!o) return;
+    AG.providers = Array.isArray(o.providers) ? o.providers : [];
+    AG.active = o.active || "chat";
+    AG.configured = !!o.configured;
+    AG.keyInvalid = !!o.keyInvalid;
+    AG.timeoutMs = o.timeoutMs || 60;
+    AG.ctxWindow = o.ctxWindow || 128000;
+    AG.vector = !!o.vector;
+    AG.lan = !!o.allowLan;
+    AG.proactive = o.proactive !== false;
+    AG.model = o.model || "";
+    agPaintSettings();
+    agPaint();   /* 设置改完立即刷输入区状态（否则要先离开再进 tab 才生效） */
+  }
+
+  /* 设置弹层：key 只显示后 4 位，不回填明文（spec §14.1） */
+  function agPaintSettings() {
+    var box = $("agWhoList");
+    if (!box) return;
+    var h = "";
+    AG.providers.forEach(function (p) {
+      var on = p.id === AG.active;
+      h += '<div class="ag-who"><div class="txt"><div class="t1">' + esc(agProtoName(p.id)) + '</div>' +
+        '<div class="t2">' + esc(p.baseUrl || "") + (p.hasKey ? " · sk-****" + esc(p.tail) : " · 未填 key") + '</div></div>' +
+        '<button type="button" class="pick" data-proto="' + esc(p.id) + '">' + (on ? "当前" : "用这个") + '</button></div>';
+    });
+    box.innerHTML = h;
+    $("agModel").value = AG.model;
+    $("agKey").value = "";
+    $("agKey").placeholder = AG.providers.length ? "留空 = 不改" : "sk-…";
+    $("agTimeout").value = String(Math.round(AG.timeoutMs / 1000));
+    $("agWindow").value = String(AG.ctxWindow);
+    $("agSwVector").classList.toggle("on", AG.vector);
+    $("agSwLan").classList.toggle("on", AG.lan);
+    $("agSwProactive").classList.toggle("on", AG.proactive);
+    $("agKeyState").textContent = AG.keyInvalid ? "上次发送被判 key 失效" : "";
+    $("agKeyState").className = AG.keyInvalid ? "ag-note warn" : "ag-note";
+  }
+  function agProtoName(id) {
+    if (id === "responses") return "OpenAI Responses";
+    if (id === "anthropic") return "Anthropic Messages";
+    return "OpenAI Chat Completions";
+  }
+
+  function agSettingsSave() {
+    var secs = parseInt($("agTimeout").value, 10);
+    if (!isFinite(secs) || secs <= 0) secs = 60;
+    secs = Math.min(300, Math.max(10, secs));
+    var win = parseInt($("agWindow").value, 10);
+    if (!isFinite(win) || win <= 0) win = 128000;
+    var payload = {
+      provider: AG.active, model: $("agModel").value || "",
+      timeoutMs: secs * 1000, ctxWindow: win,
+      vector: AG.vector, allowLan: AG.lan, proactive: AG.proactive
+    };
+    var k = $("agKey").value || "";
+    if (k) payload.key = k;
+    var raw = nativeCall("agentSettingsSave", JSON.stringify(payload));
+    if (raw == null || String(raw).indexOf("ERROR") === 0) { toast("设置没保存上"); return; }
+    try {
+      var o = JSON.parse(String(raw));
+      /* 设置也动了 pref 表：镜像按返回的原文对齐（与账本卡同一口径） */
+      if (o && o.mirror) agMirror(o.mirror);
+    } catch (e) {}
+    AG.keyInvalid = false;
+    agLoadSettings();
+    haptic(6); toast("已保存");
+  }
+
+  /* 镜像写回（S1 §3.3 / W2 接缝）：数据库是真值，lilcount.v1 只是镜像 */
+  function agMirror(mirror) {
+    if (typeof mirror !== "string" || !mirror) return;
+    try {
+      localStorage.setItem(KEY, mirror);
+      var p = JSON.parse(mirror);
+      S.ledger = Array.isArray(p.ledger) ? p.ledger : S.ledger;
+      S.portfolio = Array.isArray(p.portfolio) ? p.portfolio : S.portfolio;
+      S.prefs = Object.assign({ sound: true, haptic: true }, p.prefs || {});
+      dataDirty = false;
+    } catch (e) {}
+  }
+
+  /* 确认卡（spec §10）：一次一卡；无超时；进程死亡即丢 */
+  function agShowCard(card) {
+    if (!card || !card.cardId) return;
+    AG.cards.push(card);
+    agNextCard();
+  }
+  /* 一次一卡（spec §10）：别的弹层开着就先收掉它，再在同一层历史记录上弹卡 */
+  function agNextCard() {
+    if (AG.cardShown) return;
+    if (!AG.card) {
+      AG.card = AG.cards.shift();
+      if (!AG.card) return;
+      agRenderCard(AG.card);
+    }
+    if (sheetOpen && !$("sheetCard").classList.contains("on")) {
+      closeSheets();
+      sheetOpen = false;
+    }
+    openSheet("sheetCard");
+    AG.cardShown = true;
+  }
+  function agRenderCard(c) {
+    $("cardTitle").textContent = c.title || "确认一下";
+    var sub = [];
+    if (c.reason) sub.push(c.reason);
+    if (c.source) sub.push(c.source);
+    $("cardSub").textContent = sub.join(" · ");
+    $("cardDiff").textContent = c.diff || "";
+    var box = $("cardBtns");
+    box.innerHTML = "";
+    (c.buttons || []).forEach(function (b) {
+      var el = document.createElement("button");
+      el.type = "button";
+      el.className = "btn " + (b.style === "primary" ? "btn-primary" : "btn-secondary");
+      el.textContent = b.label || b.id;
+      el.addEventListener("click", function () { agResolve(c.cardId, b.id); });
+      box.appendChild(el);
+    });
+  }
+  function agResolve(cardId, button) {
+    var card = AG.card;
+    AG.card = null;
+    AG.cardShown = false;
+    /* 本地卡（人工删除等）：不走原生，只在本页结算 */
+    if (card && card.local) {
+      dismiss();
+      if (button === "accept" && typeof card.local === "function") card.local();
+      setTimeout(agNextCard, 260);
+      return;
+    }
+    var raw = null;
+    try {
+      var host = window.Native;
+      if (host && typeof host.agentConfirmResult === "function") {
+        raw = host.agentConfirmResult(cardId, button);
+      }
+    } catch (e) { raw = null; }
+    dismiss();
+    if (raw == null) { toast("处理失败，再试一次"); setTimeout(agNextCard, 260); return; }
+    var s = String(raw);
+    if (s.indexOf("ERROR") === 0) { toast("处理失败，再试一次"); setTimeout(agNextCard, 260); return; }
+    var o = null;
+    try { o = JSON.parse(s); } catch (e) { o = null; }
+    if (o && o.mirror) agMirror(o.mirror);
+    if (button === "cancel") toast("已取消");
+    else if (o && o.kind === "ledger") { toast("已记下"); renderLedger(); renderStats(); pushWidget(); }
+    else if (o && o.kind === "memory") toast(button === "keep" ? "先放着" : "记住了");
+    else if (o && o.kind === "proposal") toast("方案已更新");
+    else if (o && o.kind === "book_delete") agBookDeleteDone(o);
+    setTimeout(agNextCard, 260);
+  }
+  function agBookDeleteDone(o) {
+    if (!o || !o.book) return;
+    if (nativeCall("deleteBook", o.book) === "ok") { toast("已删除"); renderShelf(); }
+    else toast("删不掉，再试一次");
+  }
+
+  /* 人工删除也要一张卡（spec §10「删除类无例外」/ split §8 S2-2「只加确认、不改视觉」） */
+  function agConfirmLocal(title, diff, acceptLabel, onAccept) {
+    agShowCard({
+      cardId: "local-" + Date.now(), kind: "local", title: title, diff: diff,
+      buttons: [{ id: "cancel", label: "取消", style: "secondary" },
+        { id: "accept", label: acceptLabel, style: "primary" }], local: onAccept
+    });
+  }
+
+  /* ---------------- 原生 → JS 的四个回推 ---------------- */
+  window.__agentDelta = function (json) {
+    var o = null;
+    try { o = JSON.parse(String(json)); } catch (e) { return; }
+    if (!o || (AG.runId && o.runId && o.runId !== AG.runId)) return;
+    if (o.kind === "text") {
+      if (!o.text) return;
+      var last = $("agFeed").lastElementChild;
+      if (!last || !last.classList.contains("ag-live")) {
+        last = agFeedPush('<div class="ag-msg ag-live"><div class="ag-role">它</div><div class="ag-text"></div></div>');
+        AG.sawText = true;
+      }
+      if (!last) return;
+      var t = last.querySelector(".ag-text");
+      if (t) t.textContent += o.text;
+      agScroll();
+    } else if (o.kind === "tool") {
+      agFeedPush('<div class="ag-msg"><div class="ag-role">工具</div><div class="ag-tool">' +
+        esc((o.tool || "run") + " · " + (o.text || "")) + '</div></div>');
+    } else if (o.kind === "usage" && o.note) {
+      agFeedPush('<p class="ag-note">' + esc(o.note) + '</p>');
+    }
+  };
+
+  window.__agentDone = function (json) {
+    var o = null;
+    try { o = JSON.parse(String(json)); } catch (e) { return; }
+    if (!o) return;
+    AG.busy = false;
+    if (AG.runId && o.runId && o.runId !== AG.runId) { agPaint(); return; }
+    AG.runId = null;
+    var live = $("agFeed").querySelector(".ag-live");
+    if (live) live.classList.remove("ag-live");
+    /* 降级 / 超时不是模型轮，没有真实用量：不刷仪表（spec §5.3 只针对每一轮回答） */
+    if (o.stop !== "degraded" && o.stop !== "timeout") agGauge(o.usage);
+    if (o.error && o.stop !== "degraded" && o.stop !== "timeout") {
+      agFeedPush('<p class="ag-note' + (o.stop === "error" ? ' warn' : '') + '">' + esc(o.error) + '</p>');
+    }
+    if (o.stop === "timeout") agFeedPush('<p class="ag-note">这次没等到回答</p>');
+    if (o.stop === "cancelled") agFeedPush('<p class="ag-note">已停止</p>');
+    if (o.stop === "truncated") agFeedPush('<p class="ag-note">回答被截断了</p>');
+    if (o.stop === "limit") agFeedPush('<p class="ag-note">这一轮工具调用太多了，停在这里</p>');
+    if (o.pending > 0) agFeedPush('<p class="ag-note">有 ' + o.pending + ' 张确认卡等你点</p>');
+    agPaint();
+  };
+
+  /* 降级（spec §11）：只出检索片段，不生成任何新句子 */
+  window.__agentDegraded = function (json) {
+    var o = null;
+    try { o = JSON.parse(String(json)); } catch (e) { return; }
+    if (!o) return;
+    var list = Array.isArray(o.snippets) ? o.snippets : [];
+    var h = '<div class="ag-msg"><div class="ag-role">离线片段</div>';
+    if (!list.length) h += '<div class="ag-text">没有找到相关的本地记录</div>';
+    list.forEach(function (s) {
+      h += '<div class="ag-snip"><div class="ag-src">' + esc(s.src || "") + '</div><p>' +
+        esc(s.text || "") + '</p></div>';
+    });
+    h += '</div>';
+    agFeedPush(h);
+    if (o.reason === "timeout") agFeedPush('<p class="ag-note">这次没等到回答，只列本地已有的</p>');
+    else agFeedPush('<p class="ag-note">连不上模型，只列本地已有的</p>');
+  };
+
+  window.__agentConfirm = function (json) {
+    var o = null;
+    try { o = JSON.parse(String(json)); } catch (e) { return; }
+    agShowCard(o);
+  };
+
+  /* ---------------- agent 交互绑定 ---------------- */
+  function agSendText() {
+    var input = $("agInput");
+    var text = (input.value || "").trim();
+    if (!text || AG.busy) return;
+    if (text.length > 8000) text = text.substring(0, 8000);
+    var raw = nativeCall("agentSend", text);
+    if (raw == null) { toast("发不出去，重启 App 再试"); return; }
+    var s = String(raw);
+    if (s.indexOf("ERROR") === 0) {
+      if (s.indexOf("E_BUSY") >= 0) toast("上一轮还没结束");
+      else toast("先在设置里配好模型");
+      return;
+    }
+    var o = null;
+    try { o = JSON.parse(s); } catch (e) { o = null; }
+    if (!o || !o.runId) { toast("发不出去，再试一次"); return; }
+    AG.runId = o.runId;
+    AG.busy = true;
+    AG.sawText = false;
+    var live = $("agFeed").querySelector(".ag-live");
+    if (live) live.classList.remove("ag-live");
+    agFeedPush(agMsgHtml("user", text));
+    input.value = "";
+    agPaint();
+  }
+
+  function bindAgent() {
+    var send = $("agSend");
+    if (!send) return;
+    send.addEventListener("click", function () { haptic(6); agSendText(); });
+    $("agInput").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); agSendText(); }
+    });
+    $("agStop").addEventListener("click", function () {
+      if (AG.runId) nativeCall("agentCancel", AG.runId);
+      haptic(6);
+    });
+    $("agSettingsBtn").addEventListener("click", function () {
+      haptic(6); agLoadSettings(); openSheet("sheetAgent");
+    });
+    $("agClearBtn").addEventListener("click", function () {
+      agEmpty(); $("agGaugeL").textContent = "还没有这一轮的用量"; $("agGaugeR").textContent = "";
+    });
+    $("agWhoList").addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-proto]") : null;
+      if (!b) return;
+      AG.active = b.dataset.proto;
+      agPaintSettings();
+      haptic(6);
+    });
+    $("agRowVector").addEventListener("click", function () {
+      AG.vector = !AG.vector; agPaintSettings(); haptic(6);
+    });
+    $("agRowLan").addEventListener("click", function () {
+      AG.lan = !AG.lan; agPaintSettings(); haptic(6);
+    });
+    $("agRowProactive").addEventListener("click", function () {
+      AG.proactive = !AG.proactive; agPaintSettings(); haptic(6);
+    });
+    $("agSetSave").addEventListener("click", agSettingsSave);
+    $("agSetClose").addEventListener("click", dismiss);
+    $("agConsentOk").addEventListener("click", function () {
+      nativeCall("agentConsent");
+      dismiss();
+      haptic(6);
+    });
+    $("agConsentSet").addEventListener("click", function () {
+      nativeCall("agentConsent");
+      closeSheets();
+      setTimeout(function () { agLoadSettings(); openSheet("sheetAgent"); }, 220);
+    });
+  }
+
   /* ---------------- 与原生壳通信 ---------------- */
   /* 原生调用失败不静默：每条记 {method, message}，最多留最近 20 条，控制台也打一行（spec §2.1 / §3.2.5） */
   window.__nativeErrors = [];
@@ -2764,6 +3205,7 @@
     wheelCancelDrag();
     paintTabState("ledger");
     resetTrendScrub();
+    agLeave();   /* 快捷方式冷启动：对话输入栏不应留在屏幕上 */
     wheelSetIndex(0, false);   /* 快捷方式冷启动：无跳变动画 */
     try { window.scrollTo(0, 0); } catch (e) {}
   }
@@ -4121,6 +4563,7 @@
   syncUpdateState();   /* 已下好待装的包：离线 / 无新版时也能从界面到达（评审第 4 条） */
   paintVersionHints();
   coldStartUpdateCheck();
+  bindAgent();   /* agent 对话页的交互只绑一次（S2） */
   /* S1（§3.3）：首屏已按 0.40 读完 S 并渲染，再把原文交原生单线程 worker 迁移；完成时 __dataReady 回填 */
   dataBootstrap();
   bindRollbackGesture();
