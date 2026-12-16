@@ -11,11 +11,28 @@
 | 角色 | 干什么 | 不干什么 |
 |---|---|---|
 | **Codex** | ① 用 OpenMotion 做设计（界面/交互/视觉）② **新开会话**做评审 | 不写生产代码；不在同一会话里既设计又评审 |
-| **pi** | 唯一写代码的角色：`app/assets/*`、`app/res/**`、`app/src/**`、构建脚本、`docs/**` | 不自行决定视觉；不自审了事 |
+| **pi** | 唯一写代码的角色：`app/**`（含 `app/assets/*`、`app/res/**`、`app/src/**`）、`build.gradle.kts` / `settings.gradle.kts`、构建脚本、`docs/**` | 不自行决定视觉；不自审了事 |
 | **Orca worker** | 唯一的信息通道：任务派发、交接、提问、状态、评审回执（`orca orchestration …`） | 不承担实现 |
 | **用户** | 唯一需求方与最终验收者 | — |
 
-产出顺序固定：**设计（Codex）→ 实现（pi）→ 评审（Codex 新会话）→ 修复（pi）→ 验收（用户）**。
+产出顺序固定：**需求（pi + 用户）→ 设计（Codex）→ 实现（pi worker，由 Codex 派发）→ 评审（Codex 新会话，含脱敏）→ 修复（pi）→ 验收（用户）**。
+
+### 1.1 工作流（2026-12-15 用户定案）
+
+1. **需求（pi + 用户）**：pi 与用户把零散想法理顺、把小需求逐条问清，形成可判定的验收标准，写进 `PROJECT.md` 对应小节。
+   pi 不自行扩需求、不自行决定视觉、不自行拍板范围。
+2. **转告设计（pi → Codex）**：**每个小需求转告一个 Codex**，走 orchestration（`dispatch` / `handoff`），
+   正文含 `docs/agent/handoff-protocol.md` 的 9 项字段。聊天里的口头共识不算。
+3. **设计（Codex）**：Codex 是设计者，产出 `design/<feature>/spec.md`（视觉稿用 OpenMotion 出 `shots/`）。
+   设计过程中发现需求矛盾或范围要缩减，标 `Q` 交回，**不自行拍板**。
+4. **派发实现（Codex → pi）**：**由 Codex 把 spec 拆成实现任务并派给 pi worker**（`orchestration worker-start --agent pi`）。
+   派单必须写清文件所有权 / 接缝签名 / 谁写 wiring / 交回前自测什么（§4）。**pi 不自行从 spec 直接开工。**
+5. **实现（pi worker）**：各在自己 worktree 改代码，自测命令真实跑过并贴原始输出，交 `worker_done` + `merge_ready` 后冻结。
+6. **评审（Codex 新会话，只读）**：评审对象是**合并后的主分支**，出 `design/<feature>/review-YYYYMMDD.md`，
+   结论只能是 `approve` / `changes-required`（逐条编号）。
+   **评审必须含脱敏核查**：跑完 `§10.6` 三条命令，把输出贴进评审，结论里单列 G 项。
+7. **修复（pi）**：逐条回应（改代码或写"不修理由"），回到第 6 步，直到 `approve`。
+8. **验收（用户）**：`approve` 之前不得宣布完成、不得让用户装包。
 
 **写代码的规范是硬约束，见 `docs/agent/coding-standard.md`**：编码前明确假设、存疑主动提问、
 最简实现不脑补、精准修改不乱重构、可验证目标循环验证。派单与评审都按那里的检查点判真假。
@@ -30,7 +47,7 @@
 4. **禁止 worker 做 git 写操作**：`git commit/merge/rebase/push` 只属于协调者；worker 交完即冻结。
 5. **禁止未经用户同意改 `versionCode` / `versionName`**，也禁止改 `package`（换包名 = 换 App）。
 6. **禁止手写视觉值绕过 `design/<feature>/spec.md`**：颜色、圆角、间距、动效一律取自 spec 与既有 token。
-7. **禁止引入 Gradle / 前端框架 / 构建步骤**：这个项目就是 aapt + javac + d8 + apksigner，零构建前端。
+7. **禁止引入前端框架**：UI 不许上 React / Vue / 任何前端构建链。构建链路自 2026-12-15 起改为 **Gradle + Kotlin + AGP**（用户已授权，替代原 `aapt → javac → d8 → apksigner` 手搓链路，见 `PROJECT.md §12.1`）；S0 落地前旧链路仍是唯一可用链路。
 8. **禁止为联网新增环境变量**。需要代理时只在**当前 PowerShell 会话内临时**设，完事随会话消失；不许 `setx`、不许写 `$PROFILE`、不许往 `orca.yaml` / `.env` / 构建脚本里加新变量：
    ```powershell
    $env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY=$env:HTTP_PROXY
@@ -46,10 +63,10 @@
 
 | 阶段 | 谁 | 产物 | 门禁 |
 |---|---|---|---|
-| S0 需求 | 用户 | 一句话目标 + 验收标准 | 用户说过 |
+| S0 需求 | pi + 用户 | 一句话目标 + 验收标准（写进 `PROJECT.md`） | 用户说过 |
 | S1 设计 | Codex + OpenMotion | `design/<feature>/spec.md` + `shots/*.png` | spec 六节齐（见 `docs/agent/design-spec.md`） |
-| S2 实现 | pi（可 1–2 个 worker） | 代码 + 自测记录 | 自测命令真实跑过并贴输出 |
-| S3 评审 | Codex **新会话**，只读 | `design/<feature>/review-YYYYMMDD.md` | 结论只能是 `approve` / `changes-required` |
+| S2 实现 | pi worker（**由 Codex 派发**，可 1–2 个） | 代码 + 自测记录 | 自测命令真实跑过并贴输出 |
+| S3 评审 | Codex **新会话**，只读 | `design/<feature>/review-YYYYMMDD.md`（**含 §10.6 脱敏核查输出**） | 结论只能是 `approve` / `changes-required` |
 | S4 修复 | pi | 逐条回应的代码或"不修理由" | 回到 S3，直到 `approve` |
 
 评审对象是**合并后的主分支**，不是每个 worker 分支（N 个分支不做 N 次评审）。
@@ -66,15 +83,16 @@
 - 共享资源必须放在 worktree 之外：签名 keystore 用仓库外的共享路径（通过 `LILCOUNT_KEYSTORE` 传入）。
   **本工作区只有 Windows 本机 worker**，一律用 `build.ps1`（本机 SDK + JDK17，不读 `dl/`）；不开非 Windows worker，也不讨论或补 Linux、proot、WSL、`dl/` 工具链。
 
-**可以并行**（文件不重叠）：`res/**` ↔ `src/**/*.java`；`docs/**` / `design/**` 与代码；"新 HTML 块" + "独立 JS 函数"两段（先定接缝）。
-**必须串行**：`app.js` 内任意两处改动；`index.html` 结构与其对应 `app.js` 逻辑；`localStorage` schema 与迁移；Manifest / 版本号 / 构建脚本。
+**可以并行**（文件不重叠）：`res/**` ↔ `src/**`（Java / Kotlin）；`docs/**` / `design/**` 与代码；"新 HTML 块" + "独立 JS 函数"两段（先定接缝）；S0 之后的 Kotlin 模块之间（先定接缝）。
+**必须串行**：`app.js` 内任意两处改动；`index.html` 结构与其对应 `app.js` 逻辑；`localStorage` schema 与迁移；SQLite schema 与迁移；Manifest / 版本号 / 构建脚本 / Gradle 配置（`build.gradle.kts`、`settings.gradle.kts`、`gradle.properties`）。
 
 ---
 
 ## 5. 工程红线（本项目特有）
 
-- **构建链路**：`aapt(资源) → javac → d8 → aapt package → 塞 classes.dex → zipalign → apksigner`。
-  **唯一构建入口是 `build.ps1`**（Windows 本机 SDK + JDK17，不依赖 `dl/`）。`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护、不验证，不作为交付或评审依据；不要为 Linux/proot 再开任务或提问。
+- **构建链路（2026-12-15 起）**：**Gradle + Kotlin + AGP**，替换原 `aapt(资源) → javac → d8 → aapt package → 塞 classes.dex → zipalign → apksigner`。
+  **唯一构建入口仍是 `build.ps1`**（Windows 本机，内部改为调 Gradle；本机 SDK + JDK17，不依赖 `dl/`）。`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护、不验证，不作为交付或评审依据；不要为 Linux/proot 再开任务或提问。
+  **S0（Gradle 骨架复刻 0.40 等价 APK）落地并验收前**，旧 aapt/javac/d8 链路仍是唯一可用链路，两套不得混用。
   **签名 keystore 走绝对路径共享**（通过环境变量传入），别用仓库内的那份，否则每个 worktree 各生成一把 key。
 - **构建凭据（用户已授权，2026-12-04）**：协调者（Codex）可以**直接读取本机的 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`**
   来完成 `build.ps1` 出签名包，不必每次再问用户。边界是硬的，越界等同泄漏：
@@ -83,14 +101,14 @@
   - **绝不上传**到 GitHub / Gitee / OSS 或任何外部服务，也不写进 `AGENTS.md` / `PROJECT.md` / spec / 评审 / Release 说明；
   - 构建输出里的 keystore 路径按 §10.4 抹成 `<toolchain>`，口令与真实路径都不出现在可转发的内容里；
   - 变量未设置时就回去请用户设置，**不要去找 keystore 文件、不要猜口令**。
-- **新增 `res/` 资源**必须先 `aapt package -m -J out/gen` 生成 `R.java` 再 `javac`，否则 `package R does not exist`。
+- **新增 `res/` 资源**：旧链路必须先 `aapt package -m -J out/gen` 生成 `R.java` 再 `javac`，否则 `package R does not exist`；Gradle 链路由 AGP 自动生成 `R`（Kotlin 里用 `R.xxx`，包名以 `namespace` 为准）。
 - **删 UI 元素要清引用**（0.16 栽过：删了元素仍被 `$("x")` 引用 → 整个 IIFE 中断白屏）。
 - **`app.js` 有多段历史重复代码**（持仓 / 外观 / 分享卡各两份），改这类模块**两处同改**。
-- **WebView 不能用 `file://`**（localStorage 失效、早期闪退），页面走 `https://appassets.local` + `shouldInterceptRequest`。
-- **外网请求必须走 `Native.httpGet`**，浏览器侧 `fetch` 会被 CORS 挡。
-- **本地数据键是 `lilcount.*`**，迁移函数 `migrateKey()` 从 `strangeluv.*` 搬；旧键不得删除。
+- **WebView 不能用 `file://`**（localStorage 失效、早期闪退），页面走 `https://appassets.local` + `shouldInterceptRequest`。**仅在 UI 换原生 View（S3）之前有效**，之后整条作废。
+- **外网请求必须走 `Native.httpGet`**，浏览器侧 `fetch` 会被 CORS 挡。**同上，S3 后作废**；agent 的网络请求走原生 OkHttp。
+- **本地数据键是 `lilcount.*`**，迁移函数 `migrateKey()` 从 `strangeluv.*` 搬；旧键不得删除。迁 SQLite（S1）后旧键同样保留不删。
 - **版本号写在 `app/AndroidManifest.xml`**，`build.ps1 -Version <ver>` 只决定文件名。
-- 无 Gradle、无测试框架，验证靠 `node --check app.js` + `build.ps1`（会核包名/显示名）+ jsdom 脚本 + 真机。
+- 验证：S3 之前仍是 `node --check app.js` + `build.ps1`（会核包名/显示名）+ jsdom 脚本 + 真机；S0 之后可加 JUnit / Robolectric 单测（Gradle 自带）。
 
 ---
 
@@ -116,8 +134,9 @@ $ORCA = "<Orca 安装目录>\resources\bin\orca.exe"
 
 | 路径 | 主人 |
 |---|---|
-| `app/assets/index.html`、`app/assets/app.js` | pi（同一时刻只有一个 pi 会话） |
+| `app/assets/index.html`、`app/assets/app.js` | pi（同一时刻只有一个 pi 会话）；S3 换原生 View 后作废 |
 | `app/res/**`、`app/src/**`、`build.ps1` | pi（可与 HTML/JS 并行，只要不重叠；`build.sh` / `setup.sh` 已冻结） |
+| `build.gradle.kts`、`settings.gradle.kts`、`gradle.properties`、`gradle/**` | pi；Gradle 配置改动**必须串行**，且与 Manifest / 版本号同批 |
 | `design/**` | Codex 产出，pi 只读 |
 | `docs/**`、`AGENTS.md` | pi；协议类改动需用户点头 |
 | `PROJECT.md` | 每版收尾时由 pi 更新（版本轨迹 + 踩坑） |
