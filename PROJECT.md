@@ -298,6 +298,13 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
   - 冷启动后第一次手势没有落位音 / 跨格音（第二次起恢复），是 320ms 硬约束换来的代价，已与用户确认，记此备查
   - `.switch` 开关仍是 11px 胶囊 + 圆形钮，是底部导航之外唯一的非 0 圆角形状（spec §9 列为本轮已知例外，要收口需单独拍板）
 
+- **S0（Gradle 骨架）遗留（2026-12-16 评审 `approve`）**：
+  ① **真机复验**：自动更新的未知来源安装、真实行情网络、帧率 / 性能、GPU 差异、权限弹窗时序——
+  S0 验收设备是 API 36 模拟器（`Orca_API_36`），这几项未在真机验证；
+  ② **桌面小组件占格**：Pixel Launcher 在模拟器上把 widget 放成 2×2，而 spec 写 4×1、现有 provider 元数据是 target 3×1
+  （`app/res` 未改）——需定是改 spec 还是改 provider；
+  ③ 评审的 5 条非阻塞观察与 7 条偏离见 `design/agent/review-s0-20261216.md` §5。
+
 ### 素纸换肤（0.36）留下的尾巴（S4 评审归档）
 
 - `.switch` 开关仍是 11px 胶囊 + 圆形钮，是全页唯一的非 0 圆角形状（spec §5 只豁免「头像 / tab 选中点」）
@@ -454,7 +461,7 @@ PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\jav
 ### 12.13 已拍板（2026-12-15）
 
 - **工具形态**：采用「单工具 + 模型自己写只读 SQL 查账本」（§12.4）。
-- **APK 体积**：接受从 296 KB 涨到数 MB；具体数字待 S0 实测后回填到本节。
+- **APK 体积**：接受从 296 KB 涨到数 MB。S0 实测：合并后 **292,749 字节**（S0 包 292,673；0.40.0 基线 296,190）。
 - **向量索引体积**：int8 量化，硬上限 150 MB（100 本 ≈ 75 MB）。
 - **`AGENTS.md` 修订**：已改（`§1` pi 产出路径、`§2.7`、`§4` 并行/串行、`§5` 构建链路与验证、`§7` 文件所有权）；
   原则是「S0 落地前旧链路仍是唯一可用链路，两套不得混用」。
@@ -511,3 +518,26 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - `spec-s3-ui-nav.md`：A4 查询页移入侧边栏
 - `spec-s3-ui-sidebar.md`：A4、A5 统计双线（需定双轴/归一化方案）
 - `PROJECT.md §5`：A5 回改统计页描述（删“收入绿色虚线”与“只算支出”口径中与双线矛盾的部分）
+
+### 12.18 S0 验收与合并（2026-12-16）
+
+**已合并到 main（`06722f2`，未 push）**。链路：Gradle 8.13 + AGP 8.13.2 + Kotlin 2.3.20，9 个 Java 文件零修改，
+`build.ps1` 仍是唯一入口（内部调 `gradlew.bat`），签名仍读 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`。
+
+验收（详见 `.orca-outbox/agent-001/11-s0-verify.md`）：
+
+- 宿主面：签名构建 exit 0；`badging` 包名 / 显示名 / `versionCode 42` / `versionName 0.40.0` / `minSdk 24` / `targetSdk 34` 全匹配；
+  证书 SHA-256 与基线**逐字符相同**；`git diff --numstat -- app/assets app/src app/res` 为空；`node --check` exit 0
+- 回退演练：合并前在 main 上跑旧 aapt 链路 exit 0、证书相同，演练 worktree 已清理
+- 合并后重跑 §9 第 1–7 条通过
+- **设备是 API 36 模拟器（`Orca_API_36`），不是真机**：覆盖安装、5 tab、冷启动、localStorage 键全保留、widget、
+  检查更新、TXT/EPUB 导入与切章、EXIF 转正、分享卡 1080×1350、快捷方式均通过
+
+**S0 遗留待办**：
+
+1. **真机复验**：自动更新的未知来源安装、真实行情网络、帧率 / 性能、GPU 差异、权限弹窗时序——模拟器未覆盖
+2. **小组件占格**：Pixel Launcher 在模拟器上把 widget 放成 2×2，而 spec 写 4×1、现有 provider 元数据是 target 3×1
+   （`app/res` 未改）；真机占格 / 尺寸待复验
+3. **S3 评审**：S0 需按 `AGENTS.md §1.1` 另开 Codex 新会话做只读评审（含 §10.6 脱敏核查）
+4. **本机授权改动未入库**：`AGENTS.md §5`（签名凭据可直接读本机工具链）+ `.gitignore`（`.local-toolchain`）
+   仍未提交、未推送（用户要求不上远程）

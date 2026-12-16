@@ -24,6 +24,9 @@ secrets*
 *.log
 ossutilconfig
 
+# 本机工具链位置（含绝对路径，只本地留存，见 AGENTS.md §5 / §10.1）
+.local-toolchain
+
 # 本机发布脚本（可能含绝对路径 / 口令）
 load-release-env.ps1
 release.ps1
