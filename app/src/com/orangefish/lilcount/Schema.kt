@@ -8,11 +8,17 @@ package com.orangefish.lilcount
  * meta 是内部表：不导出、不进 SQL 白名单。
  */
 object Schema {
-    const val USER_VERSION = 1
+    /** S2：1 → 2 追加 agent / 记忆 / 知识库 / 方案 / 角标表（spec-s2-runtime.md §5.4 / §7.1 / §8.1 / §9 / §12）。 */
+    const val USER_VERSION = 2
 
-    /** S1 白名单（spec §8.1）：裸标识符小写后必须命中这里。meta / sqlite_master /
-     *  pragma_* / 表值函数 / load_extension / fts3_tokenizer 永不在白名单。 */
-    val TABLES = listOf("ledger", "portfolio", "pref", "v_ledger", "v_month", "v_cat", "v_portfolio")
+    /** 白名单（spec-s1 §8.1 + spec-s2 §6）：裸标识符小写后必须命中这里。meta / sqlite_master /
+     *  pragma_* / 表值函数 / load_extension / fts3_tokenizer 永不在白名单。
+     *  S2 追加 memory / proposal / proposal_rev / book_chunk / book_fts / book_index；
+     *  agent_run / agent_msg 不进白名单（spec-s2 §6：会话表不开放给模型）。 */
+    val TABLES = listOf(
+        "ledger", "portfolio", "pref", "v_ledger", "v_month", "v_cat", "v_portfolio",
+        "memory", "proposal", "proposal_rev", "book_chunk", "book_fts", "book_index"
+    )
 
     /** 写 meta / pref 用的 JSON key（稳定小写名，不依赖 R 字符串资源） */
     const val META_MIGRATE_SKIPPED = "migrate_skipped"
@@ -61,5 +67,37 @@ object Schema {
             "FROM ledger GROUP BY month, kind, cat",
         "CREATE VIEW IF NOT EXISTS v_portfolio AS " +
             "SELECT code, name, raw, updated_at FROM portfolio"
+    )
+
+    /**
+     * S2 追加 DDL（`user_version` 1 → 2，只加不改；spec-s2-runtime.md §5.4 / §7.1 / §8.1 / §9 / §12）。
+     * `book_fts` 不在这里：它的 tokenize 由 `FtsTokenizer` 的探测结果决定（§7.1 / S1 §8.2），
+     * 由 `Migration.migrateV2InTx` 按探测值单独建。
+     */
+    val DDL_V2 = listOf(
+        """CREATE TABLE IF NOT EXISTS agent_run (id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER,
+  stop TEXT, in_tokens INTEGER, out_tokens INTEGER, ctx_tokens INTEGER, tools_json TEXT)""",
+        """CREATE TABLE IF NOT EXISTS agent_msg (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+  role TEXT NOT NULL, content TEXT NOT NULL, tool_json TEXT, created_at INTEGER NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS idx_msg_run ON agent_msg(run_id, id)",
+        """CREATE TABLE IF NOT EXISTS book_chunk (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id TEXT NOT NULL, chapter INTEGER NOT NULL, ord INTEGER NOT NULL, text TEXT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS idx_chunk_book ON book_chunk(book_id, chapter, ord)",
+        """CREATE TABLE IF NOT EXISTS book_index (book_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (state IN ('pending','running','done','failed')),
+  pct INTEGER NOT NULL DEFAULT 0, err TEXT, updated_at INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS book_vec (chunk_id INTEGER PRIMARY KEY, q BLOB NOT NULL,
+  dim INTEGER NOT NULL, scale REAL NOT NULL, updated_at INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS memory (id TEXT PRIMARY KEY, text TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('active','pending','archived')),
+  source_run TEXT NOT NULL, source_turn INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, last_hit INTEGER, hit_count INTEGER NOT NULL DEFAULT 0, archived_at INTEGER)""",
+        "CREATE INDEX IF NOT EXISTS idx_memory_state ON memory(state, created_at)",
+        """CREATE TABLE IF NOT EXISTS proposal (id TEXT PRIMARY KEY, body TEXT NOT NULL,
+  version INTEGER NOT NULL, updated_at INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS proposal_rev (id TEXT PRIMARY KEY, version INTEGER NOT NULL,
+  body TEXT NOT NULL, reason TEXT NOT NULL, source_ref TEXT, created_at INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS agent_badge (id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL,
+  created_at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0)"""
     )
 }

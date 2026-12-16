@@ -175,6 +175,42 @@ object Migration {
         migrateInTx(db, raw)
     }
 
+    /**
+     * S2 追加迁移（`user_version` 1 → 2，spec-s2-runtime.md §5.4 / §7 / §8 / §9 / §12）：
+     * 只加表，不动 S1 表/视图；调用方已 BEGIN，且在同一事务里推进 user_version。
+     * 幂等：全部 `IF NOT EXISTS`，连跑两次表结构与行数不变。
+     */
+    fun migrateV2InTx(db: SQLiteDatabase) {
+        Schema.DDL_V2.forEach { db.execSQL(it) }
+        ensureBookFts(db)
+    }
+
+    /**
+     * 建 `book_fts`：tokenize 取 `FtsTokenizer` 的探测结果（spec-s2 §7.1 / spec-s1 §8.2）。
+     * `tokenize=icu` 的值不加引号；ICU 报 `unknown tokenizer` → 落 `meta.fts_tokenizer="bigram"` 并改走
+     * bigram 建表。其它异常不静默切换，抛回调用方（事务回滚，下次启动重试）。
+     * API 24 的 FTS4 ICU 仍未验证（PROJECT.md §11 S1 遗留 1），这里只能保证探测失败时能回退。
+     */
+    fun ensureBookFts(db: SQLiteDatabase): String {
+        if (FtsTokenizer.current(db) == "icu") {
+            try {
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS book_fts USING fts4(chunk_id UNINDEXED, text, tokenize=icu)"
+                )
+                return "icu"
+            } catch (e: SQLException) {
+                if (e.message?.contains("unknown tokenizer", ignoreCase = true) != true) throw e
+                Log.w("LilCount.Data", "book_fts icu 不可用，回退 bigram")
+                db.execSQL(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)",
+                    arrayOf<Any?>(Schema.META_FTS_TOKENIZER, "bigram")
+                )
+            }
+        }
+        db.execSQL(FtsTokenizer.BIGRAM_TABLE_SQL)
+        return "bigram"
+    }
+
     fun putLedger(db: SQLiteDatabase, row: LedgerRow) {
         db.execSQL(
             "INSERT OR REPLACE INTO ledger (id, ts, day, month, amount_cents, kind, cat, note) " +
