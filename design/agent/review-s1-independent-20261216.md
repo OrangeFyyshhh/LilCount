@@ -1,44 +1,32 @@
 # S3 独立复核 · S1（数据层 `localStorage` → SQLite）
 
-> 2026-12-16 · Codex **新会话**，只读 · 对象：`main` @ `685e865`（`9dfa351` 合并 + 上一份评审），实现提交 `e6626e9`；均未 push
+> 2026-12-16 · Codex **新会话**，只读 · 对象：`main` @ `685e865`（`9dfa351` 合并 + 上一份评审），实现 `e6626e9`；均未 push
 > 合同 `design/agent/spec-s1-data.md`；边界 `docs/agent/split/20261216-s1-data.md`；对照 `design/agent/review-s1-20261216.md`
-> 工作树里 pi 未提交的 `.gitignore`（+`.kotlin/`）、`PROJECT.md §12.13/§12.19` 与新增 `docs/agent/split/20261216-s2-runtime.md`
-> **不是评审对象**，只进 §7 脱敏核查。
+> pi 未提交的 `.gitignore`/`PROJECT.md §12.13/§12.19` 与新增 S2 split **不是评审对象**，只进 §7。
 
 ## 结论
 
-**changes-required**：2 条阻塞（B1 只读 SQL 边界可绕过、B2 导入原型键导致内存/库/镜像不一致），
-外加 3 条随修复补的验收缺口（G-1..G-3）。与上一份评审（`approve`）的分歧只有这一处，但属硬分歧：
-`sqlQuery` 是 agent 唯一的账本入口（`AGENTS.md §1`），B1 让它可读全库 schema、库文件绝对路径与内部 `meta`。
-上一份评审的 56 条探针没有「单引号表源 + 别名」形态，属覆盖缺口而非判断失误。
-
-本评审在 `main` 上独立重跑 `node --check` / 20 个单测 / `build.ps1`；把 `SqlTool.kt`+`Schema.kt` 单独编译后调用
-**真实** `staticCheck()`；并在 API 36 模拟器上用已装的 0.40.0 APK（`lastUpdateTime` 与上轮一致）经 WebView DevTools
-直打 `Native.*` 桥复现。§1–§5 均为原始输出。
+**changes-required**：2 条阻塞（B1 只读 SQL 边界可绕过、B2 导入原型键致内存/库/镜像不一致）+ 3 条随修复补的验收缺口（C-1..C-3）。
+与上一份评审（`approve`）的分歧只此一处，但属硬分歧：`sqlQuery` 是 agent 唯一账本入口（`AGENTS.md §1`），
+B1 让它可读全库 schema、库文件绝对路径与内部 `meta`；上轮 56 条探针没有「单引号表源 + 别名」形态，属覆盖缺口。
+本评审独立重跑 `node --check`/20 单测/`build.ps1`，把 `SqlTool.kt`+`Schema.kt` 单独编译后调用**真实** `staticCheck()`，
+并在 API 36 模拟器用已装 0.40.0 APK（`lastUpdateTime` 与上轮一致）经 WebView DevTools 直打 `Native.*` 复现。
 
 ## 1. 独立重跑
 
 ```
-$ node --check app/assets/app.js
-node_exit=0
-
+$ node --check app/assets/app.js            -> node_exit=0
 $ .\gradlew.bat testDebugUnitTest --no-daemon --offline --rerun-tasks
-> Task :app:testDebugUnitTest
-BUILD SUCCESSFUL in 41s
-30 actionable tasks: 30 executed
+BUILD SUCCESSFUL in 41s / 30 actionable tasks: 30 executed
 S1DataStoreTest: tests=13 failures=0 errors=0 time=7.853
 S1SqlToolExecTest: tests=4 failures=0 errors=0 time=5.405
 SqlToolStaticTest: tests=3 failures=0 errors=0 time=0.004
 system-out: "S1 FTS 探测（Robolectric SDK 34）: icu…" / "S1 超时实测: 5007 ms…"
-
 $ .\build.ps1 -Version 0.40.0
-SDK      36.0.0 / android-36
-JDK      <jdk>
-KEYSTORE <toolchain>\<keystore> (alias lilcount)
+SDK 36.0.0 / android-36 · JDK <jdk> · KEYSTORE <toolchain>\<keystore> (alias lilcount)
 package: name='com.orangefish.lilcount' versionCode='42' versionName='0.40.0' ... compileSdkVersion='36'
 application-label:'LilCount'
-OK  <repo>\out\LilCount-0.40.0.apk  (945 KB)
-BUILD SUCCESSFUL in 13s
+OK  <repo>\out\LilCount-0.40.0.apk  (945 KB) · BUILD SUCCESSFUL in 13s
 Signer #1 certificate SHA-256 digest: 255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28
 ```
 
@@ -64,9 +52,8 @@ PASS SELECT * FROM 'meta'  => null
 PASS SELECT * FROM ledger  => null
 ```
 
-根因：`staticCheck` 的单引号分支只当字符串字面量跳过，**从不检查 `expectSource[depth]`/`sourceDone[depth]`**；
-SQLite 允许字符串字面量出现在 `FROM`/`JOIN` 的表名位置，于是第 2 层 `EXPLAIN QUERY PLAN` 只看到别名。
-`python sqlite3 3.50.4` 侧确认语法合法且计划显示别名：
+根因：`staticCheck` 的单引号分支只当字符串字面量跳过，**从不检查 `expectSource[depth]`/`sourceDone[depth]`**；SQLite 允许
+字符串字面量出现在 `FROM`/`JOIN` 的表名位置，于是第 2 层 `EXPLAIN QUERY PLAN` 只看到别名（`python sqlite3 3.50.4` 复核）：
 
 ```
 FROM 'sqlite_master' ledger            => ['SCAN ledger']
@@ -101,33 +88,31 @@ FROM ledger, 'meta' ledger             => ['SCAN ledger', 'SCAN ledger']
 {"ok":true,"columns":["seq","name","file"],"rows":[[0,"main","/data/data/<pkg>/files/lilcount.db"]],...}
 ```
 
-**成立**：schema、库绝对路径、`meta` 内部状态全部可读，子查询/`IN`/`EXISTS` 位置同样可绕过。
-不带单引号的写法仍被挡（防线本身有效，只漏一个状态位）：`FROM sqlite_master ledger` → `拒绝系统表`；
-`FROM 'sqlite_master'`（无别名）→ 计划层 `sqlite_master`；`FROM "sqlite_master"` → `表源只允许裸标识符`；
-`FROM 'meta' AS t` / `FROM 'sqlite_master' m` → `E_DENY`；`NATURAL JOIN 'meta'` / `FROM (SELECT * FROM 'meta')` → 计划层；
-`'pragma_table_info'('ledger') ledger` → `表别名不支持`；`'pragma_journal_mode'('delete')` → 计划层；`'ledger'` 合法。
+**成立**：schema、库绝对路径、`meta` 内部状态全部可读，子查询/`IN`/`EXISTS` 位置同样可绕过。不带单引号的写法仍被挡
+（防线本身有效，只漏一个状态位）：`FROM sqlite_master ledger` → `拒绝系统表`；`FROM 'sqlite_master'`（无别名）→ 计划层
+`sqlite_master`；`FROM "sqlite_master"` → `表源只允许裸标识符`；`FROM 'meta' AS t` / `FROM 'sqlite_master' m` → `E_DENY`；
+`NATURAL JOIN 'meta'` / `FROM (SELECT * FROM 'meta')` → 计划层；`'pragma_table_info'('ledger') ledger` → `表别名不支持`；
+`'pragma_journal_mode'('delete')` → 计划层；`'ledger'` 合法。注：`'pragma_table_info'('ledger')` 也过静态层，但设备上被
+计划层拦下（`查询计划引用了白名单之外的对象: pragma_table_info`），不在 B1 的 6 条必改形态内。
 
 ### 2.3 资源边界（独立复跑，通过）
 
 ```
 >>> Native.dataApply(import 300 行，含 1 条 9000 字备注) → "ok"
->>> Native.sqlQuery('SELECT id FROM ledger ORDER BY ts')
-{"rows_returned":200,"truncated":true,"first":"r1","last":"r200","has201":false}
->>> Native.sqlQuery("SELECT note FROM ledger WHERE id='r7'")
-{"ends":"备…[truncated]","bytes":8204}
->>> Native.sqlQuery('SELECT count(*) FROM ledger, ledger, ledger, ledger, ledger')
+>>> 'SELECT id FROM ledger ORDER BY ts' → {"rows_returned":200,"truncated":true,"first":"r1","last":"r200","has201":false}
+>>> "SELECT note FROM ledger WHERE id='r7'" → {"ends":"备…[truncated]","bytes":8204}
+>>> 'SELECT count(*) FROM ledger, ledger, ledger, ledger, ledger'
 {"ms":5003,"out":"ERROR E_SQL: interrupted (code 9 SQLITE_INTERRUPT)"}
->>> Native.sqlQuery('SELECT nope FROM ledger')
+>>> 'SELECT nope FROM ledger'
 "ERROR E_SQL: no such column: nope (code 1 SQLITE_ERROR): , while compiling: EXPLAIN QUERY PLAN ...\nhint: ..."
->>> Native.sqlQuery('SELECT count(*) AS n FROM ledger')      // 拒绝/超时后仍可用
-{"ok":true,"columns":["n"],"rows":[[300]],"rows_returned":1,"truncated":false}
+>>> 'SELECT count(*) AS n FROM ledger'（拒绝/超时后仍可用）→ {"ok":true,"columns":["n"],"rows":[[300]],...}
 ```
 
 ## 3. 导出 / 导入（阻塞 B2）
 
 ### 3.1 原型键导致三方不一致（设备复现）
 
-`app.js:155` 用 `var seen = {}` 去重：`seen["constructor"]` 命中 `Object.prototype.constructor`（truthy），
+`app.js:155`（`importNormalize` 内）用 `var seen = {}` 去重：`seen["constructor"]` 命中 `Object.prototype.constructor`（truthy），
 首条即进「替换已有元素」分支而 `out` 无对应元素 → 整条丢弃。`node` 纯 JS 复现：
 
 ```
@@ -147,28 +132,23 @@ FROM ledger, 'meta' ledger             => ['SCAN ledger', 'SCAN ledger']
 镜像: mirrorIds=["normal-a"]                                                           // 也被写成 1 条
 ```
 
-进一步复现「镜像被写坏 → 重建时库也跟着丢」：
-
-```
-导入 {constructor, normal-z} 后: 库=["constructor","normal-z"] 镜像=["normal-z"]
-删除 db 三件并冷启动重迁: 库=["normal-z"]           // 丢 1 条，且无任何提示
-```
-
-**成立**：原生 `INSERT OR REPLACE` 保留，内存 `S` 丢；导出以 `S` 为源（§3.5 已知偏差）→ 导出静默丢记录；
-`save()` 又把 1 条写回 `lilcount.v1`，下一次 `user_version=0`/`dataEnable()`/删库重建时**库也被对齐成 1 条**。
-触发条件是 id 恰为 `constructor`/`toString`/`hasOwnProperty`/`valueOf`/`__proto__` 等原型键（外部备份、手改、将来 agent 生成 id）。
+进一步复现「镜像被写坏 → 重建时库也跟着丢」：导入 `{constructor, normal-z}` 后库=`["constructor","normal-z"]`、
+镜像=`["normal-z"]`；删 db 三件冷启动重迁后库=`["normal-z"]`（丢 1 条，无任何提示）。
+**成立**：原生保留、内存 `S` 丢、导出以 `S` 为源（§3.5 已知偏差）→ 导出静默丢记录；`save()` 又把 1 条写回镜像，
+下一次 `user_version=0`/`dataEnable()`/删库重建时**库也被对齐成 1 条**。触发条件是 id 恰为
+`constructor`/`toString`/`hasOwnProperty`/`valueOf`/`__proto__` 等原型键（外部备份、手改、将来 agent 生成 id）。
 
 ### 3.2 其余导入导出项（设备复跑，通过）
 
 0.40 式备份（缺 `portfolio`、含 `foods`、缺 `kind`/`cat`）导入成功且缺 `kind` 归 `expense`；负数金额整包拒绝
-（`{ok1,bad(-5)}` → 库内仍 3 条，随后合法包才变 1 条）；`prefs` 只合并出现的键（`sound=false` 保留、
-`haptic` 被覆盖为 false）；导出形状 `{ledger,portfolio,prefs}`、`amount` 为元、`ts ASC, id ASC`、不含 `meta`；
-`dataDirty` 守卫有效（导入 1 笔后注入空快照，导出仍是该笔）。数值 id 两侧都转字符串（`{id:1}` → `"1"`），无分歧。
+（`{ok1,bad(-5)}` → 库内仍 3 条，随后合法包才变 1 条）；`prefs` 只合并出现的键（`sound=false` 保留、`haptic` 被覆盖为
+false）；导出形状 `{ledger,portfolio,prefs}`、`amount` 为元、`ts ASC, id ASC`、不含 `meta`；`dataDirty` 守卫有效。
+数值 id 两侧都转字符串（`{id:1}` → `"1"`），无分歧。
 
 ## 4. 迁移 / 回滚 / FTS（独立复跑）
 
-**迁移**（9 键 fixture：`lilcount.v1` 6 条含缺 id、重复 id `m1`、`ts:"bad"`、负金额、`save`；+5 个 `lilcount.*`
-旧键 +3 个 `strangeluv.*`；删库后冷启动）：
+**迁移**（9 键 fixture：`lilcount.v1` 6 条含缺 id、重复 id `m1`、`ts:"bad"`、负金额、`save`；+5 个 `lilcount.*` 旧键
++3 个 `strangeluv.*`；删库后冷启动）：
 
 ```
 库: ["legacy-1-1735776000000",0,"expense","other","2025-01-02","2025-01"]
@@ -187,8 +167,7 @@ files/ 变空（db/-wal/-shm 全删）；localStorage 键不变；lilcount.data.
 local 下 dataBootstrap(raw) -> mode 仍 local、files/ 仍空（不建库）
 dataEnable(raw) -> "ok"，mode=sqlite，重建后 COUNT=1 与镜像一致
 ```
-长按 1.2 s 门禁与两条确认框文案属触摸手势，本轮未做触摸注入（`bindRollbackGesture`/`Bridge.dataConfirm` 与上轮一致，未改动）。
-
+长按 1.2 s 门禁与确认框文案属触摸手势，本轮未做触摸注入（`bindRollbackGesture`/`Bridge.dataConfirm` 与上轮一致）。
 **FTS**：`meta.fts_tokenizer=icu`（API 36 落库）；单测 `ftsUnknownTokenizerFallsBackToBigramAndPersists` 证明只有
 `unknown tokenizer` 落 `bigram`，其它语法异常返回 `null` 不静默切换。**API 24 未验证**，如实保留，不计通过。
 
@@ -228,11 +207,11 @@ $ git diff --numstat ded8e12 9dfa351 -- app/AndroidManifest.xml app/res app/asse
    删库冷启动重迁后仍是 5 条。
 3. 去重表改 `Object.create(null)` 或 `Map`；建议同时让 `save()` 检查 `dataApply` 返回值，避免再次静默。
 
-### 随修复补的验收缺口
+### 随修复补的验收缺口（C-1..C-3，与 §7 的 G 项无关）
 
-**G-1** 上轮 56 条探针无「单引号表源」形态，也未断言「引号字符串出现在表源位置」被拒——B1 由此漏网，修复时固化为断言。
-**G-2** `importValid` 只校验「能否规范化」，不校验 JS 去重结果条数；补「`importNormalize(x).length` 与原生 `COUNT(*)` 相等」断言。
-**G-3** 单测只覆盖原生侧，JS 侧 `normRec`/`importNormalize` 无任何自动化断言；B2 修复后至少把纯函数做成可在 `node` 直接测的形态。
+**C-1** 上轮 56 条探针无「单引号表源」形态，也未断言「引号字符串出现在表源位置」被拒——B1 由此漏网，修复时固化为断言。
+**C-2** `importValid` 只校验「能否规范化」，不校验 JS 去重结果条数；补「`importNormalize(x).length` 与原生 `COUNT(*)` 相等」断言。
+**C-3** 单测只覆盖原生侧，JS 侧 `normRec`/`importNormalize` 无任何自动化断言；B2 修复后至少把纯函数做成可在 `node` 直接测的形态。
 
 ### 通过项（独立确认）
 
@@ -259,25 +238,7 @@ design/agent/review-s0-20261216.md:142:design/tab-wheel/review-gooey-c-20261205-
 design/agent/review-s0-20261216.md:143:design/tab-wheel/review-gooey-c-20261205-r7.md:83:e1b8353:AGENTS.md:215:git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
 design/agent/review-s0-20261216.md:144:前两条各 2 行命中全部是 `AGENTS.md` 自身的规则说明与命令原文（`D:\RuoYi\…` 是 §10.2 允许的占位写法），基线已有，非本次引入；第三条空。
 design/agent/review-s0-20261216.md:145:对 `git diff 2c62a7b e1b8353` 的新增行再筛一遍（盘符路径 / `sk-` / `LTAI` / `AKIA` / `ghp_` / `/Users/` / `/home/`）：无输出。
-design/agent/review-s1-20261216.md:190:均无本机绝对路径、用户名或仓库所在盘符（按 §10.1 的盘符路径 / `/Users/` / `/home/` / 用户名模式逐个匹配，命中 0）。
-design/agent/review-s1-20261216.md:199:$ git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:200:AGENTS.md:197:| 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）、用户名、机器名、hostname、内网 IP、MAC 地址、ADB 设备序列号、剪贴板内容、浏览器 profile 路径 |
-design/agent/review-s1-20261216.md:201:AGENTS.md:240:git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:202:design/agent/review-s0-20261216.md:138:$ git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:203:design/agent/review-s0-20261216.md:139:AGENTS.md:194:| 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）、用户名、机器名、hostname、内网 IP、MAC 地址、ADB 设备序列号、剪贴板内容、浏览器 profile 路径 |
-design/agent/review-s1-20261216.md:204:design/agent/review-s0-20261216.md:140:AGENTS.md:237:git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:205:design/agent/review-s0-20261216.md:141:design/tab-wheel/review-gooey-c-20261205-r7.md:81:$ git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' e1b8353 -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:206:design/agent/review-s0-20261216.md:142:design/tab-wheel/review-gooey-c-20261205-r7.md:82:e1b8353:AGENTS.md:172:| 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）…
-design/agent/review-s1-20261216.md:207:design/agent/review-s0-20261216.md:143:design/tab-wheel/review-gooey-c-20261205-r7.md:83:e1b8353:AGENTS.md:215:git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:208:design/agent/review-s0-20261216.md:144:前两条各 2 行命中全部是 `AGENTS.md` 自身的规则说明与命令原文（`D:\RuoYi\…` 是 §10.2 允许的占位写法），基线已有，非本次引入；第三条空。
-design/agent/review-s1-20261216.md:209:design/agent/review-s0-20261216.md:145:对 `git diff 2c62a7b e1b8353` 的新增行再筛一遍（盘符路径 / `sk-` / `LTAI` / `AKIA` / `ghp_` / `/Users/` / `/home/`）：无输出。
-design/agent/review-s1-20261216.md:210:design/tab-wheel/review-gooey-c-20261205-r7.md:81:$ git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' e1b8353 -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:211:design/tab-wheel/review-gooey-c-20261205-r7.md:82:e1b8353:AGENTS.md:172:| 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）…
-design/agent/review-s1-20261216.md:212:design/tab-wheel/review-gooey-c-20261205-r7.md:83:e1b8353:AGENTS.md:215:git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:213:design/tab-wheel/review-gooey-c-20261205-r7.md:92:前两条各 2 行命中全部是 `AGENTS.md` 自身的规则说明与命令原文（`D:\RuoYi\…` 是 §10.2 允许的占位写法），基线已有，非本次引入；第三条空。
-design/agent/review-s1-20261216.md:214:design/tab-wheel/review-gooey-c-20261205-r7.md:93:对 `git diff 2c62a7b e1b8353` 的新增行再筛一遍（盘符路径 / `sk-` / `LTAI` / `AKIA` / `ghp_` / `/Users/` / `/home/`）：无输出。
-design/agent/review-s1-20261216.md:217:判定：15 行命中全部是 `AGENTS.md` 自身的规则说明 / 命令原文（§10.2 允许的 `D:\RuoYi\…`、`C:\Users\<name>\…` 占位写法）
-design/agent/review-s1-20261216.md:219:（盘符路径 / `/Users/` / `/home/` / 密钥前缀）：**无输出**。
+…（review-s1 的 19 行命中已折叠：逐字引用上面 AGENTS.md / S0 两段，内容相同）
 design/tab-wheel/review-gooey-c-20261205-r7.md:81:$ git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' e1b8353 -- . ':!out' ':!dl'
 design/tab-wheel/review-gooey-c-20261205-r7.md:82:e1b8353:AGENTS.md:172:| 本机指纹 | 绝对路径（`D:\RuoYi\…`、`C:\Users\<name>\…`、`/home/<name>/…`）…
 design/tab-wheel/review-gooey-c-20261205-r7.md:83:e1b8353:AGENTS.md:215:git grep -n -I -E '([A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z])' -- . ':!out' ':!dl'
@@ -285,8 +246,9 @@ design/tab-wheel/review-gooey-c-20261205-r7.md:92:前两条各 2 行命中全部
 design/tab-wheel/review-gooey-c-20261205-r7.md:93:对 `git diff 2c62a7b e1b8353` 的新增行再筛一遍（盘符路径 / `sk-` / `LTAI` / `AKIA` / `ghp_` / `/Users/` / `/home/`）：无输出。
 ```
 
-判定：34 行命中全部是 `AGENTS.md` 规则原文 / 命令原文与既有评审的逐字引用（`D:\RuoYi\…`、`C:\Users\<name>\…`
-是 §10.2 允许的占位写法），**基线已有，非 S1 引入**。S1 新增行与工作树未提交改动单独再筛：
+判定：实测 53 行命中 = 34 行基线（`AGENTS.md` 2 + S0 评审 8 + S1 评审 19 + 更早评审 5）+ **本文件自身 19 行**
+（§7 逐字引用了这些基线行）。全部是 `AGENTS.md` 规则原文 / 命令原文与既有评审的逐字引用，
+`D:\RuoYi\…`、`C:\Users\<name>\…` 是 §10.2 允许的占位写法，**非 S1 引入**。S1 新增行与未提交改动单独再筛：
 
 ```
 $ git diff ded8e12 9dfa351 | Select-String -Pattern '[A-Za-z]:[\\/][^\\/]|/Users/|/home/[A-Za-z]'
@@ -306,21 +268,13 @@ design/agent/review-s0-20261216.md:155:AGENTS.md:192:| 代码托管凭据 | GitH
 design/agent/review-s0-20261216.md:156:AGENTS.md:239:git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|sk-proj-|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{12,}|xox[baprs]-)'
 design/agent/review-s0-20261216.md:157:design/tab-wheel/review-gooey-c-20261205-r7.md:85:$ git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|…|xox[baprs]-)' e1b8353 -- . ':!out' ':!dl'
 design/agent/review-s0-20261216.md:158:design/tab-wheel/review-gooey-c-20261205-r7.md:86:e1b8353:AGENTS.md:170:| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）…
-design/agent/review-s1-20261216.md:224:$ git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|sk-proj-|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{12,}|xox[baprs]-)'
-design/agent/review-s1-20261216.md:225:AGENTS.md:195:| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）、Gitee 私人令牌 / `checkGitee` 账号口令、`gh` 的 `hosts.yml`、SSH 私钥、`~/.git-credentials`、Windows `cmdkey` 里的 git 凭据 |
-design/agent/review-s1-20261216.md:226:AGENTS.md:242:git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|sk-proj-|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{12,}|xox[baprs]-)'
-design/agent/review-s1-20261216.md:227:design/agent/review-s0-20261216.md:154:$ git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|sk-proj-|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{12,}|xox[baprs]-)' -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:228:design/agent/review-s0-20261216.md:155:AGENTS.md:192:| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）、Gitee 私人令牌 / `checkGitee` 账号口令、`gh` 的 `hosts.yml`、SSH 私钥、`~/.git-credentials`、Windows `cmdkey` 里的 git 凭据 |
-design/agent/review-s1-20261216.md:229:design/agent/review-s0-20261216.md:156:AGENTS.md:239:git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|sk-proj-|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{12,}|xox[baprs]-)'
-design/agent/review-s1-20261216.md:230:design/agent/review-s0-20261216.md:157:design/tab-wheel/review-gooey-c-20261205-r7.md:85:$ git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|…|xox[baprs]-)' e1b8353 -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:231:design/agent/review-s0-20261216.md:158:design/tab-wheel/review-gooey-c-20261205-r7.md:86:e1b8353:AGENTS.md:170:| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）…
-design/agent/review-s1-20261216.md:232:design/tab-wheel/review-gooey-c-20261205-r7.md:85:$ git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|…|xox[baprs]-)' e1b8353 -- . ':!out' ':!dl'
-design/agent/review-s1-20261216.md:233:design/tab-wheel/review-gooey-c-20261205-r7.md:86:e1b8353:AGENTS.md:170:| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）…
+…（review-s1 的 10 行命中已折叠：逐字引用上面 AGENTS.md / S0 两段，内容相同）
 design/tab-wheel/review-gooey-c-20261205-r7.md:85:$ git grep -n -I -E '(sk-[A-Za-z0-9_-]{16,}|sk-ant-|…|xox[baprs]-)' e1b8353 -- . ':!out' ':!dl'
 design/tab-wheel/review-gooey-c-20261205-r7.md:86:e1b8353:AGENTS.md:170:| 代码托管凭据 | GitHub PAT（`ghp_…` / `github_pat_…`）…
 ```
 
-判定：19 行全部是规则里的前缀字面量与既有评审引用，**无真实凭据**。S1 新增行单独筛：无输出。
+判定：实测 29 行 = 19 行基线（上面列 9 + 折叠 10）+ **本文件自身 10 行**；全部是规则里的前缀字面量与既有评审引用，
+**无真实凭据**；S1 新增行单独筛无输出。
 
 ### G3 凭据字段被赋真值
 
