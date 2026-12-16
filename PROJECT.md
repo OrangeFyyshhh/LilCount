@@ -35,19 +35,22 @@
 ```powershell
 $env:LILCOUNT_KEYSTORE = "<共享 keystore 路径>"
 $env:LILCOUNT_KS_PASS   = "<keystore 口令>"
-.\build.ps1 -Version 0.38
+.\build.ps1 -Version 0.40.0
 ```
 
-实测环境：Android SDK（build-tools 36.0.0、platforms android-36）+ 仓库外共享的签名 keystore（别名 lilcount）+ JDK 17。
-没有 `platforms;android-34` 时脚本会警告后拿 36 的 `android.jar` 编译（能过，但别用 35/36 才有的 API）。
-PATH 上的 `java` 是 Java 8，跑不了 d8.jar，脚本一律用 `$Jdk\bin\java.exe`。
+实测环境（S0 之后）：Gradle 8.13 + AGP 8.13.2 + Kotlin 2.3.20；Android SDK（build-tools 钉 36.0.0、`compileSdk 36`）
++ 仓库外共享的签名 keystore（别名 lilcount）+ JDK 17。
+PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk\bin\java.exe`。
 
 签名：keystore 放在仓库外并长期固定（别名 `lilcount`），`build.ps1` 从
 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS` 读取。**多 worktree 必须指向同一份**，
 否则每份各生成一把 key，同包名装不上第二份。
+变量未设置时可直接到本机工具链目录读取（见 `AGENTS.md §5`；位置记在未跟踪的 `.local-toolchain`）。
 
-构建顺序：生成 R.java → javac → d8 → aapt 打包 → 塞 classes.dex → 对齐 → 签名；
-`build.ps1` 末尾会自己跑 `aapt dump badging` 核一下包名/显示名。
+构建顺序（S0 之后）：`build.ps1` 三段——写 `local.properties` → `gradlew.bat :app:assembleRelease`
+（AGP 托管 aapt2 / javac / d8 / zipalign / apksigner）→ 拷产物到 `out/`；`JAVA_HOME` 与签名变量只在调 gradlew 期间注入，结束恢复。
+版本号唯一源仍是 `app/AndroidManifest.xml`（`app/build.gradle.kts` 从 manifest 解析后填进 DSL）。
+`build.ps1` 末尾仍会自己跑 `apksigner verify --print-certs` 与 `aapt dump badging` 核一下包名/显示名。
 
 ## 4. 架构
 
@@ -521,7 +524,7 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 
 ### 12.18 S0 验收与合并（2026-12-16）
 
-**已合并到 main（`06722f2`，未 push）**。链路：Gradle 8.13 + AGP 8.13.2 + Kotlin 2.3.20，9 个 Java 文件零修改，
+**已合并到 main（`06722f2`，未 push）**；Codex 新会话只读评审 `approve`；**用户 2026-12-16 在 API 36 模拟器上亲自验收通过**（覆盖安装 + 5 tab + 冷启动 + widget + 书架 + 分享卡 + 快捷方式 + 检查更新，均无问题）。链路：Gradle 8.13 + AGP 8.13.2 + Kotlin 2.3.20，9 个 Java 文件零修改，
 `build.ps1` 仍是唯一入口（内部调 `gradlew.bat`），签名仍读 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`。
 
 验收（详见 `.orca-outbox/agent-001/11-s0-verify.md`）：
@@ -538,6 +541,8 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 1. **真机复验**：自动更新的未知来源安装、真实行情网络、帧率 / 性能、GPU 差异、权限弹窗时序——模拟器未覆盖
 2. **小组件占格**：Pixel Launcher 在模拟器上把 widget 放成 2×2，而 spec 写 4×1、现有 provider 元数据是 target 3×1
    （`app/res` 未改）；真机占格 / 尺寸待复验
-3. **S3 评审**：S0 需按 `AGENTS.md §1.1` 另开 Codex 新会话做只读评审（含 §10.6 脱敏核查）
-4. **本机授权改动未入库**：`AGENTS.md §5`（签名凭据可直接读本机工具链）+ `.gitignore`（`.local-toolchain`）
-   仍未提交、未推送（用户要求不上远程）
+3. **S3 评审**：已完成——`design/agent/review-s0-20261216.md` 结论 `approve`（无阻塞项；7 条偏离 D1–D7 与 5 条非阻塞观察见该文件 §5；G 项脱敏核查通过）
+4. **本机授权改动已本地入库**（`6d58b2f`，**未 push**）：`AGENTS.md §5`（签名凭据可直接读本机工具链）+ `.gitignore`（`.local-toolchain`）；
+   `.local-toolchain` 本身保持未跟踪（`git check-ignore` 已确认）
+5. **待办 Q10**：`AGENTS.md §5` 里「S0 落地并验收前，旧链路仍是唯一可用链路，两套不得混用」已过期，
+   spec 给了替换文本，**待用户过目后改**

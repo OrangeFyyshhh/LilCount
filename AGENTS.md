@@ -47,7 +47,7 @@
 4. **禁止 worker 做 git 写操作**：`git commit/merge/rebase/push` 只属于协调者；worker 交完即冻结。
 5. **禁止未经用户同意改 `versionCode` / `versionName`**，也禁止改 `package`（换包名 = 换 App）。
 6. **禁止手写视觉值绕过 `design/<feature>/spec.md`**：颜色、圆角、间距、动效一律取自 spec 与既有 token。
-7. **禁止引入前端框架**：UI 不许上 React / Vue / 任何前端构建链。构建链路自 2026-12-15 起改为 **Gradle + Kotlin + AGP**（用户已授权，替代原 `aapt → javac → d8 → apksigner` 手搓链路，见 `PROJECT.md §12.1`）；S0 落地前旧链路仍是唯一可用链路。
+7. **禁止引入前端框架**：UI 不许上 React / Vue / 任何前端构建链。构建链路自 2026-12-15 起改为 **Gradle + Kotlin + AGP**（用户已授权，替代原 `aapt → javac → d8 → apksigner` 手搓链路，见 `PROJECT.md §12.1`）；S0 已于 2026-12-16 验收，旧链路已从 `build.ps1` 移除。
 8. **禁止为联网新增环境变量**。需要代理时只在**当前 PowerShell 会话内临时**设，完事随会话消失；不许 `setx`、不许写 `$PROFILE`、不许往 `orca.yaml` / `.env` / 构建脚本里加新变量：
    ```powershell
    $env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY=$env:HTTP_PROXY
@@ -92,7 +92,10 @@
 
 - **构建链路（2026-12-15 起）**：**Gradle + Kotlin + AGP**，替换原 `aapt(资源) → javac → d8 → aapt package → 塞 classes.dex → zipalign → apksigner`。
   **唯一构建入口仍是 `build.ps1`**（Windows 本机，内部改为调 Gradle；本机 SDK + JDK17，不依赖 `dl/`）。`build.sh` / `setup.sh` / `dl/` 是历史遗留，不维护、不验证，不作为交付或评审依据；不要为 Linux/proot 再开任务或提问。
-  **S0（Gradle 骨架复刻 0.40 等价 APK）落地并验收前**，旧 aapt/javac/d8 链路仍是唯一可用链路，两套不得混用。
+  **S0 已验收（2026-12-16）**：Gradle + Kotlin + AGP 是**唯一**构建链路（Gradle 8.13 / AGP 8.13.2 / Kotlin 2.3.20）；
+  旧 `aapt → javac → d8 → aapt package → 塞 classes.dex → zipalign → apksigner` 已从 `build.ps1` 移除，只存在于 0.40.0 及更早的提交里。
+  `build.ps1` 仍是唯一入口（内部调 `gradlew.bat`），`-Version` 仍只决定输出文件名。
+  `R` 由 AGP 自动生成（Kotlin 里用 `R.xxx`，包名以 `namespace` 为准），新增 `res/` 不再需要 `aapt package -m -J`。
   **签名 keystore 走绝对路径共享**（通过环境变量传入），别用仓库内的那份，否则每个 worktree 各生成一把 key。
 - **构建凭据（用户已授权，2026-12-04）**：协调者（Codex）可以**直接读取本机的 `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`**
   来完成 `build.ps1` 出签名包，不必每次再问用户。边界是硬的，越界等同泄漏：
@@ -104,7 +107,7 @@
     目录与文件名记在**未跟踪、不入库**的 `<repo>/.local-toolchain`（已 gitignore）——绝对路径按 §10.1 不写进任何入库文件。
     读到后**只在执行构建命令的那一刻注入进程环境变量**，不回显、不复述、不写进任何文件 / 日志 / 消息。
   - 仍然禁止：猜口令；把口令或 keystore 的真实路径贴进对话 / Orca 消息 / 文档 / spec / 评审 / 截图 / 构建输出。
-- **新增 `res/` 资源**：旧链路必须先 `aapt package -m -J out/gen` 生成 `R.java` 再 `javac`，否则 `package R does not exist`；Gradle 链路由 AGP 自动生成 `R`（Kotlin 里用 `R.xxx`，包名以 `namespace` 为准）。
+- **新增 `res/` 资源**：`R` 由 AGP 自动生成，直接加就行（包名以 `namespace` 为准）；旧链路那条「先 `aapt package -m -J out/gen` 生成 `R.java` 再 `javac`」已作废。
 - **删 UI 元素要清引用**（0.16 栽过：删了元素仍被 `$("x")` 引用 → 整个 IIFE 中断白屏）。
 - **`app.js` 有多段历史重复代码**（持仓 / 外观 / 分享卡各两份），改这类模块**两处同改**。
 - **WebView 不能用 `file://`**（localStorage 失效、早期闪退），页面走 `https://appassets.local` + `shouldInterceptRequest`。**仅在 UI 换原生 View（S3）之前有效**，之后整条作废。
