@@ -31,6 +31,20 @@ class DataStore(context: Context, private val onReady: OnDataReady) {
     /** 原生 → JS：__dataReady({"state":"ready","snapshot":{...}})，snapshot 与导出同形。 */
     fun interface OnDataReady { fun onDataReady(json: String) }
 
+    companion object {
+        /**
+         * S2 钩子（split §5.1 单写者）：当前进程活动的 DataStore，供 `AgentServicesFactory.create`
+         * 复用**同一条写连接**（factory 只拿到 Context，拿不到 MainActivity 持有的实例）。
+         * 只发布引用，不改 S1 任何行为；测试里最后构造的实例胜出。
+         */
+        @Volatile private var host: DataStore? = null
+        fun agentHost(): DataStore? = host
+    }
+
+    init {
+        host = this
+    }
+
     /** 测试 / 自检可见：库文件位置（getFilesDir()/lilcount.db，spec §2） */
     val dbFile = File(context.filesDir, "lilcount.db")
     private val prefs = context.getSharedPreferences("lilcount.data", Context.MODE_PRIVATE)
@@ -100,6 +114,8 @@ class DataStore(context: Context, private val onReady: OnDataReady) {
                     var ended = false
                     try {
                         if (uv == 0) Migration.migrateInTx(db, raw) else Migration.reconcileInTx(db, raw)
+                        /* S2 v2 钩子：1 → 2 追加表（幂等）；已到 v2 的 reconcile 不动结构 */
+                        if (uv < Schema.USER_VERSION) Migration.migrateV2InTx(db)
                         /* 提交前在同一把锁内取空队列、同一事务应用、写版本并 COMMIT；成功后才 ready（§3.3） */
                         synchronized(lock) {
                             if (isLocal() || gen != generation) throw AbortMigration()
@@ -124,6 +140,11 @@ class DataStore(context: Context, private val onReady: OnDataReady) {
                         db.beginTransactionNonExclusive()
                         var ended = false
                         try {
+                            /* S2 v2 钩子：已有的 v1 库就地升到 user_version=2（不重建 S1 表，spec-s2 §7.1） */
+                            if (uv < Schema.USER_VERSION) {
+                                Migration.migrateV2InTx(db)
+                                db.execSQL("PRAGMA user_version=" + Schema.USER_VERSION)
+                            }
                             val queued = pending.toList()
                             queued.forEach { OpParser.applyOne(db, it) }
                             db.setTransactionSuccessful()
@@ -269,6 +290,19 @@ class DataStore(context: Context, private val onReady: OnDataReady) {
         w.shutdownNow()
         try { w.awaitTermination(2, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
         synchronized(lock) { closeConn() }
+    }
+
+    /**
+     * S2 钩子（数据面 + 测试可见）：就绪后在写连接上执行 block；未就绪 / local 返回 null。
+     * 与 dataApply 同一把锁、同一条写连接（单写者假设，split §5.1）；不在 block 内开事务的真写者
+     * 由调用方自己 begin/setTransactionSuccessful/end。
+     */
+    fun <T> withDb(block: (SQLiteDatabase) -> T): T? {
+        synchronized(lock) {
+            if (isLocal() || !ready) return null
+            val db = conn ?: return null
+            return block(db)
+        }
     }
 
     /* ---------------- 只读 SQL / 快照 ---------------- */
