@@ -153,6 +153,60 @@ class SqlToolStaticTest {
         }
     }
 
+    /** B1-R2（第三轮）：FROM 子句内 `ON` / `USING` 之后的逗号仍是表源分隔符。 */
+    @Test
+    fun commaAfterOnOrUsingReturnsToSource() {
+        for (sql in arrayOf(
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1, 'sqlite_master' ledger)",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1, ('sqlite_master') ledger)",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1, 'meta' ledger)",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1, (meta) ledger)",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1, ('pragma_database_list') ledger)",
+            "SELECT * FROM (SELECT * FROM ledger JOIN portfolio ON 1=1, 'meta' ledger)",
+            "SELECT * FROM ledger JOIN portfolio ON 1=1, 'sqlite_master' ledger",
+            "SELECT * FROM ledger JOIN portfolio ON 1=1, 'meta' ledger",
+            "SELECT * FROM ledger JOIN portfolio ON 1=1, 'pragma_database_list' ledger",
+            "SELECT * FROM ledger JOIN portfolio ON 1=1, (meta)",
+            "SELECT * FROM ledger JOIN portfolio ON 1=1 AND ledger.id = ledger.id, 'sqlite_master' ledger",
+            "SELECT * FROM ledger LEFT JOIN portfolio ON 1=1, meta m",
+            "SELECT * FROM ledger JOIN portfolio ON ledger.id = portfolio.code, 'sqlite_master' ledger",
+            "SELECT * FROM ledger JOIN v_ledger USING (id), 'meta' ledger",
+            /* NATURAL JOIN 现状已拒，回归保持拒绝 */
+            "SELECT * FROM ledger NATURAL JOIN portfolio, 'sqlite_master'"
+        )) {
+            assertNotNull("ON/USING 之后的逗号必须回到表源位置: $sql", SqlTool.staticCheck(sql))
+        }
+    }
+
+    /** B1-R2 防误伤：`ON` / `USING` 里的字符串在没有后继逗号时必须放行。 */
+    @Test
+    fun onUsingWithoutTrailingCommaAllowed() {
+        for (sql in arrayOf(
+            "SELECT * FROM ledger JOIN portfolio ON 1=1",
+            "SELECT * FROM ledger JOIN portfolio ON ledger.id = portfolio.code",
+            "SELECT * FROM ledger LEFT JOIN portfolio ON ledger.id = portfolio.code",
+            "SELECT * FROM ledger JOIN v_ledger ON ledger.id = v_ledger.id",
+            "SELECT * FROM ledger JOIN portfolio ON portfolio.name = 'x'",
+            "SELECT * FROM ledger JOIN portfolio ON ledger.id = portfolio.code AND portfolio.name = 'x'",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1)",
+            "SELECT * FROM (ledger JOIN portfolio ON ledger.id = portfolio.code)",
+            "SELECT * FROM ledger JOIN v_ledger USING (id)",
+            "SELECT * FROM ledger JOIN v_ledger USING (id) WHERE ledger.cat = 'food'",
+            "SELECT * FROM ledger WHERE note = 'x'",
+            "SELECT * FROM ledger WHERE note = 'FROM sqlite_master'",
+            "SELECT * FROM ledger WHERE cat IN ('food','ride')",
+            "SELECT * FROM (SELECT * FROM ledger WHERE cat = 'meta')",
+            "SELECT * FROM ((SELECT * FROM ledger) t)",
+            "SELECT * FROM ledger WHERE note LIKE '%a%'",
+            "SELECT * FROM v_month",
+            "SELECT * FROM ledger, portfolio",
+            "SELECT * FROM ledger ORDER BY ts DESC, id LIMIT 10",
+            "SELECT month, expense_yuan FROM v_month WHERE month = '2025-01' GROUP BY month, expense_yuan"
+        )) {
+            assertNull(sql, SqlTool.staticCheck(sql))
+        }
+    }
+
     @Test
     fun bigramRules() {
         /* spec §8.2：基金持仓成本 查 持仓 命中；单字 苹 为 0（已知限制） */

@@ -81,6 +81,26 @@ class S1SqlToolExecTest {
         assertTrue(again.getBoolean("ok"))
     }
 
+    /** B1-R2（第三轮）：`ON` / `USING` 之后的逗号仍是表源分隔符，静态层必须拦下。 */
+    @Test
+    fun commaAfterOnReturnsToSourceDenied() {
+        for (sql in arrayOf(
+            "SELECT * FROM ledger JOIN portfolio ON 1=1, 'sqlite_master' ledger",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1, 'meta' ledger)",
+            "SELECT * FROM ledger JOIN v_ledger USING (id), 'meta' ledger",
+            "SELECT * FROM ledger JOIN portfolio ON 1=1, meta m"
+        )) {
+            val out = ds.sqlQuery(sql)
+            assertTrue("必须是 E_DENY: $sql -> $out", out.startsWith("ERROR E_DENY"))
+            /* 必须是静态层拦下：计划层的兜底文案是「查询计划引用了白名单之外的对象」 */
+            assertFalse("必须由静态层拒绝（不是计划层兜底）: $sql -> $out",
+                out.contains("查询计划引用了白名单之外的对象"))
+            println("B1-R2 实测: $sql\n  -> " + out.replace("\n", " | "))
+        }
+        /* 拒绝后合法查询仍可用 */
+        assertTrue(ds.sqlQuery("SELECT COUNT(*) AS n FROM ledger").startsWith("{\"ok\":true"))
+    }
+
     @Test
     fun rowLimitAndCellTruncation() {
         val out = JSONObject(ds.sqlQuery("SELECT id, note FROM ledger ORDER BY ts"))

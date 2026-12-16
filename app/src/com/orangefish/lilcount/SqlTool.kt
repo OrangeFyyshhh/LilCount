@@ -45,6 +45,12 @@ object SqlTool {
     private val SOURCE_END = setOf(
         "where", "group", "order", "limit", "having", "union", "intersect", "except", "on", "using"
     )
+    /* 真正结束该层 FROM 子句的词：这些词之后逗号不再分隔表源。
+       on / using 只结束“表源标识符”（sourceDone），不结束 FROM 子句——
+       `JOIN b ON <expr>, 'x' alias` 里 ON 之后的逗号仍是表源分隔符。 */
+    private val FROM_END = setOf(
+        "where", "group", "order", "limit", "having", "union", "intersect", "except"
+    )
     private val JOIN_MODIFIERS = setOf("inner", "left", "right", "cross", "full", "natural", "outer")
     private val FORBIDDEN_NAMES = setOf("sqlite_master", "sqlite_schema")
 
@@ -157,6 +163,9 @@ object SqlTool {
         val sourceParen = BooleanArray(256)
         val srcAwait = BooleanArray(256)
         val parenFromSource = BooleanArray(256)
+        /* inFrom[d] = 该括号层当前处于 FROM 子句内（FROM / JOIN 置真，FROM_END 置假）。
+           逗号分支据此判定“逗号后回到表源位置”，覆盖 ON / USING 之后仍属 FROM 子句的形态。 */
+        val inFrom = BooleanArray(256)
 
         while (i < n) {
             val ch = sql[i]
@@ -249,6 +258,8 @@ object SqlTool {
                     if (lower == "select") {
                         sourceParen[depth] = false
                         subqueryParen[depth] = true
+                        /* 子查询有自己的 FROM 子句：由它自己的 from 重新置真 */
+                        inFrom[depth] = false
                     } else {
                         val deny = sourceDeny(name, lower, i, sql)
                         if (deny != null) return deny
@@ -262,16 +273,18 @@ object SqlTool {
                 } else if (sourceDone[depth]) {
                     when {
                         lower == "as" -> return "表别名不支持（AS）"
-                        lower == "from" -> { sourceDone[depth] = false; expectSource[depth] = true }
+                        lower == "from" -> { sourceDone[depth] = false; expectSource[depth] = true; inFrom[depth] = true }
                         lower == "join" -> { sourceDone[depth] = false; expectSource[depth] = true }
                         JOIN_MODIFIERS.contains(lower) -> { sourceDone[depth] = false }
+                        FROM_END.contains(lower) -> { sourceDone[depth] = false; inFrom[depth] = false }
                         SOURCE_END.contains(lower) -> { sourceDone[depth] = false }
                         else -> return "表别名不支持: $name"
                     }
                 } else {
                     when {
-                        lower == "from" -> expectSource[depth] = true
+                        lower == "from" -> { expectSource[depth] = true; inFrom[depth] = true }
                         lower == "join" -> expectSource[depth] = true
+                        FROM_END.contains(lower) -> inFrom[depth] = false
                         JOIN_MODIFIERS.contains(lower) -> {}
                         else -> {}
                     }
@@ -288,11 +301,17 @@ object SqlTool {
                     sourceParen[depth] = true
                     srcAwait[depth] = true
                     parenFromSource[depth] = true
+                    inFrom[depth] = true
                 } else if (sourceParen[depth - 1] && srcAwait[depth - 1]) {
                     /* 括号表源列表里的嵌套括号：里面同样是表源列表（`((ledger))` / `((meta) t)`） */
                     srcAwait[depth - 1] = false
                     sourceParen[depth] = true
                     srcAwait[depth] = true
+                    inFrom[depth] = true
+                } else {
+                    /* 表达式 / 函数调用 / IN (…) / USING (…) / 选择列表里的子查询：
+                       里面的逗号不是表源分隔符 */
+                    inFrom[depth] = false
                 }
                 i++
                 continue
@@ -309,6 +328,7 @@ object SqlTool {
                 sourceParen[depth] = false
                 srcAwait[depth] = false
                 parenFromSource[depth] = false
+                inFrom[depth] = false
                 depth--
                 /* 表源列表关闭 → 括号后的别名按现有规则拒；直接开在 FROM 位置的子查询同理。
                    嵌在表源列表里的子查询（`((SELECT …) t)`）保留别名空间。 */
@@ -319,7 +339,9 @@ object SqlTool {
             if (ch == ',') {
                 if (first) return "只接受单条 SELECT"
                 first = false
-                if (sourceDone[depth]) {
+                /* FROM 子句内的逗号总是回到表源位置（含 ON / USING 之后），
+                   否则逗号后的表源完全不进状态机（B1-R2）。 */
+                if (sourceDone[depth] || inFrom[depth]) {
                     sourceDone[depth] = false
                     expectSource[depth] = true
                 }
