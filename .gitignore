@@ -6,6 +6,8 @@ out/
 classes.dex
 aligned.apk
 base.apk
+.gradle/
+build/
 
 # 本地密钥（自行生成，不要提交）
 debug.keystore

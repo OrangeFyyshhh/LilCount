@@ -1,4 +1,5 @@
-# 纯本地打 APK（Windows 原生）：aapt + javac + d8 + zipalign + apksigner
+# 纯本地打 APK（Windows 原生）：gradlew :app:assembleRelease
+# AGP 托管 aapt2 / javac / d8 / zipalign / apksigner 五步，取代旧 aapt+javac+d8+apksigner 链路。
 #
 # 与 build.sh 等价的链路，区别是不依赖仓库里的 dl/：
 # 直接用本机 Android SDK（build-tools / platforms）与 JDK 17。
@@ -6,10 +7,10 @@
 #
 # 用法：
 #   .\build.ps1                     # 默认 LilCount 0.38.1
-#   .\build.ps1 -Version 0.38.1
+#   .\build.ps1 -Version 0.40.0
 #   .\build.ps1 -Name test -Version 0.1 -Keystore <共享 keystore 路径>
 #
-# 注意：PATH 上的 java 可能是 Java 8（跑不了 d8.jar），本脚本一律用 $Jdk\bin\java.exe。
+# 注意：PATH 上的 java 可能是 Java 8（跑不了 AGP 8），本脚本一律用 $Jdk\bin\java.exe（JDK 17）。
 # 签名：设置 LILCOUNT_KEYSTORE / LILCOUNT_KS_PASS，或用 -Keystore / -StorePass 传入；
 #       两者都不提供时脚本直接报错，仓库内不保存任何密钥或口令。
 
@@ -41,7 +42,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $App = Join-Path $Root "app"
 $Out = Join-Path $Root "out"
 
-function Step([string]$n, [string]$msg) { Write-Host "== $n/6 $msg ==" }
+function Step([string]$n, [string]$msg) { Write-Host "== $n/3 $msg ==" }
 function Assert([int]$code, [string]$what) {
     if ($code -ne 0) { throw "$what 失败（exit $code）" }
 }
@@ -50,144 +51,61 @@ function Assert([int]$code, [string]$what) {
 if (-not (Test-Path $AndroidSdk)) { throw "找不到 Android SDK: $AndroidSdk（用 -AndroidSdk 指定）" }
 if (-not (Test-Path $Jdk)) { throw "找不到 JDK: $Jdk（用 -Jdk 指定）" }
 
+# 收尾自检用的 build-tools（aapt / apksigner.jar）；编译面固定 36.0.0 / android-36（app/build.gradle.kts）
 $Bt = Get-ChildItem (Join-Path $AndroidSdk "build-tools") -Directory |
     Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
 if (-not $Bt) { throw "缺少 build-tools（sdkmanager `"build-tools;36.0.0`"）" }
 
-$Manifest = Join-Path $App "AndroidManifest.xml"
-
-# platform 优先用与 targetSdkVersion 对应的那份；没有才退到最新（编译面高过 targetSdk 容易误用新 API）
-$TargetSdk = $null
-if ((Get-Content $Manifest -Raw) -match 'targetSdkVersion="(\d+)"') { $TargetSdk = [int]$Matches[1] }
-$WantPlat = if ($TargetSdk) { Join-Path (Join-Path $AndroidSdk "platforms") "android-$TargetSdk" } else { $null }
-if ($WantPlat -and (Test-Path $WantPlat)) {
-    $Plat = Get-Item $WantPlat
-} else {
-    $Plat = Get-ChildItem (Join-Path $AndroidSdk "platforms") -Directory |
-        Sort-Object { [int]($_.Name -replace '\D', '') } -Descending | Select-Object -First 1
-    if ($TargetSdk) {
-        Write-Warning "没有 platforms\android-$TargetSdk，改用 $($Plat.Name) 编译（注意别用 targetSdk $TargetSdk 之后才有的 API）"
-    }
-}
-if (-not $Plat) { throw "缺少 platforms（sdkmanager `"platforms;android-34`"）" }
-
 $Aapt = Join-Path $Bt.FullName "aapt.exe"
-$ZipAlign = Join-Path $Bt.FullName "zipalign.exe"
-$D8Jar = Join-Path $Bt.FullName "lib\d8.jar"
 $SignerJar = Join-Path $Bt.FullName "lib\apksigner.jar"
-$AndroidJar = Join-Path $Plat.FullName "android.jar"
 $Java = Join-Path $Jdk "bin\java.exe"
-$Javac = Join-Path $Jdk "bin\javac.exe"
-$Keytool = Join-Path $Jdk "bin\keytool.exe"
 
-foreach ($t in @($Aapt, $ZipAlign, $D8Jar, $SignerJar, $AndroidJar, $Java, $Javac, $Keytool)) {
+foreach ($t in @($Aapt, $SignerJar, $Java)) {
     if (-not (Test-Path $t)) { throw "缺少工具: $t" }
 }
 
-Write-Host "SDK      $($Bt.Name) / $($Plat.Name)"
+Write-Host "SDK      $($Bt.Name) / android-36"
 # 日志会被贴进评审/交接消息；本机路径按 AGENTS.md §10 脱敏
 Write-Host "JDK      <jdk>"
 Write-Host "KEYSTORE <toolchain>\$(Split-Path -Leaf $Keystore) (alias $Alias)"
 Write-Host ""
 
-# ---------- 清理 ----------
+# ---------- 产物目录 ----------
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
-foreach ($d in @("classes", "dex", "gen")) {
-    $p = Join-Path $Out $d
-    if (Test-Path $p) { Remove-Item -Recurse -Force $p }
-    New-Item -ItemType Directory -Force -Path $p | Out-Null
-}
-foreach ($f in @("base.apk", "aligned.apk")) {
-    $p = Join-Path $Out $f
-    if (Test-Path $p) { Remove-Item -Force $p }
-}
 
-$Gen = Join-Path $Out "gen"
-$Classes = Join-Path $Out "classes"
-$Dex = Join-Path $Out "dex"
+# ---------- 1/3 写 local.properties ----------
+Step 1 "写 local.properties（sdk.dir）"
+# Properties 里反斜杠是转义符，必须用正斜杠；该文件已 gitignore，每次构建重写
+$sdkDir = (Resolve-Path $AndroidSdk).Path -replace '\\', '/'
+[IO.File]::WriteAllLines((Join-Path $Root "local.properties"), @("sdk.dir=$sdkDir"), (New-Object Text.UTF8Encoding($false)))
 
-# ---------- 0/6 生成 R.java ----------
-Step 0 "生成 R.java"
-& $Aapt package -f -m `
-    -J $Gen `
-    -M $Manifest `
-    -S (Join-Path $App "res") `
-    -I $AndroidJar
-Assert $LASTEXITCODE "aapt -m"
-
-# ---------- 1/6 javac ----------
-Step 1 "javac"
-$Sources = @(Get-ChildItem (Join-Path $App "src"), $Gen -Recurse -Filter *.java |
-    ForEach-Object { $_.FullName })
-$JavacArgs = @(
-    "-encoding", "UTF-8",
-    "-J-Duser.language=en", "-J-Duser.country=US",
-    "-nowarn", "-source", "8", "-target", "8",
-    "-bootclasspath", $AndroidJar, "-d", $Classes
-) + $Sources
-& $Javac @JavacArgs
-Assert $LASTEXITCODE "javac"
-
-# ---------- 2/6 d8 -> classes.dex ----------
-Step 2 "d8 -> classes.dex"
-$ClassFiles = @(Get-ChildItem $Classes -Recurse -Filter *.class | ForEach-Object { $_.FullName })
-& $Java -cp $D8Jar com.android.tools.r8.D8 --release --min-api 24 --lib $AndroidJar `
-    --output $Dex @ClassFiles
-Assert $LASTEXITCODE "d8"
-
-# ---------- 3/6 aapt package ----------
-Step 3 "aapt package（含 assets）"
-$BaseApk = Join-Path $Out "base.apk"
-& $Aapt package -f `
-    -M $Manifest `
-    -S (Join-Path $App "res") `
-    -A (Join-Path $App "assets") `
-    -I $AndroidJar `
-    -F $BaseApk
-Assert $LASTEXITCODE "aapt package"
-
-# ---------- 4/6 塞入 classes.dex ----------
-Step 4 "塞入 classes.dex"
-Copy-Item (Join-Path $Dex "classes.dex") (Join-Path $Out "classes.dex") -Force
-Push-Location $Out
+# ---------- 2/3 调 Gradle ----------
+Step 2 "gradlew :app:assembleRelease"
+# JAVA_HOME / 签名变量只在子进程调用期间注入，结束恢复原值（AGENTS.md §4）
+$OldJdk = $env:JAVA_HOME; $OldKs = $env:LILCOUNT_KEYSTORE; $OldKsp = $env:LILCOUNT_KS_PASS
 try {
-    & $Aapt add -f "base.apk" "classes.dex" | Out-Null
-    Assert $LASTEXITCODE "aapt add"
-} finally { Pop-Location }
-
-# ---------- 5/6 对齐 ----------
-Step 5 "对齐（4 字节）"
-$Aligned = Join-Path $Out "aligned.apk"
-& $ZipAlign -f 4 $BaseApk $Aligned
-Assert $LASTEXITCODE "zipalign"
-
-# ---------- 6/6 签名 ----------
-Step 6 "签名"
-$KsDir = Split-Path -Parent $Keystore
-if (-not (Test-Path $KsDir)) { New-Item -ItemType Directory -Force -Path $KsDir | Out-Null }
-
-# 密钥库/别名不存在就补一个（不重建整个密钥库，避免新旧签名身份混淆）
-    & $Keytool -list -keystore $Keystore -storepass $StorePass -alias $Alias *> $null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "  生成密钥库别名 $Alias"
-    & $Keytool -genkeypair -keystore $Keystore -alias $Alias -storepass $StorePass `
-        -keypass $StorePass -dname "CN=LilCount Release, OU=Mobile, O=LilCount, C=CN" `
-        -keyalg RSA -keysize 2048 -validity 10000 *> $null
-    Assert $LASTEXITCODE "keytool -genkeypair"
+    $env:JAVA_HOME = $Jdk
+    $env:LILCOUNT_KEYSTORE = $Keystore
+    $env:LILCOUNT_KS_PASS = $StorePass
+    & "$Root\gradlew.bat" -p $Root :app:assembleRelease --no-daemon --console=plain "-PksAlias=$Alias"
+    Assert $LASTEXITCODE "gradle assembleRelease"
+} finally {
+    $env:JAVA_HOME = $OldJdk
+    $env:LILCOUNT_KEYSTORE = $OldKs
+    $env:LILCOUNT_KS_PASS = $OldKsp
 }
 
+# ---------- 3/3 复制产物 ----------
+Step 3 "复制产物"
+$Built = Join-Path $App "build\outputs\apk\release\app-release.apk"
+if (-not (Test-Path $Built)) { throw "未找到构建产物: $Built" }
 $Apk = Join-Path $Out "$Name-$Version.apk"
-& $Java -jar $SignerJar sign `
-    --ks $Keystore --ks-key-alias $Alias `
-    --ks-pass "pass:$StorePass" --key-pass "pass:$StorePass" `
-    --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true `
-    --out $Apk $Aligned
-Assert $LASTEXITCODE "apksigner sign"
+Copy-Item $Built $Apk -Force
 
+# 自检：签名证书（前 4 行）+ 包名 / 显示名核一眼（aapt dump badging 是纯文本）
 & $Java -jar $SignerJar verify --print-certs $Apk | Select-Object -First 4
 Assert $LASTEXITCODE "apksigner verify"
 
-# 自检：包名 / 显示名核一眼（aapt 1 的 dump badging 是纯文本）
 $Badging = & $Aapt dump badging $Apk
 $pkg = ($Badging | Select-String -Pattern "^package:").Line
 $label = ($Badging | Select-String -Pattern "^application-label:").Line
