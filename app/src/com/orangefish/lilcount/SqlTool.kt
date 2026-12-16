@@ -149,6 +149,14 @@ object SqlTool {
         val expectSource = BooleanArray(256)
         val sourceDone = BooleanArray(256)
         val subqueryParen = BooleanArray(256)
+        /* 括号表源列表：SQLite 允许 FROM (tbl) / FROM (tbl alias) / FROM (a JOIN b ON …)，
+           所以表源位置的括号里既可能是子查询也可能是表源列表。
+           sourceParen[d] = 该层括号是表源列表且未消费第一个 token；
+           srcAwait[d]   = 该层还没消费第一个 token（用来区分 select 子查询与表源）；
+           parenFromSource[d] = 该层括号直接开在 FROM/JOIN 表源位置（括号外的别名按现有规则拒）。 */
+        val sourceParen = BooleanArray(256)
+        val srcAwait = BooleanArray(256)
+        val parenFromSource = BooleanArray(256)
 
         while (i < n) {
             val ch = sql[i]
@@ -169,7 +177,9 @@ object SqlTool {
                 if (sawSemi) return "多条语句被拒绝（只接受单条 SELECT）"
                 /* SQLite 允许字符串字面量出现在 FROM/JOIN 的表名位置（`FROM 'sqlite_master' ledger`），
                    别名会让计划层只看到别名，所以表源位置一律拒绝，与 " ` [ 三种引法同口径。 */
-                if (expectSource[depth] || sourceDone[depth]) return "表源只允许裸标识符或 (SELECT …)"
+                if (expectSource[depth] || sourceDone[depth] || (sourceParen[depth] && srcAwait[depth])) {
+                    return "表源只允许裸标识符或 (SELECT …)"
+                }
                 first = false
                 var j = i + 1
                 var closed = false
@@ -186,7 +196,9 @@ object SqlTool {
             if (ch == '"' || ch == '`' || ch == '[') {
                 if (first) return "只接受单条 SELECT"
                 if (sawSemi) return "多条语句被拒绝（只接受单条 SELECT）"
-                if (expectSource[depth] || sourceDone[depth]) return "表源只允许裸标识符或 (SELECT …)"
+                if (expectSource[depth] || sourceDone[depth] || (sourceParen[depth] && srcAwait[depth])) {
+                    return "表源只允许裸标识符或 (SELECT …)"
+                }
                 first = false
                 val close = when (ch) { '"' -> '"'; '`' -> '`'; else -> ']' }
                 var j = i + 1
@@ -230,11 +242,21 @@ object SqlTool {
                 if (FORBIDDEN_NAMES.contains(lower)) return "拒绝系统表 $name"
                 if (FORBIDDEN_FUNCS.contains(lower)) return "拒绝函数 $name"
                 if (DML_KEYWORDS.contains(lower)) return "拒绝关键字 $lower（只读单 SELECT）"
-                if (expectSource[depth]) {
-                    if (!WHITELIST.contains(lower)) return "表不在白名单: $name（" + WHITELIST.joinToString(", ") + "）"
-                    var k = i
-                    while (k < n && sql[k].isWhitespace()) k++
-                    if (k < n && sql[k] == '(') return "拒绝表值函数 ${name}(...)"
+                if (sourceParen[depth] && srcAwait[depth]) {
+                    /* 括号表源列表的第一个 token：select → 子查询（放行，按既有逻辑继续）；
+                       其它标识符 → 表源，必须在白名单内，括号内别名由 sourceDone 分支拒掉。 */
+                    srcAwait[depth] = false
+                    if (lower == "select") {
+                        sourceParen[depth] = false
+                        subqueryParen[depth] = true
+                    } else {
+                        val deny = sourceDeny(name, lower, i, sql)
+                        if (deny != null) return deny
+                        sourceDone[depth] = true
+                    }
+                } else if (expectSource[depth]) {
+                    val deny = sourceDeny(name, lower, i, sql)
+                    if (deny != null) return deny
                     expectSource[depth] = false
                     sourceDone[depth] = true
                 } else if (sourceDone[depth]) {
@@ -263,7 +285,14 @@ object SqlTool {
                 if (depth >= expectSource.size) return "嵌套过深"
                 if (expectSource[depth - 1]) {
                     expectSource[depth - 1] = false
-                    subqueryParen[depth] = true
+                    sourceParen[depth] = true
+                    srcAwait[depth] = true
+                    parenFromSource[depth] = true
+                } else if (sourceParen[depth - 1] && srcAwait[depth - 1]) {
+                    /* 括号表源列表里的嵌套括号：里面同样是表源列表（`((ledger))` / `((meta) t)`） */
+                    srcAwait[depth - 1] = false
+                    sourceParen[depth] = true
+                    srcAwait[depth] = true
                 }
                 i++
                 continue
@@ -272,10 +301,18 @@ object SqlTool {
                 if (first) return "只接受单条 SELECT"
                 first = false
                 if (depth <= 0) return "括号不配对"
+                if (sourceParen[depth] && srcAwait[depth]) return "表源只允许裸标识符或 (SELECT …)"
                 val wasSub = subqueryParen[depth]
+                val wasSrc = sourceParen[depth]
+                val fromSrc = parenFromSource[depth]
                 subqueryParen[depth] = false
+                sourceParen[depth] = false
+                srcAwait[depth] = false
+                parenFromSource[depth] = false
                 depth--
-                if (wasSub) sourceDone[depth] = true
+                /* 表源列表关闭 → 括号后的别名按现有规则拒；直接开在 FROM 位置的子查询同理。
+                   嵌在表源列表里的子查询（`((SELECT …) t)`）保留别名空间。 */
+                if (wasSrc || (wasSub && fromSrc)) sourceDone[depth] = true
                 i++
                 continue
             }
@@ -292,9 +329,20 @@ object SqlTool {
             /* 数字 / 运算符 / 其它标点 */
             if (first) return "只接受单条 SELECT"
             first = false
-            if (expectSource[depth]) return "表源只能是裸标识符或 (SELECT …)"
+            if (expectSource[depth] || (sourceParen[depth] && srcAwait[depth])) {
+                return "表源只能是裸标识符或 (SELECT …)"
+            }
             i++
         }
+        return null
+    }
+
+    /** 表源位置的裸标识符：必须在白名单内，且不能是表值函数调用。 */
+    private fun sourceDeny(name: String, lower: String, afterName: Int, sql: String): String? {
+        if (!WHITELIST.contains(lower)) return "表不在白名单: $name（" + WHITELIST.joinToString(", ") + "）"
+        var k = afterName
+        while (k < sql.length && sql[k].isWhitespace()) k++
+        if (k < sql.length && sql[k] == '(') return "拒绝表值函数 $name(...)"
         return null
     }
 

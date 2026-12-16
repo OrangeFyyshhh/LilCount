@@ -104,6 +104,55 @@ class SqlToolStaticTest {
         }
     }
 
+    /** B1-R1（第二轮）：表源被括号包住时，括号里同样是表源位置，必须逐项检查。 */
+    @Test
+    fun parenWrappedSourceDenied() {
+        for (sql in arrayOf(
+            /* 引号串在括号内的表源位置（别名在括号里，计划层只看到别名） */
+            "SELECT * FROM ('sqlite_master' ledger)",
+            "SELECT * FROM (('sqlite_master') ledger)",
+            "SELECT * FROM ('meta' ledger)",
+            "SELECT * FROM (('pragma_database_list') ledger)",
+            "SELECT * FROM ('pragma_table_info'('ledger') ledger)",
+            "SELECT * FROM ('sqlite_master' ledger) WHERE type='table'",
+            "SELECT * FROM (('sqlite_master'))",
+            /* 非白名单裸表名在括号内（meta 不在白名单） */
+            "SELECT * FROM ((meta) t)",
+            "SELECT * FROM ((meta))",
+            /* 嵌套括号递归生效 */
+            "SELECT * FROM (((('sqlite_master')) ledger))",
+            /* 子查询 / 表达式里再套一层括号表源 */
+            "SELECT * FROM ledger WHERE id IN (SELECT id FROM (('sqlite_master') x))",
+            "SELECT * FROM (SELECT * FROM (('sqlite_master') x))",
+            /* 括号里带引号的表源一律拒（白名单名也一样，与 FROM 'ledger' 同口径） */
+            "SELECT * FROM (('ledger') t)",
+            "SELECT * FROM ('ledger' ledger)",
+            "SELECT * FROM (\"sqlite_master\")",
+            "SELECT * FROM (`sqlite_master`)",
+            "SELECT * FROM ([sqlite_master])"
+        )) {
+            assertNotNull("括号内的表源必须拒绝: $sql", SqlTool.staticCheck(sql))
+        }
+    }
+
+    /** 括号表源列表里裸标识符仍合法：`FROM (ledger)` / `FROM (a JOIN b …)` 不许误伤。 */
+    @Test
+    fun parenWrappedBareSourceAllowed() {
+        for (sql in arrayOf(
+            "SELECT * FROM (ledger)",
+            "SELECT * FROM ((ledger))",
+            "SELECT * FROM (ledger JOIN portfolio ON 1=1)",
+            "SELECT * FROM (SELECT * FROM ledger)",
+            "SELECT * FROM ((SELECT * FROM ledger) t)",
+            "SELECT * FROM (SELECT * FROM ledger WHERE cat='meta')",
+            "SELECT * FROM ledger WHERE cat IN ('food','ride')",
+            "SELECT * FROM ledger WHERE note LIKE '%a%'",
+            "SELECT * FROM v_month"
+        )) {
+            assertNull(sql, SqlTool.staticCheck(sql))
+        }
+    }
+
     @Test
     fun bigramRules() {
         /* spec §8.2：基金持仓成本 查 持仓 命中；单字 苹 为 0（已知限制） */
