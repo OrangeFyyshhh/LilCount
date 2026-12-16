@@ -60,6 +60,22 @@ class S1SqlToolExecTest {
         /* 评审 §6 B1 验收第 2 条：单引号表源 + 别名（SQLite 允许字符串字面量当表名） */
         assertTrue(ds.sqlQuery("SELECT * FROM 'sqlite_master' ledger").startsWith("ERROR E_DENY"))
         assertTrue(ds.sqlQuery("SELECT * FROM 'pragma_database_list' ledger").startsWith("ERROR E_DENY"))
+        /* B1-R1（第二轮）：表源被括号包住时，括号里的表源位置也必须被静态层拦下 */
+        for (sql in arrayOf(
+            "SELECT * FROM ('sqlite_master' ledger)",
+            "SELECT * FROM (('sqlite_master') ledger)",
+            "SELECT * FROM ('meta' ledger)",
+            "SELECT * FROM (('pragma_database_list') ledger)",
+            "SELECT * FROM ((meta) t)"
+        )) {
+            val out = ds.sqlQuery(sql)
+            assertTrue("必须是 E_DENY: $sql -> $out", out.startsWith("ERROR E_DENY"))
+            /* 必须是静态层拦下：计划层的兜底文案是「查询计划引用了白名单之外的对象」 */
+            assertFalse("必须由静态层拒绝（不是计划层兜底）: $sql -> $out",
+                out.contains("查询计划引用了白名单之外的对象"))
+            println("B1-R1 实测: $sql\n  -> " + out.replace("\n", " | "))
+        }
+        assertTrue(ds.sqlQuery("SELECT COUNT(*) AS n FROM ledger").startsWith("{\"ok\":true"))
         assertTrue(ds.sqlQuery("SELECT COUNT(*) AS n FROM ledger; -- 尾注释").startsWith("{\"ok\":true"))
         val again = JSONObject(ds.sqlQuery("SELECT COUNT(*) AS n FROM v_cat"))
         assertTrue(again.getBoolean("ok"))
