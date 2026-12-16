@@ -1,8 +1,10 @@
 package com.orangefish.lilcount;
 
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
 import android.app.Activity;
 import android.content.ContentValues;
+import android.content.DialogInterface;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -35,6 +37,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 壳：assets 里的网页通过 https://appassets.local 提供，
@@ -47,6 +51,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private boolean pendingLedger = false;
     private UpdateManager updater;
+    private DataStore dataStore;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     static final int REQ_PICK_BOOK = 4301;
     private volatile boolean importing;
@@ -152,6 +157,9 @@ public class MainActivity extends Activity {
 
     private void boot() {
         web = new WebView(this);
+        /* S1 数据层（spec-s1-data §1 / §3.3）：首屏不阻塞，迁移在单线程 worker 上做，
+           完成后经 __dataReady 回推快照。 */
+        dataStore = new DataStore(this, json -> postJs("__dataReady", json));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -420,6 +428,102 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String deleteBook(String id) {
             return BookStore.delete(MainActivity.this, id) ? "ok" : "__ERR__io";
         }
+
+        /* ---------------- S1 数据层桥（spec-s1-data §1，0/1 参、全返回字符串） ---------------- */
+
+        @JavascriptInterface
+        public String dataBootstrap(String raw) {
+            return dataStore == null ? "queued" : dataStore.dataBootstrap(raw == null ? "" : raw);
+        }
+
+        @JavascriptInterface
+        public String dataApply(String opJson) {
+            return dataStore == null ? "error" : dataStore.dataApply(opJson == null ? "" : opJson);
+        }
+
+        @JavascriptInterface
+        public String dataRollback() {
+            if (dataStore != null) dataStore.dataRollback();
+            return "ok";
+        }
+
+        @JavascriptInterface
+        public String dataEnable(String raw) {
+            return dataStore == null ? "error" : dataStore.dataEnable(raw == null ? "" : raw);
+        }
+
+        @JavascriptInterface
+        public String dataMode() {
+            return dataStore == null ? "sqlite" : dataStore.mode();
+        }
+
+        @JavascriptInterface
+        public String sqlQuery(String sql) {
+            return dataStore == null ? "ERROR E_DENY: 数据层未初始化\n" + SqlTool.HINT
+                    : dataStore.sqlQuery(sql == null ? "" : sql);
+        }
+
+        /** 隐藏手势确认框（spec §4 两条文案）：payload={"action":"rollback"} 或 {"action":"enable","raw":"..."}；
+         * 确认后调同一组 DataStore.dataRollback()/dataEnable(raw) 并 toast；返回 "ok"/"cancel"。 */
+        @JavascriptInterface
+        public String dataConfirm(String payload) {
+            final DataStore ds = dataStore;
+            if (ds == null) return "cancel";
+            final String action;
+            final String raw;
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(payload == null ? "" : payload);
+                action = o.optString("action", "");
+                raw = o.optString("raw", "");
+            } catch (Throwable t) {
+                return "cancel";
+            }
+            final boolean isRollback = "rollback".equals(action);
+            if (!isRollback && !"enable".equals(action)) return "cancel";
+            if (isRollback && "local".equals(ds.mode())) return "cancel";
+            if (!isRollback && !"local".equals(ds.mode())) return "ok";
+            final String[] res = {"cancel"};
+            final CountDownLatch latch = new CountDownLatch(1);
+            final String r = raw == null ? "" : raw;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    AlertDialog d = new AlertDialog.Builder(MainActivity.this)
+                            .setMessage(isRollback
+                                    ? "改用旧存储？本地数据库会被删除，账目仍保留。"
+                                    : "重新启用本地数据库？会从当前账目重建。")
+                            .setPositiveButton(isRollback ? "改用旧存储" : "启用", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    if (isRollback) ds.dataRollback();
+                                    else ds.dataEnable(r);
+                                    android.widget.Toast.makeText(MainActivity.this,
+                                            isRollback ? "已切回旧存储" : "已启用本地数据库",
+                                            android.widget.Toast.LENGTH_SHORT).show();
+                                    res[0] = "ok";
+                                }
+                            })
+                            .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    res[0] = "cancel";
+                                }
+                            })
+                            .create();
+                    d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                        @Override
+                        public void onDismiss(DialogInterface dialog) { latch.countDown(); }
+                    });
+                    d.show();
+                }
+            });
+            try {
+                latch.await();
+            } catch (InterruptedException ignored) {
+                return "cancel";
+            }
+            return res[0];
+        }
     }
 
     @Override
@@ -434,6 +538,10 @@ public class MainActivity extends Activity {
         if (updater != null) {
             updater.detach();
             updater = null;
+        }
+        if (dataStore != null) {
+            dataStore.shutdown();   // 停 worker 关库；文件保留，下次启动重开
+            dataStore = null;
         }
         if (web != null) {
             web.destroy();

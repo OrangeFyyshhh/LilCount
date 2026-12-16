@@ -33,9 +33,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_1_8
     }
 
-    sourceSets["main"].apply {                          // 见 §2
+    sourceSets["main"].apply {                          // 见 §2（S1：java 源根改 src/com，避免递归吞嵌套 src/test，协调者 2026-12-16 批准）
         manifest.srcFile("AndroidManifest.xml")
-        java.srcDirs("src")
+        java.srcDirs("src/com")
         res.srcDirs("res")
         assets.srcDirs("assets")
     }
@@ -60,6 +60,12 @@ android {
     }
 
     lint { checkReleaseBuilds = false }   // 旧链路无 lint；避免 lintVital 把 release 构建拦下
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true   // Robolectric 需要 manifest / 资源（S1 单测）
+        }
+    }
 }
 
 // 签名校验只在实际要出包的调用上触发（§4）：编译 / 资源合并 / assets 合并等任务在无凭据时照常可跑
@@ -76,3 +82,11 @@ kotlin {
 }
 
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }   // 旧链路 -encoding UTF-8；Windows javac 默认 GBK
+
+// S1 数据层单测（spec §7）：测试依赖不进运行时（协调者 2026-12-16 批准 stdlib 进 main：
+// 根 gradle.properties 关了默认 stdlib 注入，S1 主代码起 Kotlin 必须有语言运行时；非第三方库）
+dependencies {
+    implementation(kotlin("stdlib"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+}

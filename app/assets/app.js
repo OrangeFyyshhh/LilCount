@@ -98,7 +98,70 @@
       S.prefs = Object.assign(S.prefs, p.prefs || {});
     }
   } catch (e) {}
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+  /* S1 数据层（spec-s1-data §3.3）：save(op) 先把写操作交原生（SQLite），再照旧写 lilcount.v1 镜像；
+     镜像失败不影响内存与 SQLite。op 缺省 = 0.40 原行为（只写镜像）。 */
+  var dataDirty = false;   /* __dataReady 前有本地新写入：不用快照覆盖内存 S（写入本身已入队） */
+  function save(op) {
+    if (op) {
+      dataDirty = true;
+      try { nativeCall("dataApply", JSON.stringify(op)); } catch (e) {}
+    }
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  }
+
+  /* 启动尾部调：复制 lilcount.v1 原文入队，原生单线程 worker 迁移/开库，完成后 __dataReady 回推（§3.3） */
+  function dataBootstrap() {
+    var raw = "";
+    try { raw = localStorage.getItem(KEY) || ""; } catch (e) {}
+    dataDirty = false;
+    nativeCall("dataBootstrap", raw);
+  }
+  window.__dataReady = function (json) {
+    var o = null;
+    try { o = JSON.parse(json); } catch (e) { return; }
+    if (!o || o.state !== "ready" || !o.snapshot) return;
+    if (dataDirty) return;
+    var snap = o.snapshot;
+    S.ledger = Array.isArray(snap.ledger) ? snap.ledger : [];
+    S.portfolio = Array.isArray(snap.portfolio) ? snap.portfolio : [];
+    S.prefs = Object.assign({ sound: true, haptic: true }, snap.prefs || {});
+    renderLedger(); renderStats(); paintSwitches();
+  };
+
+  /* S1 导入规范化（spec §3.5，与原生 Migration.normalize 同口径）：
+     缺 kind → expense，未知 kind 归 expense；缺 cat → other；缺 note → ""；
+     缺 id → legacy-<i>-<ts>；非对象、ts 非有限正整数、金额非有限/为负/分非安全整数 → 该条不可规范化（整包拒绝）。 */
+  function normRec(r, i) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+    if (typeof r.ts !== "number" || !isFinite(r.ts) || r.ts <= 0 || Math.floor(r.ts) !== r.ts || r.ts > 9007199254740991) return null;
+    if (typeof r.amount !== "number" || !isFinite(r.amount) || r.amount < 0) return null;
+    var cents = Math.round(r.amount * 100);
+    if (!isFinite(cents) || cents < 0 || cents > 9007199254740991) return null;
+    var kind = (r.kind === "income" || r.kind === "save") ? r.kind : "expense";
+    var cat = "other";
+    if (typeof r.cat === "string") cat = r.cat;
+    else if (typeof r.cat === "number" && isFinite(r.cat)) cat = String(r.cat);
+    var note = typeof r.note === "string" ? r.note : (typeof r.note === "number" && isFinite(r.note) ? String(r.note) : "");
+    var id = typeof r.id === "string" ? r.id : (typeof r.id === "number" && isFinite(r.id) ? String(r.id) : "");
+    if (!id) id = "legacy-" + i + "-" + r.ts;
+    return { id: id, ts: r.ts, amount: cents / 100, kind: kind, cat: cat, note: note };
+  }
+  function importValid(obj) {
+    for (var i = 0; i < obj.ledger.length; i++) { if (!normRec(obj.ledger[i], i)) return false; }
+    return true;
+  }
+  /* 内存 S.ledger 与库保持一致：重复 id 后者胜（保留首次出现位置），与 INSERT OR REPLACE 一致 */
+  function importNormalize(list) {
+    var out = [], seen = {};
+    for (var i = 0; i < list.length; i++) {
+      var r = normRec(list[i], i);
+      if (!r) continue;
+      if (seen[r.id]) {
+        for (var j = 0; j < out.length; j++) { if (out[j].id === r.id) { out[j] = r; break; } }
+      } else { seen[r.id] = true; out.push(r); }
+    }
+    return out;
+  }
 
   /* ---------------- 声音：纯合成，没有音频文件 ---------------- */
   /* 手势期间绝不构造 AudioContext（spec-gooey-c §3.1）：构造 23–30ms 且 state=suspended，
@@ -1289,6 +1352,7 @@
     if (!(amt > 0)) return;
     var dstr = $("dateInput").value || ymd(new Date());
     var ts = new Date(dstr + "T12:00:00").getTime();
+    var recOp = null;
     if (draft.editId) {
       S.ledger.forEach(function (r) {
         if (r.id === draft.editId) {
@@ -1299,21 +1363,25 @@
           r.kind = draft.kind;
           r.note = $("noteInput").value.trim();
           r.ts = isNaN(nd.getTime()) ? ts : nd.getTime();
+          recOp = r;
         }
       });
     } else {
-      S.ledger.push({
+      recOp = {
         id: Date.now() + "-" + Math.random().toString(36).slice(2, 7),
         ts: ts,
         amount: Math.round(amt * 100) / 100,
         cat: draft.cat,
         kind: draft.kind,
         note: $("noteInput").value.trim()
-      });
+      };
+      S.ledger.push(recOp);
     }
     var wasSave = draft.kind === "save";
     var editIdNow = draft.editId;
-    save(); audio.coin(draft.cat); haptic(12);
+    save(recOp ? { op: "ledger.upsert",
+      record: { id: recOp.id, ts: recOp.ts, amount: recOp.amount, kind: recOp.kind, cat: recOp.cat, note: recOp.note } } : null);
+    audio.coin(draft.cat); haptic(12);
     dismiss();
     renderLedger(); renderStats();
     toast((editIdNow ? "已改好 " : wasSave ? "已存入 " : "已记 ") + money(amt));
@@ -1340,7 +1408,8 @@
   $("recDelete").addEventListener("click", function () {
     if (!currentRec) return;
     S.ledger = S.ledger.filter(function (x) { return x.id !== currentRec.id; });
-    save(); audio.thud(); haptic(14);
+    save({ op: "ledger.delete", id: currentRec.id });
+    audio.thud(); haptic(14);
     dismiss(); renderLedger(); toast("已删除");
   });
 
@@ -1385,7 +1454,8 @@
     (function (b) {
       b.addEventListener("click", function () {
         S.prefs.scheme = b.dataset.scheme;
-        save(); applyTheme(); paintThemeUI(); haptic(6); audio.key();
+        save({ op: "prefs.set", prefs: { scheme: S.prefs.scheme } });
+        applyTheme(); paintThemeUI(); haptic(6); audio.key();
       });
     })(schemeBtns[si]);
   }
@@ -1403,14 +1473,14 @@
     $("soundBtn").innerHTML = S.prefs.sound ? I.sound : I.soundOff;
   }
   $("rowSound").addEventListener("click", function () {
-    S.prefs.sound = !S.prefs.sound; save(); paintSwitches(); haptic(6);
+    S.prefs.sound = !S.prefs.sound; save({ op: "prefs.set", prefs: { sound: S.prefs.sound } }); paintSwitches(); haptic(6);
     if (S.prefs.sound) audio.key();
   });
   $("rowHaptic").addEventListener("click", function () {
-    S.prefs.haptic = !S.prefs.haptic; save(); paintSwitches(); haptic(10);
+    S.prefs.haptic = !S.prefs.haptic; save({ op: "prefs.set", prefs: { haptic: S.prefs.haptic } }); paintSwitches(); haptic(10);
   });
   $("soundBtn").addEventListener("click", function () {
-    S.prefs.sound = !S.prefs.sound; save(); paintSwitches(); haptic(6);
+    S.prefs.sound = !S.prefs.sound; save({ op: "prefs.set", prefs: { sound: S.prefs.sound } }); paintSwitches(); haptic(6);
     if (S.prefs.sound) audio.key();
     toast(S.prefs.sound ? "声音已开" : "已静音");
   });
@@ -1418,7 +1488,15 @@
   $("rowExport").addEventListener("click", function () {
     $("dataTitle").textContent = "导出备份";
     $("dataSub").textContent = "复制下面的文字存好，换手机时粘回来。";
-    $("dataArea").value = JSON.stringify(S, null, 1);
+    /* S1（§3.5）：{ledger,portfolio,prefs}；ledger 按 ts ASC, id ASC，amount 为元 */
+    var exLedger = S.ledger.slice().sort(function (a, b) {
+      return (a.ts - b.ts) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    }).map(function (r) {
+      return { id: r.id, ts: r.ts, amount: r.amount, kind: r.kind, cat: r.cat, note: r.note };
+    });
+    $("dataArea").value = JSON.stringify({
+      ledger: exLedger, portfolio: S.portfolio, prefs: S.prefs
+    }, null, 1);
     $("dataArea").readOnly = true;
     $("dataAction").textContent = "复制";
     $("dataAction").dataset.mode = "export";
@@ -1448,9 +1526,20 @@
       try {
         var obj = JSON.parse($("dataArea").value);
         if (!obj || !Array.isArray(obj.ledger)) throw new Error("bad");
-        S.ledger = obj.ledger || [];
-        S.prefs = Object.assign(S.prefs, obj.prefs || {});
-        save(); dismiss();
+        /* S1：任意一条账目不可规范化则整包拒绝（spec §3.5），提示沿用 0.40 */
+        if (!importValid(obj)) throw new Error("bad");
+        S.ledger = importNormalize(obj.ledger);
+        var importData = { ledger: obj.ledger };
+        if (obj.prefs && typeof obj.prefs === "object" && !Array.isArray(obj.prefs)) {
+          S.prefs = Object.assign(S.prefs, obj.prefs);
+          importData.prefs = obj.prefs;
+        }
+        if (Array.isArray(obj.portfolio)) {
+          S.portfolio = obj.portfolio.filter(function (x) { return x && x.code; });
+          importData.portfolio = obj.portfolio;
+        }
+        save({ op: "import.apply", data: importData });
+        dismiss();
         renderLedger(); paintSwitches();
         toast("导入成功"); audio.chime();
       } catch (e) { toast("这串数据看不懂"); audio.thud(); }
@@ -1461,7 +1550,7 @@
   $("rowClear").addEventListener("click", function () {
     if (!confirm("清空所有账目？这个操作没法撤销。")) return;
     S.ledger = [];
-    save();
+    save({ op: "ledger.clear" });
     /* 忽略版本单独存在 lilcount.updateIgnored，清空数据时一并删掉（与 lilcount.quotes 同处理） */
     try { localStorage.removeItem("lilcount.updateIgnored"); } catch (e) {}
     renderLedger();
@@ -3979,6 +4068,43 @@
     }, 0);
   }
 
+  /* ---------------- 回滚/恢复隐藏手势（spec-s1-data §3.4） ---------------- */
+  /* 「我的」页版本提示 1.2s 隐藏长按 → 原生确认框：sqlite 模式切旧存储、local 模式重建启用。
+     默认视觉一个像素不变；回滚不碰任何 localStorage 键，镜像仍在 lilcount.v1。 */
+  function bindRollbackGesture() {
+    var vh = $("versionHint");
+    if (!vh) return;
+    /* 长按 1.2s 前系统文本选择菜单会抢走手势并触发 pointercancel：禁选与 contextmenu（不改视觉） */
+    try { vh.style.userSelect = "none"; vh.style.webkitUserSelect = "none"; vh.style.webkitTouchCallout = "none"; } catch (e) {}
+    vh.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    var timer = null, fired = false;
+    function stopPress() { if (timer) { clearTimeout(timer); timer = null; } }
+    vh.addEventListener("pointerdown", function () {
+      fired = false;
+      stopPress();
+      timer = setTimeout(function () {
+        timer = null;
+        fired = true;
+        var mode = nativeCall("dataMode");
+        if (mode === "sqlite") {
+          var r1 = nativeCall("dataConfirm", JSON.stringify({ action: "rollback" }));
+          if (r1 === "ok") dataDirty = false;   /* 回滚不改 localStorage；下次 enable 从镜像重建 */
+        } else if (mode === "local") {
+          var raw = "";
+          try { raw = localStorage.getItem(KEY) || ""; } catch (e) {}
+          var r2 = nativeCall("dataConfirm", JSON.stringify({ action: "enable", raw: raw }));
+          if (r2 === "ok") dataDirty = false;   /* 重建输入就是当前镜像，快照与内存一致 */
+        }
+      }, 1200);
+    });
+    var stopEvents = ["pointerup", "pointercancel", "pointerleave"];
+    for (var k = 0; k < stopEvents.length; k++) vh.addEventListener(stopEvents[k], stopPress);
+    /* 长按已触发过手势：吞掉随后的 click，避免误触其它逻辑 */
+    vh.addEventListener("click", function (e) {
+      if (fired) { e.preventDefault(); e.stopPropagation(); fired = false; }
+    });
+  }
+
   /* ---------------- 启动 ---------------- */
   bindAmountInput();
   renderCats();
@@ -3995,4 +4121,7 @@
   syncUpdateState();   /* 已下好待装的包：离线 / 无新版时也能从界面到达（评审第 4 条） */
   paintVersionHints();
   coldStartUpdateCheck();
+  /* S1（§3.3）：首屏已按 0.40 读完 S 并渲染，再把原文交原生单线程 worker 迁移；完成时 __dataReady 回填 */
+  dataBootstrap();
+  bindRollbackGesture();
 })();
