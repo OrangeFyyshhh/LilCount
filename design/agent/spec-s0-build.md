@@ -137,12 +137,11 @@ android {
 
     signingConfigs {
         create("release") {
-            require(ksPath.isNotBlank() && file(ksPath).exists()) { "缺少 LILCOUNT_KEYSTORE（需指向仓库外共享 keystore）" }
-            require(ksPass.isNotBlank()) { "缺少 LILCOUNT_KS_PASS" }
-            storeFile = file(ksPath)
-            storePassword = ksPass
+            // 只赋值，不校验：校验放到 §4 的 taskGraph 钩子，编译类任务才能在无凭据时跑通
+            storeFile = if (ksPath.isNotBlank()) file(ksPath) else null
+            storePassword = ksPass.ifBlank { null }
             keyAlias = ksAlias
-            keyPassword = ksPass
+            keyPassword = ksPass.ifBlank { null }
             enableV1Signing = true      // 对齐旧链路 --v1-signing-enabled true
             enableV2Signing = true      // 对齐旧链路 --v2-signing-enabled true
         }
@@ -156,6 +155,15 @@ android {
     }
 
     lint { checkReleaseBuilds = false }   // 旧链路无 lint；避免 lintVital 把 release 构建拦下
+}
+
+// 签名校验只在实际要出包的调用上触发（§4）：编译 / 资源合并 / assets 合并等任务在无凭据时照常可跑
+gradle.taskGraph.whenReady {
+    val signing = allTasks.any { it.name == "packageRelease" || it.name.startsWith("signRelease") }
+    if (signing) {
+        require(ksPath.isNotBlank() && file(ksPath).exists()) { "缺少 LILCOUNT_KEYSTORE（需指向仓库外共享 keystore）" }
+        require(ksPass.isNotBlank()) { "缺少 LILCOUNT_KS_PASS" }
+    }
 }
 
 kotlin {
@@ -186,7 +194,11 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }   // 
 - `storePassword` / `keyPassword` 相同（旧链路 `--ks-pass` 与 `--key-pass` 同值）。
 - 不写 `gradle.properties`、不写 `local.properties`、不打印、不把路径拼进异常信息。
 - 报错文案固定为「缺少 LILCOUNT_KEYSTORE（需指向仓库外共享 keystore）」/「缺少 LILCOUNT_KS_PASS」，**不含路径与口令**。
-- 配置期校验（缺变量即失败）：因为唯一入口 `build.ps1` 总会注入这两个变量；直接 `gradlew` 时必须先设好它们。
+- **执行期校验，不在配置期**（r2，2026-12-16）：`signingConfigs` 只赋值不 `require`；校验放 `gradle.taskGraph.whenReady`，
+  仅当本次任务图含 `packageRelease` / `signRelease*` 时才 `require` 两个变量。这样
+  `:app:compileReleaseJavaWithJavac`、`processReleaseResources`、`mergeReleaseAssets` 等**完全不涉及签名的任务在无凭据时也能跑**，
+  编译面可以先行验收；「缺变量即失败」仍然成立，只是推迟到真正要出包的那一步。唯一入口 `build.ps1` 照旧每次注入；
+  直接 `gradlew` 出包时必须先设好两个变量。
 - 不用 `org.gradle.logging.level=info` 之类会打参数的配置；`build.ps1` 调 Gradle 时不加 `--info` / `--debug` / `--stacktrace`。
 - 多 worktree 必须指向同一份 keystore（`AGENTS.md §4`），否则证书指纹对不上、无法覆盖安装。
 - 不自动生成 key：旧脚本的 `keytool` 自动补别名段删除；keystore 缺失直接失败（避免静默换签名身份）。
@@ -220,8 +232,7 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }   // 
 2. **加** 3 步（沿用 `Step` 风格，编号 `1/3`–`3/3`）：
    - `1/3` 写 `local.properties`：`sdk.dir=<AndroidSdk 把 \ 换成 />`（Properties 里反斜杠是转义符，必须用正斜杠；该文件已 gitignore）。
    - `2/3` 调 Gradle：`& "$Root\gradlew.bat" -p $Root :app:assembleRelease --no-daemon --console=plain "-PksAlias=$Alias"`。
-     - 子进程环境**只在构建期间设置、结束恢复原值**：`$env:JAVA_HOME = $Jdk`、`$env:LILCOUNT_KEYSTORE = $Keystore`、`$env:LILCOUNT_KS_PASS = $StorePass`。
-     - 失败时不吞输出：Gradle 原始错误行照打，再 `throw "gradle assembleRelease 失败（exit N）"`。
+     子进程环境**只在构建期间设置、结束恢复原值**（`JAVA_HOME` / `LILCOUNT_KEYSTORE` / `LILCOUNT_KS_PASS`）；失败不吞输出，Gradle 原始错误行照打，再 `throw "gradle assembleRelease 失败（exit N）"`。
    - `3/3` 复制产物：`app\build\outputs\apk\release\app-release.apk` → `out\$Name-$Version.apk`（**输出名不变**）；源文件不存在直接 `throw`。
 3. **不抽公共函数**、不保留 `-Engine` 参数（理由 §6.4）。
 
@@ -252,15 +263,13 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }   // 
 | `WidgetProvider.java` | 2.0 KB | 编译，零修改 | 唯一引用 `R` 的类：`R.layout.widget`、`R.id.w_today`、`R.id.w_month`、`R.id.w_root`——namespace 与包名相同，`R` 解析不变 |
 | `CrashActivity.java` | 1.7 KB | 编译，零修改 | 崩溃页，纯代码建 View，无 `R` |
 
-要点：**没有包名要改**（`package com.orangefish.lilcount` 与 namespace 一致）；**没有 `R` import 要改**；
-**没有 `@JavascriptInterface` 要改**；**没有代码引用 `BuildConfig`**（已 grep 确认）。
+要点：没有包名、`R` import、`@JavascriptInterface` 要改，也没有代码引用 `BuildConfig`（已 grep 确认）。
 `R` 由 AGP 生成（包 `com.orangefish.lilcount.R`），不再需要 `aapt package -m -J out/gen`。
 
 ## 8. 现状事实（等价性以此为准，勿凭印象）
 
-- **5 个 tab**：`app/assets/app.js:290` `TAB_ORDER = ["ledger","stats","fund","me","shelf"]`；
-  `app/assets/index.html:616-640` 五个 `.tab`，文案依次 **账本 / 统计 / 查询 / 我的 / 书架**，
-  `data-tab="fund"` 的 `aria-label` 是 **「查询」**（不是「持仓」）。
+- **5 个 tab**：`app.js:290` `TAB_ORDER = ["ledger","stats","fund","me","shelf"]`；`index.html:616-640` 五个 `.tab`，
+  文案依次 **账本 / 统计 / 查询 / 我的 / 书架**，`data-tab="fund"` 的 `aria-label` 是 **「查询」**（不是「持仓」）。
 - **localStorage 键**（S0 不迁移、不改名、不删除）：
   - `lilcount.v1`（`app.js:77`，`S` 的 `save()` 写这里；`migrateKey` 从 `strangeluv.v1` 搬）
   - `lilcount.reader`（`app.js:2703`）
@@ -282,12 +291,12 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }   // 
 | 5 | versionName | 同上 | `versionName='0.40.0'` |
 | 6 | SDK 面 | 同上 | `sdkVersion:'24'` 且 `targetSdkVersion:'34'` |
 | 7 | 签名不变 | `apksigner verify --print-certs out\LilCount-0.40.0.apk` | SHA-256 与基线**逐字符相同** |
-| 8 | 可覆盖安装 0.40.0 | 真机先装 0.40.0 → `adb install -r out\LilCount-0.40.0.apk` | 输出 `Success`；无 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` |
+| 8 | 可覆盖安装 0.40.0 | 真机先装 0.40.0 → `adb install -r` | `Success`；无 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` |
 | 9 | 5 个 tab | 冷启动后逐个点底部导航 | 顺序为 账本/统计/查询/我的/书架；`data-tab` 为 ledger/stats/fund/me/shelf；查询页标题「查询」；无白屏 |
 | 10 | 冷启动 | 桌面点图标 | 直接进账本；不出现 `CrashActivity` |
-| 11 | localStorage 键 | 升级后检查账本/阅读器/查询记录/忽略版本 | `lilcount.v1` 账目不变；`lilcount.reader` 进度还在；`lilcount.fundLog`/`fundRecent` 查询记录还在；`lilcount.updateIgnored` 仍生效；`lilcount.quotes` 不存在；`strangeluv.*` 未被删 |
+| 11 | localStorage 键 | 升级后逐键检查 | `v1` 账目、`reader` 进度、`fundLog`/`fundRecent` 记录、`updateIgnored` 全在；`quotes` 不存在；`strangeluv.*` 未删 |
 | 12 | widget | 长按桌面加 4×1 小组件 | 显示今日/本月金额；点按进记账层 |
-| 13 | 自动更新 | 我的 → 检查更新（冷启动也会自动查） | 能连 `UPDATE_JSON_URL`（Gitee `update.json`）；同版给「已是最新版本」；断网失败有提示、不崩 |
+| 13 | 自动更新 | 我的 → 检查更新（冷启动也查） | 能连 `UPDATE_JSON_URL`；同版给「已是最新版本」；断网有提示、不崩 |
 | 14 | 阅读器·导入 | 书架 → 选文件 → 各导入 1 本 TXT、1 本 EPUB | 导入成功进书架；列表显示书名/作者/进度 |
 | 15 | 阅读器·翻页 | 打开 TXT 翻章退出重进；打开 EPUB 翻章 | 分章正常、进度保存并恢复（`lilcount.reader`） |
 | 16 | 阅读器·图片 | 打开带正文图的 EPUB 章节 | 图片正常显示、按 `?w=` 缩放、EXIF 方向正确 |
@@ -316,13 +325,10 @@ git diff --numstat -- app/assets app/src app/res
 node --check app/assets/app.js
 ```
 
-期望输出（逐条比对）：
-
-- `package: name='com.orangefish.lilcount' versionCode='42' versionName='0.40.0' ...`
-- `sdkVersion:'24'`、`targetSdkVersion:'34'`、`application-label:'LilCount'`
-- `Signer #1 certificate SHA-256 digest: 255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28`
-- `Success`
-- `git diff` 无输出；`node --check` exit 0
+期望输出（逐条比对）：`package: name='com.orangefish.lilcount' versionCode='42' versionName='0.40.0' ...`；
+`sdkVersion:'24'`、`targetSdkVersion:'34'`、`application-label:'LilCount'`；
+`Signer #1 certificate SHA-256 digest: 255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28`；`Success`；
+`git diff` 无输出、`node --check` exit 0。
 
 **失败判定（任一即 S0 不通过）**：
 
@@ -337,13 +343,10 @@ node --check app/assets/app.js
 
 ## 11. 回退方案（退回旧链路，不污染主分支）
 
-1. **开发期**：S0 全部改动在独立 worktree/分支（如 `s0-gradle`）上做；`main` 保持 0.40.0 一字不动，
-   `main` 上随时 `.\build.ps1 -Version 0.40.0` 就是旧链路（安全网）。
+1. **开发期**：S0 改动在独立分支（`s0-gradle`）上做；`main` 保持 0.40.0 一字不动，随时 `.\build.ps1 -Version 0.40.0` 就是旧链路（安全网）。
 2. **未验收/做不下去**：直接丢弃该分支/worktree；`main` 零改动、零回退成本。
-3. **合并后发现严重问题**：`git revert -m 1 <merge-sha>`（或 revert S0 提交集）→ `build.ps1` 与
-   `app/AndroidManifest.xml` 回到 0.40.0，新增 Gradle 文件随 revert 删除 → 旧链路恢复可用。
-4. **回退演练（合并前做一次）**：`git worktree add <tmp> main`，在 `<tmp>` 里
-   `.\build.ps1 -Version 0.40.0` → 期望 exit 0。证明安全网在合并前完好。
+3. **合并后发现严重问题**：`git revert -m 1 <merge-sha>`（或 revert S0 提交集）→ `build.ps1` 与 `app/AndroidManifest.xml` 回到 0.40.0，新增 Gradle 文件随 revert 删除 → 旧链路恢复可用。
+4. **回退演练（合并前做一次）**：`git worktree add <tmp> main`，在 `<tmp>` 里 `.\build.ps1 -Version 0.40.0` → 期望 exit 0。
 5. 触发条件：Gradle 编不过 / 签名指纹不符 / 覆盖安装失败 / 任一条真机冒烟红 → 停手按 2 或 3 回退，不进 S1。
 
 ## 12. 空态 / 异常 / 边缘
@@ -353,10 +356,9 @@ node --check app/assets/app.js
 - **本机无 Gradle**：第一次 `gradlew.bat` 会下载 `gradle-8.13-bin.zip`（到 `<gradle-home>/wrapper/dists`）；
   之后走缓存离线可编。`gradle-wrapper.properties` 的 `distributionUrl` 写 `gradle-8.13-bin.zip`，
   并填官方发布页的 `distributionSha256Sum`（可从 `services.gradle.org` 核对）。
-- **代理**：Gradle/JVM **不读** `HTTP_PROXY`/`HTTPS_PROXY` 环境变量（JVM 标准行为）。首次联网下载时，
-  只在当前 PowerShell 会话给 wrapper JVM 传系统属性：
+- **代理**：Gradle/JVM **不读** `HTTP_PROXY`/`HTTPS_PROXY`（JVM 标准行为）。首次联网时只在当前会话给 wrapper JVM 传系统属性：
   `$env:GRADLE_OPTS="-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890"`
-  （`GRADLE_OPTS` 是 Gradle 自带的 JVM 选项入口，不是新增的代理变量名；只在当前会话临时设，不 `setx`、不写 `$PROFILE`、不写进仓库；下载完即删）。
+  （Gradle 自带入口，不是新增变量名；不 `setx`、不写 `$PROFILE`、不写进仓库，下载完即删）。
 - **只有 android-36 / build-tools 36.0.0**：compileSdk 与 `buildToolsVersion` 都写 36 / 36.0.0；不要为 34 装平台、也不要改回 34。
 - **`local.properties` 缺失**：`build.ps1` 每次构建用 `sdk.dir=<正斜杠路径>` 重写（该文件已 gitignore）。
 - **`out/` 已有同名包**：覆盖写，不报错（与今天一致）。
@@ -365,9 +367,8 @@ node --check app/assets/app.js
 
 ## 13. 实施顺序（每步可单独回退）
 
-1. 在独立分支/worktree 开工；留一份 0.40.0 基线包（`out/LilCount-0.40.0-baseline.apk`）。
-2. 下载 `gradle-8.13-bin.zip` 到仓库外 `<toolchain>`，解压并执行 `gradle.bat wrapper --gradle-version 8.13 --distribution-type bin`
-   → 只产出 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`；核对 `distributionSha256Sum`。
+1. 在独立分支开工；留一份 0.40.0 基线包（`out/LilCount-0.40.0-baseline.apk`）。
+2. 下载 `gradle-8.13-bin.zip` 到仓库外 `<toolchain>`，解压后执行 `gradle.bat wrapper --gradle-version 8.13 --distribution-type bin` → 只产出 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`；核对 `distributionSha256Sum`。
 3. 写 `settings.gradle.kts` / `build.gradle.kts` / `gradle.properties` / `app/build.gradle.kts`；改 manifest 两处；
    `.gitignore` 加 `.gradle/`、`build/`。
 4. 先跑 `.\gradlew.bat :app:assembleRelease --no-daemon`（环境变量已注入）→ 确认编过且出 `app-release.apk`；
