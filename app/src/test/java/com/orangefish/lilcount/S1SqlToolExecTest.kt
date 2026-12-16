@@ -57,6 +57,9 @@ class S1SqlToolExecTest {
         assertTrue(ds.sqlQuery("SELECT * FROM sqlite_master AS ledger").startsWith("ERROR E_DENY"))
         assertTrue(ds.sqlQuery("SELECT * FROM (SELECT * FROM ledger) t").startsWith("ERROR E_DENY"))
         assertTrue(ds.sqlQuery("SELECT \"load_extension\"('x')").startsWith("ERROR E_DENY"))
+        /* 评审 §6 B1 验收第 2 条：单引号表源 + 别名（SQLite 允许字符串字面量当表名） */
+        assertTrue(ds.sqlQuery("SELECT * FROM 'sqlite_master' ledger").startsWith("ERROR E_DENY"))
+        assertTrue(ds.sqlQuery("SELECT * FROM 'pragma_database_list' ledger").startsWith("ERROR E_DENY"))
         assertTrue(ds.sqlQuery("SELECT COUNT(*) AS n FROM ledger; -- 尾注释").startsWith("{\"ok\":true"))
         val again = JSONObject(ds.sqlQuery("SELECT COUNT(*) AS n FROM v_cat"))
         assertTrue(again.getBoolean("ok"))

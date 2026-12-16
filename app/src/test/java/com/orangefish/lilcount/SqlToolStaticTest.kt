@@ -27,9 +27,45 @@ class SqlToolStaticTest {
             "SELECT * FROM ledger WHERE note='update' AND cat='drop'",
             "SELECT * FROM v_ledger WHERE day='2025-01-01'",
             "SELECT month, expense_yuan FROM v_month WHERE month='2025-01'",
-            "SELECT * FROM ledger -- 尾部注释; DROP TABLE ledger"
+            "SELECT * FROM ledger -- 尾部注释; DROP TABLE ledger",
+            /* 评审 §6 B1 验收第 1 条的放行组：字符串字面量在非表源位置不受影响 */
+            "SELECT * FROM ledger WHERE note='x'",
+            "SELECT * FROM ledger WHERE cat='ledger'",
+            "SELECT * FROM ledger WHERE note='FROM sqlite_master'",
+            "SELECT * FROM ledger WHERE cat IN ('food','ride')",
+            "SELECT * FROM ledger WHERE note LIKE '%a%'",
+            "SELECT * FROM v_month"
         )) {
             assertNull(sql, SqlTool.staticCheck(sql))
+        }
+    }
+
+    /** C-1：引号字符串出现在表源位置（SQLite 允许字符串字面量当表名）必须一律拒绝。 */
+    @Test
+    fun quotedStringAtSourcePositionDenied() {
+        for (sql in arrayOf(
+            /* 评审 §6 B1 验收第 1 条的 6 条形态，逐条对应 */
+            "SELECT * FROM 'sqlite_master' ledger",                                     /* 1 */
+            "SELECT * FROM 'pragma_database_list' ledger",                               /* 2 */
+            "SELECT * FROM 'meta' ledger",                                                /* 3 */
+            "SELECT * FROM ledger, 'meta' ledger",                                        /* 4 */
+            "SELECT * FROM (SELECT * FROM 'sqlite_master' ledger)",                       /* 5 */
+            "SELECT * FROM ledger WHERE id IN (SELECT name FROM 'sqlite_master' ledger)",  /* 6 */
+            /* 同类面的超集：表值函数 / 临时库 schema / 无别名 / JOIN / EXISTS */
+            "SELECT * FROM 'pragma_table_info'('ledger')",
+            "SELECT * FROM 'sqlite_temp_master' ledger",
+            "SELECT * FROM 'meta'",
+            /* spec §8.1 第 2 层原文「表源只允许裸标识符或 (SELECT …)」：带引号的表源不是裸标识符，
+               与 "ledger" / `ledger` / [ledger] 同口径（协调者 2026-12-16 定，评审 §6 把它列进放行组属笔误）。 */
+            "SELECT * FROM 'ledger'",
+            "SELECT * FROM ledger JOIN 'meta' m",
+            "SELECT * FROM ledger WHERE EXISTS (SELECT 1 FROM 'pragma_database_list' ledger)",
+            /* 四引法在 FROM 位置都拒绝（" / ` / [ 既有行为不得回退） */
+            "SELECT * FROM \"sqlite_master\"",
+            "SELECT * FROM `sqlite_master`",
+            "SELECT * FROM [sqlite_master]"
+        )) {
+            assertNotNull("表源位置的引号串必须拒绝: $sql", SqlTool.staticCheck(sql))
         }
     }
 
