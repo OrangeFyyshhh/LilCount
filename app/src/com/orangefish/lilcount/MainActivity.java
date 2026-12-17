@@ -32,6 +32,7 @@ import android.webkit.WebViewClient;
 
 import com.orangefish.lilcount.agent.AgentSink;
 import com.orangefish.lilcount.agent.AgentWiring;
+import com.orangefish.lilcount.ui.AgentScreen;
 import com.orangefish.lilcount.ui.BackDispatcher;
 import com.orangefish.lilcount.ui.LedgerScreen;
 import com.orangefish.lilcount.ui.UiFlags;
@@ -58,6 +59,9 @@ public class MainActivity extends Activity {
     private WebView web;
     /* S3 W1：flag.ledger 打开时挂原生账本页；关闭时保持 0.40 的 WebView 账本 */
     private LedgerScreen ledgerScreen;
+    /* S3 W2：flag.agent 打开时挂原生对话页；关闭时保持 S2 的 WebView 对话 */
+    private AgentScreen agentScreen;
+    private FrameLayout rootView;
     private boolean pendingLedger = false;
     private UpdateManager updater;
     private DataStore dataStore;
@@ -174,6 +178,7 @@ public class MainActivity extends Activity {
 
     private void runLedger() {
         pendingLedger = false;
+        if (agentScreen != null) agentScreen.hideToLedger();
         if (ledgerScreen != null) {
             ledgerScreen.openNewEntry();
             return;
@@ -229,28 +234,45 @@ public class MainActivity extends Activity {
         });
         /* S3 W1：一页一开关。flag.ledger 开 → 原生账本页压在 WebView 之上（旧页仍在，关开关即回退）。
            WebView 只能有一个父容器，所以先建 root 再 setContentView 一次。 */
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         if (UiFlags.ledger(this)) {
-            FrameLayout root = new FrameLayout(this);
-            root.addView(web, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             ledgerScreen = new LedgerScreen(this, dataStore);
             root.addView(ledgerScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             web.setVisibility(View.GONE);
-            setContentView(root);
-        } else {
-            setContentView(web);
         }
+        rootView = root;
+        setContentView(root);
         updater = new UpdateManager(this, web);
         /* S2 agent 运行时（spec-s2 §2）：构造点在 AgentWiring，桥只做一行转发。
            数据面经 DataStore.agentHost() 复用同一条写连接，这里不建第二套。 */
         agent = new AgentWiring(this, dataStore, new AgentSink() {
-            public void delta(String json) { postJs("__agentDelta", json); }
-            public void done(String json) { postJs("__agentDone", json); }
-            public void confirm(String json) { postJs("__agentConfirm", json); }
-            public void degraded(String json) { postJs("__agentDegraded", json); }
+            public void delta(String json) {
+                postJs("__agentDelta", json);
+                if (agentScreen != null) agentScreen.onAgentDelta(json);
+            }
+            public void done(String json) {
+                postJs("__agentDone", json);
+                if (agentScreen != null) agentScreen.onAgentDone(json);
+            }
+            public void confirm(String json) {
+                postJs("__agentConfirm", json);
+                if (agentScreen != null) agentScreen.onAgentConfirm(json);
+            }
+            public void degraded(String json) {
+                postJs("__agentDegraded", json);
+                if (agentScreen != null) agentScreen.onAgentDegraded(json);
+            }
         });
         agent.onColdStart();
+        /* S3 W2：一页一开关。flag.agent 开 → 原生对话页压在最上层；旧 WebView 页仍在下面，关开关即回退。 */
+        if (UiFlags.agent(this)) {
+            agentScreen = new AgentScreen(this, agent, bookId -> BookStore.delete(this, bookId));
+            root.addView(agentScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
     }
@@ -671,6 +693,11 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         /* nav §1.4 唯一五级返回栈：原生页在时先问 BackDispatcher，第 5 层才交系统退出 */
+        if (agentScreen != null && agentScreen.isShowing()) {
+            if (BackDispatcher.dispatch()) return;
+            agentScreen.hideToLedger();
+            return;
+        }
         if (ledgerScreen != null) {
             if (BackDispatcher.dispatch()) return;
             finish();
@@ -688,6 +715,8 @@ public class MainActivity extends Activity {
             updater = null;
         }
         agent = null;
+        agentScreen = null;
+        rootView = null;
         ledgerScreen = null;
         if (dataStore != null) {
             dataStore.shutdown();   // 停 worker 关库；文件保留，下次启动重开
