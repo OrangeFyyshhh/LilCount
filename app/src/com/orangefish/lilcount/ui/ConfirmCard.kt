@@ -1,6 +1,8 @@
 package com.orangefish.lilcount.ui
 import android.content.Context
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -11,6 +13,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.orangefish.lilcount.R
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.min
 /**
  * nav §3.1 / core §2.7 确认卡：底部弹层，一次一卡，队列最多 3 张。
@@ -257,3 +261,136 @@ class ConfirmCard(
 /** sp → px（不写裸 sp 值）。 */
 internal fun Context.sp(token: FontToken): Float =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, token.sizeSp, resources.displayMetrics)
+
+enum class ConfirmPresenter { AGENT, SIDEBAR, GLOBAL }
+
+/**
+ * S3 修复 M6：纯逻辑呈现者路由（单测用）。
+ * agent tab 可见 → AGENT；否则 sidebar 在 → SIDEBAR；都没有时由全局承载 GLOBAL 兜底。
+ * 同一 cardId 只登记一次，第二次（无论可见性怎么变）返回 null，保证只弹一张。
+ */
+class ConfirmRouting {
+    private val seen = HashSet<String>()
+
+    fun presenterFor(agentVisible: Boolean, sidebarVisible: Boolean): ConfirmPresenter = when {
+        agentVisible -> ConfirmPresenter.AGENT
+        sidebarVisible -> ConfirmPresenter.SIDEBAR
+        else -> ConfirmPresenter.GLOBAL
+    }
+
+    fun register(cardId: String, agentVisible: Boolean, sidebarVisible: Boolean): ConfirmPresenter? {
+        if (cardId.isEmpty() || !seen.add(cardId)) return null
+        return presenterFor(agentVisible, sidebarVisible)
+    }
+
+    fun clear() = seen.clear()
+    fun size(): Int = seen.size
+}
+
+/**
+ * S3 修复 M6：确认卡唯一承载。MainActivity 在根层最后挂一个满屏 FrameLayout 交给它，
+ * 层级高于 reader / share / sidebar，因此全屏页或侧边栏打开时确认卡也在最上面。
+ *
+ * S3 修复 M7 选项二（到达即推）：确认卡不再按 agent / sidebar 可见性分发，
+ * 到达时立刻在全局层展示；切回 agent tab 时 onShown 仍补推，避免任何残留卡被隐藏。
+ */
+class ConfirmCenter(
+    private val host: FrameLayout,
+    private val resolve: (String, String) -> String,
+    private val onResult: (ConfirmCardData, String, String?) -> Unit,
+    private val onTooMany: () -> Unit,
+    private val onFailed: () -> Unit,
+    private val agentVisible: () -> Boolean,
+    private val sidebarVisible: () -> Boolean
+) {
+    val routing = ConfirmRouting()
+    private val main = Handler(Looper.getMainLooper())
+    private val queue = ArrayDeque<ConfirmCardData>()
+    private var current: ConfirmCardData? = null
+    private var sheet: ConfirmCard? = null
+
+    fun onCard(json: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { onCard(json) }
+            return
+        }
+        val data = parse(json) ?: return
+        if (current?.cardId == data.cardId || queue.any { it.cardId == data.cardId }) return
+        val total = (if (current == null) 0 else 1) + queue.size
+        if (total >= AgentUiState.CONFIRM_MAX) { onTooMany(); return }
+        // 每个 cardId 只登记一次（唯一呈现者）；实际视图统一画在全局宿主层。
+        if (routing.register(data.cardId, agentVisible(), sidebarVisible()) == null) return
+        queue.addLast(data)
+        if (current == null) showNext()
+    }
+
+    fun isOpen(): Boolean = sheet?.isOpen == true
+
+    fun onBack(): Boolean = sheet?.let { if (it.isOpen) it.onBack() else false } ?: false
+
+    fun dismiss() {
+        sheet?.dismiss()
+        sheet = null
+        current = null
+        queue.clear()
+    }
+
+    private fun showNext() {
+        val next = queue.removeFirstOrNull() ?: return
+        current = next
+        if (sheet == null) {
+            sheet = ConfirmCard(
+                host,
+                onResolve = { card, button -> resolveCard(card, button) },
+                onClosed = {
+                    sheet = null
+                    current = null
+                    main.postDelayed({ if (current == null) showNext() }, T.motion.base)
+                }
+            )
+        }
+        sheet?.show(next, queue.size)
+    }
+
+    private fun resolveCard(card: ConfirmCardData, button: String) {
+        val cc = sheet ?: return
+        cc.setSubmitting()
+        Thread {
+            val raw = runCatching { resolve(card.cardId, button) }.getOrNull()
+            main.post {
+                if (raw == null || raw.startsWith("ERROR")) {
+                    cc.setFailed(firstLine(raw ?: "处理失败，再试一次"))
+                    onFailed()
+                    return@post
+                }
+                onResult(card, button, raw)
+                cc.setDone()
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun parse(json: String): ConfirmCardData? = try {
+        val o = JSONObject(json)
+        val cardId = o.optString("cardId", "")
+        if (cardId.isEmpty()) null else {
+            val buttons = ArrayList<ConfirmButton>()
+            val arr = o.optJSONArray("buttons") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val b = arr.optJSONObject(i) ?: continue
+                buttons.add(ConfirmButton(b.optString("id", ""),
+                    b.optString("label", b.optString("id", "")), b.optString("style", "") == "primary"))
+            }
+            ConfirmCardData(cardId, o.optString("kind", ""), o.optString("title", "确认一下"),
+                o.optString("diff", ""), o.optString("reason", ""), o.optString("source", ""),
+                buttons, o.optString("runId", ""))
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun firstLine(s: String): String {
+        val i = s.indexOf('\n')
+        val t = if (i < 0) s else s.substring(0, i)
+        return if (t.length > 120) t.substring(0, 120) else t
+    }
+}

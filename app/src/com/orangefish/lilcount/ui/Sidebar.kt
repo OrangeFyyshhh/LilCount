@@ -310,6 +310,28 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
         refreshHighlight()
         return true
     }
+    /** M5：主题重载（recreate）前保存当前页面栈 key 列表。 */
+    fun currentStack(): List<String> = nav.toList().map { it.key }
+    /** M5：重建后恢复页面栈（只 attach 顶层，下层保留视图等 pop 时 reload）。 */
+    fun restoreStack(keys: List<String>) {
+        val ids = keys.mapNotNull { SidebarPageId.byKey(it) }
+        if (ids.isEmpty()) return
+        nav.clear()
+        pageHost.removeAllViews()
+        for (id in ids) {
+            val page = createPage(context, deps, id)
+            page.onBack = { popPage() }
+            page.onOpenPage = { next -> openPage(next) }
+            nav.push(id)
+            pageHost.addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        currentItem = nav.current()
+        pageHost.visibility = View.VISIBLE
+        menuBtn.visibility = View.GONE
+        refreshHighlight()
+        notifyOverlay()
+        (pageHost.getChildAt(pageHost.childCount - 1) as? SidebarPage)?.attach()
+    }
     /** 导入 / 数据变化后刷新当前页（不重开抽屉）。 */
     fun onContentChanged() {
         val current = pageHost.getChildAt(pageHost.childCount - 1) as? SidebarPage ?: return
