@@ -35,7 +35,11 @@ import com.orangefish.lilcount.agent.AgentWiring;
 import com.orangefish.lilcount.ui.AgentScreen;
 import com.orangefish.lilcount.ui.BackDispatcher;
 import com.orangefish.lilcount.ui.LedgerScreen;
+import com.orangefish.lilcount.ui.Sidebar;
 import com.orangefish.lilcount.ui.UiFlags;
+import com.orangefish.lilcount.ui.pages.SidebarDeps;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -61,6 +65,10 @@ public class MainActivity extends Activity {
     private LedgerScreen ledgerScreen;
     /* S3 W2：flag.agent 打开时挂原生对话页；关闭时保持 S2 的 WebView 对话 */
     private AgentScreen agentScreen;
+    /* S3 W3：flag.sidebar 打开时挂左抽屉 + 9 个入口页；关闭时保持五 tab 旧导航 */
+    private Sidebar sidebar;
+    private Function1<? super String, Unit> pendingDataCallback;
+    private static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
     private FrameLayout rootView;
     private boolean pendingLedger = false;
     private UpdateManager updater;
@@ -68,6 +76,7 @@ public class MainActivity extends Activity {
     private AgentWiring agent;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     static final int REQ_PICK_BOOK = 4301;
+    static final int REQ_PICK_DATA = 4302;
     private volatile boolean importing;
     private long lastProgressAt; private String lastPhase;
     private final BookParser.Progress progress = new BookParser.Progress() {
@@ -118,6 +127,28 @@ public class MainActivity extends Activity {
             else postImport("{\"ok\":false,\"error\":\"cancelled\"}");
             return;
         }
+        if (requestCode == REQ_PICK_DATA) {
+            String raw = (data != null && data.getData() != null) ? readUriText(data.getData()) : "";
+            Function1<? super String, Unit> cb = pendingDataCallback;
+            pendingDataCallback = null;
+            if (cb != null) cb.invoke(raw);
+        }
+    }
+
+    /** 设置页的导入：选文件 → 原文回给页面（页面自己解析 / 确认，不在这里写库）。 */
+    private String readUriText(Uri uri) {
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) return "";
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            return bo.toString("UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private void startImport(final Uri uri) {
@@ -129,6 +160,7 @@ public class MainActivity extends Activity {
     private void postImport(final String json) {
         importing = false;
         postJs("__bookImported", json);
+        if (sidebar != null) sidebar.onContentChanged();
         /* spec-s2 §7.1：导入完成后静默入队建索引（单线程串行，不阻塞阅读与对话） */
         if (agent != null) {
             try {
@@ -166,6 +198,7 @@ public class MainActivity extends Activity {
         if (handleIntent(intent) && web != null) {
             runLedger();
         }
+        if (sidebar != null) sidebar.openFromIntent(intent);
     }
 
     private boolean handleIntent(Intent intent) {
@@ -260,6 +293,7 @@ public class MainActivity extends Activity {
             public void confirm(String json) {
                 postJs("__agentConfirm", json);
                 if (agentScreen != null) agentScreen.onAgentConfirm(json);
+                if (sidebar != null) sidebar.onAgentConfirm(json);
             }
             public void degraded(String json) {
                 postJs("__agentDegraded", json);
@@ -273,8 +307,66 @@ public class MainActivity extends Activity {
             root.addView(agentScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
+        mountSidebar(root);
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
+    }
+
+    /** S3 W3 挂载：只在这里建侧边栏与它的依赖，页面不碰 Activity。 */
+    private void mountSidebar(FrameLayout root) {
+        if (!UiFlags.sidebar(this)) return;
+        sidebar = new Sidebar(this, new SidebarDeps(
+                dataStore, versionName(), versionCode(),
+                () -> { requestBookImport(); return Unit.INSTANCE; },
+                () -> BookStore.listJson(this),
+                (id, href, off, lim) -> BookStore.readChapterJson(this, id, href, off, lim),
+                id -> { if (agent != null) agent.enqueueBook(id); return Unit.INSTANCE; },
+                cb -> {
+                    pendingDataCallback = cb;
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain"}),
+                            REQ_PICK_DATA);
+                    return Unit.INSTANCE;
+                },
+                (id, title) -> { if (agent != null) agent.bookDeleteCard(id, title); return Unit.INSTANCE; },
+                (cardId, button) -> agent == null ? "__ERR__" : agent.confirm(cardId, button),
+                () -> UpdateManager.fetchJson(UPDATE_JSON_URL),
+                json -> updater == null ? "__ERR__noupdater" : updater.startDownload(json),
+                () -> updater == null ? "" : updater.downloadState(),
+                () -> updater == null ? "__ERR__noupdater" : updater.cancel(),
+                () -> updater == null ? "__ERR__noupdater" : updater.install(),
+                () -> updater == null ? "__ERR__noupdater" : updater.openPermission()
+        ));
+        root.addView(sidebar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        sidebar.openFromIntent(getIntent());
+    }
+
+    private void requestBookImport() {
+        if (importing) return;
+        importing = true;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain",
+                        "application/epub+zip", "application/zip", "application/octet-stream"}), REQ_PICK_BOOK);
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private int versionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) return (int) pi.getLongVersionCode();
+            return pi.versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     private static String mime(String name) {
@@ -693,13 +785,12 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         /* nav §1.4 唯一五级返回栈：原生页在时先问 BackDispatcher，第 5 层才交系统退出 */
+        if (BackDispatcher.dispatch()) return;
         if (agentScreen != null && agentScreen.isShowing()) {
-            if (BackDispatcher.dispatch()) return;
             agentScreen.hideToLedger();
             return;
         }
         if (ledgerScreen != null) {
-            if (BackDispatcher.dispatch()) return;
             finish();
             return;
         }
@@ -716,6 +807,8 @@ public class MainActivity extends Activity {
         }
         agent = null;
         agentScreen = null;
+        sidebar = null;
+        pendingDataCallback = null;
         rootView = null;
         ledgerScreen = null;
         if (dataStore != null) {
