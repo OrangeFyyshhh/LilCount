@@ -74,6 +74,7 @@ class AgentScreen @JvmOverloads constructor(
     private var safeBottom = 0
     private var alive = true
     private var tickerScheduled = false
+    private var tabOpened = false
     private val expandedMessages = HashSet<Long>()
     private val historyPageSize = T.size.historyPage
     private val ticker = object : Runnable {
@@ -104,7 +105,6 @@ class AgentScreen @JvmOverloads constructor(
             registerBack()
             loadSettings()
             loadHistory(1, older = false)
-            Thread { runCatching { wiring.onTabOpen() } }.apply { isDaemon = true }.start()
         }
     }
     /* ---------------- 对外：MainActivity 只做挂载与回推转发 ---------------- */
@@ -145,6 +145,15 @@ class AgentScreen @JvmOverloads constructor(
     fun hideToLedger() {
         visibility = GONE
     }
+    /** 第一次真正显示时进 tab 语义（记忆衰减 + 补推确认卡，spec §8.3）；隐藏期间不跑，重复显示只跑一次。 */
+    fun onShown() {
+        if (tabOpened) return
+        tabOpened = true
+        Thread { runCatching { wiring.onTabOpen() } }.apply { isDaemon = true }.start()
+    }
+    /** 顶栏左缘：侧边栏的 ≡ 在场时让位，与 LedgerScreen 顶栏（≡ 后的月份选择器）同一起点。 */
+    private fun topLead(): Int =
+        c.dp(T.space.l + (if (UiFlags.sidebar(c)) T.size.touch + T.space.s else 0f))
     /* ---------------- 结构 ---------------- */
     private fun build() {
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
@@ -152,8 +161,7 @@ class AgentScreen @JvmOverloads constructor(
         topBar = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val p = c.dp(T.space.l)
-            setPadding(p, c.dp(T.space.s), p, c.dp(T.space.s))
+            setPadding(topLead(), c.dp(T.space.s), c.dp(T.space.l), c.dp(T.space.s))
             minimumHeight = c.dp(T.size.touch)
         }
         statusDot = View(c).apply {
@@ -332,7 +340,7 @@ class AgentScreen @JvmOverloads constructor(
     }
     private fun applyInsets() {
         topBar.setPadding(
-            c.dp(T.space.l), safeTop + c.dp(T.space.s),
+            topLead(), safeTop + c.dp(T.space.s),
             c.dp(T.space.l), c.dp(T.space.s)
         )
         composer.setPadding(
