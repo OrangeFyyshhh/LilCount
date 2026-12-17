@@ -33,12 +33,14 @@ class AppearancePage(context: Context, deps: SidebarDeps) : SidebarPage(context,
                 2 -> "dark"
                 else -> "auto"
             }
-            applyScheme(scheme)
-            if (writePrefs(JSONObject().put("scheme", scheme))) {
-                load()
-            } else {
+            // M5：先落盘再切主题；UiMode 变化由 MainActivity.onConfigurationChanged 触发 recreate，
+            // 既有原生 View / 系统栏重建后取新 token，tab 与侧边栏页面栈经 onSaveInstanceState 保留。
+            if (!writePrefs(JSONObject().put("scheme", scheme))) {
                 toast("设置写不进去")
+                return@segmented
             }
+            applyScheme(scheme)
+            load()
         }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addCard {
             addView(tv("预览", T.font.micro, T.color.ink3))
@@ -74,7 +76,11 @@ class AppearancePage(context: Context, deps: SidebarDeps) : SidebarPage(context,
                 })
             } else {
                 @Suppress("DEPRECATION")
-                manager.setNightMode(if (value == "dark") UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO)
+                manager.setNightMode(when (value) {
+                    "dark" -> UiModeManager.MODE_NIGHT_YES
+                    "light" -> UiModeManager.MODE_NIGHT_NO
+                    else -> UiModeManager.MODE_NIGHT_AUTO
+                })
             }
         } catch (_: Throwable) {
             toast("下次启动生效")

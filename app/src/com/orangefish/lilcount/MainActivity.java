@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -34,6 +35,8 @@ import com.orangefish.lilcount.agent.AgentSink;
 import com.orangefish.lilcount.agent.AgentWiring;
 import com.orangefish.lilcount.ui.AgentScreen;
 import com.orangefish.lilcount.ui.BackDispatcher;
+import com.orangefish.lilcount.ui.ConfirmCardData;
+import com.orangefish.lilcount.ui.ConfirmCenter;
 import com.orangefish.lilcount.ui.LedgerScreen;
 import com.orangefish.lilcount.ui.ReaderProgress;
 import com.orangefish.lilcount.ui.ReaderScreen;
@@ -43,8 +46,10 @@ import com.orangefish.lilcount.ui.TabBar;
 import com.orangefish.lilcount.ui.TabBarOverlay;
 import com.orangefish.lilcount.ui.TabId;
 import com.orangefish.lilcount.ui.TabState;
+import com.orangefish.lilcount.ui.Toast;
 import com.orangefish.lilcount.ui.UiFlags;
 import com.orangefish.lilcount.ui.pages.SidebarDeps;
+import com.orangefish.lilcount.ui.pages.SidebarPageId;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
 
@@ -56,6 +61,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -79,10 +86,15 @@ public class MainActivity extends Activity {
     /* S3 W4：阅读器 + 分享卡全屏页（flag.reader / flag.share 各自开关，关掉保持旧 WebView / canvas 页） */
     private ReaderScreen readerScreen;
     private ShareCardScreen shareScreen;
+    /* S3 修复 M6：确认卡唯一全局承载，挂在根层最后（高于 reader / share / sidebar）。 */
+    private ConfirmCenter confirmCenter;
+    private BackDispatcher.Registration regConfirm;
+    private int lastNightMask;
+    private static String reloadTab;
+    private static ArrayList<String> reloadStack;
     private boolean nativeOverlayOpen = false;
     private boolean overlayOpen = false;
     private boolean sheetOpen = false;
-    private boolean agentTabOpened = false;
     private int tabBarHeight = -1;
     private Function1<? super String, Unit> pendingDataCallback;
     private static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
@@ -106,15 +118,68 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        Window w = getWindow();
-        w.setStatusBarColor(Color.parseColor(BG));
-        w.setNavigationBarColor(Color.parseColor(BG));
+        lastNightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        applySystemBars();
         handleIntent(getIntent());
         try {
             boot();
+            String savedTab = state != null ? state.getString("s3.tab") : reloadTab;
+            ArrayList<String> savedStack = state != null
+                    ? state.getStringArrayList("s3.sidebar") : reloadStack;
+            reloadTab = null;
+            reloadStack = null;
+            restoreUiState(savedTab, savedStack);
         } catch (Throwable t) {
             Log.e("LilCount", "boot failed", t);
             CrashActivity.show(this, t);
+        }
+    }
+
+    /** M5：状态栏 / 导航栏跟随主题 token（values / values-night）。 */
+    private void applySystemBars() {
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int bg = getColor(R.color.t_bg);
+        Window w = getWindow();
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        View decor = w.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= 26) lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (night) flags &= ~lightFlags; else flags |= lightFlags;
+        decor.setSystemUiVisibility(flags);
+    }
+
+    /** M5：uiMode 变化重建并按 reloadTab / reloadStack 恢复 tab 与页面栈。 */
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        int mask = newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        if (mask != lastNightMask) {
+            lastNightMask = mask;
+            reloadTab = tabBar != null ? tabBar.getState().getSelected().name() : null;
+            reloadStack = sidebar != null ? new ArrayList<>(sidebar.currentStack()) : null;
+            applySystemBars();
+            recreate();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (tabBar != null) outState.putString("s3.tab", tabBar.getState().getSelected().name());
+        if (sidebar != null) outState.putStringArrayList("s3.sidebar", new ArrayList<>(sidebar.currentStack()));
+    }
+
+    private void restoreUiState(String tab, ArrayList<String> stack) {
+        if (tabBar != null && TabId.AGENT.name().equals(tab)) {
+            tabBar.selectSilently(TabId.AGENT);
+            showTab(TabId.AGENT);
+        }
+        if (sidebar != null && stack != null && !stack.isEmpty()) {
+            List<String> keys = new ArrayList<>(stack);
+            sidebar.restoreStack(keys);
         }
     }
 
@@ -324,15 +389,8 @@ public class MainActivity extends Activity {
             }
             public void confirm(String json) {
                 postJs("__agentConfirm", json);
-                if (agentScreen != null) agentScreen.onAgentConfirm(json);
-                if (sidebar != null) {
-                    /* W6：确认卡也是 View，sink 可能在 agent 线程回调，必须回主线程 */
-                    mainHandler.post(new Runnable() {
-                        public void run() {
-                            if (sidebar != null) sidebar.onAgentConfirm(json);
-                        }
-                    });
-                }
+                /* M6：确认卡只投一个全局承载（高于全屏页 / 侧边栏），不再双投给 AgentScreen + Sidebar。 */
+                if (confirmCenter != null) confirmCenter.onCard(json);
             }
             public void degraded(String json) {
                 postJs("__agentDegraded", json);
@@ -342,7 +400,13 @@ public class MainActivity extends Activity {
         agent.onColdStart();
         /* S3 W2：一页一开关。flag.agent 开 → 原生对话页压在最上层；旧 WebView 页仍在下面，关开关即回退。 */
         if (UiFlags.agent(this)) {
-            agentScreen = new AgentScreen(this, agent, bookId -> BookStore.delete(this, bookId));
+            agentScreen = new AgentScreen(this, agent, bookId -> BookStore.delete(this, bookId), () -> {
+                if (sidebar != null) {
+                    sidebar.openPage(SidebarPageId.SETTINGS);
+                    return true;
+                }
+                return false;
+            });
             root.addView(agentScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
@@ -374,23 +438,21 @@ public class MainActivity extends Activity {
         }
         mountSidebar(root);
         mountNativeOverlays(root);
+        mountConfirmCenter(root);
         /* 没有 tab 栏时 agent 页一挂上就是可见的：tab 语义在首次显示时进一次 */
         if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
     }
 
-    /** 切 tab：默认账本；agent 首次显示时进 tab 语义（记忆衰减 + 补推确认卡，spec §8.3）。 */
+    /** 切 tab：默认账本；每次真正切到 agent tab 都进 tab 语义（M7：去掉一次性门闩）。 */
     private void showTab(TabId tab) {
-        boolean agent = tab == TabId.AGENT;
+        boolean agentTab = tab == TabId.AGENT;
         if (agentScreen != null) {
-            agentScreen.setVisibility(agent ? View.VISIBLE : View.GONE);
-            if (agent && !agentTabOpened) {
-                agentTabOpened = true;
-                agentScreen.onShown();
-            }
+            agentScreen.setVisibility(agentTab ? View.VISIBLE : View.GONE);
+            if (agentTab) agentScreen.onShown();
         }
-        if (ledgerScreen != null) ledgerScreen.setVisibility(agent ? View.GONE : View.VISIBLE);
+        if (ledgerScreen != null) ledgerScreen.setVisibility(agentTab ? View.GONE : View.VISIBLE);
     }
 
     /** 侧边栏 / 全屏页 / 弹层任一打开时收起 tab 栏（nav §1.3），全部关闭后恢复。 */
@@ -488,6 +550,81 @@ public class MainActivity extends Activity {
             root.addView(shareScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
+    }
+
+    /** M6：根层最后一个满屏容器托管 ConfirmCard，层级在 reader / share / sidebar 之上。 */
+    private void mountConfirmCenter(FrameLayout root) {
+        FrameLayout layer = new FrameLayout(this);
+        root.addView(layer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        confirmCenter = new ConfirmCenter(
+                layer,
+                (cardId, button) -> agent == null ? "__ERR__" : agent.confirm(cardId, button),
+                (card, button, raw) -> { onConfirmResult(card, button, raw); return Unit.INSTANCE; },
+                () -> { toastRoot("最多 3 张待确认卡"); return Unit.INSTANCE; },
+                () -> { toastRoot("处理失败，再试一次"); return Unit.INSTANCE; },
+                () -> agentScreen != null && agentScreen.isShowing(),
+                () -> sidebar != null
+        );
+        mainHandler.post(() -> {
+            if (confirmCenter != null) {
+                regConfirm = BackDispatcher.register(BackDispatcher.LEVEL_OVERLAY,
+                        () -> confirmCenter != null && confirmCenter.onBack());
+            }
+        });
+    }
+
+    private void toastRoot(String msg) {
+        if (rootView != null) Toast.INSTANCE.show(rootView, msg);
+    }
+
+    private void addSystemMessage(String msg) {
+        if (agentScreen != null) agentScreen.addSystemMessage(msg);
+    }
+
+    /** M6：确认卡结果处理（语义同 AgentScreen），再刷新侧边栏当前页。 */
+    private void onConfirmResult(ConfirmCardData card, String button, String raw) {
+        org.json.JSONObject o = null;
+        try { o = new org.json.JSONObject(raw); } catch (Throwable ignored) {}
+        if ("cancel".equals(button)) {
+            String msg = "";
+            switch (card.getKind()) {
+                case "ledger": msg = "未记账"; break;
+                case "memory": msg = "没记住"; break;
+                case "proposal": msg = "方案未改动"; break;
+                case "book_delete": msg = "没删"; break;
+                default: break;
+            }
+            if (!msg.isEmpty()) addSystemMessage(msg);
+            toastRoot("已取消");
+        } else {
+            String kind = o == null ? "" : o.optString("kind", "");
+            if ("ledger".equals(kind)) {
+                addSystemMessage("已记下");
+                toastRoot("已记下");
+            } else if ("memory".equals(kind)) {
+                boolean keep = "keep".equals(button);
+                addSystemMessage(keep ? "已放入待处理 · 去记忆页查看" : "记住了");
+                toastRoot(keep ? "先放着" : "记住了");
+            } else if ("proposal".equals(kind)) {
+                addSystemMessage("方案已更新到 v" + o.optInt("version", 0) + " · 查看");
+                toastRoot("方案已更新");
+            } else if ("book_delete".equals(kind)) {
+                String book = o.optString("book", "");
+                if (!book.isEmpty()) {
+                    if (BookStore.delete(this, book)) {
+                        if (agent != null) agent.dropBookIndex(book);
+                        addSystemMessage("已删除这本书");
+                        toastRoot("已删除");
+                    } else {
+                        toastRoot("删不掉，再试一次");
+                    }
+                }
+            } else {
+                toastRoot("完成");
+            }
+        }
+        if (sidebar != null) sidebar.onContentChanged();
     }
 
     private void requestBookImport() {
@@ -974,6 +1111,14 @@ public class MainActivity extends Activity {
         }
         agent = null;
         agentScreen = null;
+        if (regConfirm != null) {
+            regConfirm.cancel();
+            regConfirm = null;
+        }
+        if (confirmCenter != null) {
+            confirmCenter.dismiss();
+            confirmCenter = null;
+        }
         readerScreen = null;
         shareScreen = null;
         sidebar = null;

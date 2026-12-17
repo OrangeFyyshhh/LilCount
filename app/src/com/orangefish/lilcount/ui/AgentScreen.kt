@@ -38,7 +38,9 @@ import kotlin.math.min
 class AgentScreen @JvmOverloads constructor(
     context: Context,
     private val wiring: AgentWiring,
-    private val bookDeleter: BookDeleter? = null
+    private val bookDeleter: BookDeleter? = null,
+    /** M1：「去设置」由壳接到侧边栏设置页；返回 false 表示 sidebar 未挂载，调用方退回 toast。 */
+    private val onOpenSettings: (() -> Boolean)? = null
 ) : FrameLayout(context) {
     /** 书删除动作由壳提供（BookStore.delete 是包内可见，ui 子包不直调）。 */
     fun interface BookDeleter {
@@ -74,7 +76,6 @@ class AgentScreen @JvmOverloads constructor(
     private var safeBottom = 0
     private var alive = true
     private var tickerScheduled = false
-    private var tabOpened = false
     private val expandedMessages = HashSet<Long>()
     private val historyPageSize = T.size.historyPage
     private val ticker = object : Runnable {
@@ -145,11 +146,22 @@ class AgentScreen @JvmOverloads constructor(
     fun hideToLedger() {
         visibility = GONE
     }
-    /** 第一次真正显示时进 tab 语义（记忆衰减 + 补推确认卡，spec §8.3）；隐藏期间不跑，重复显示只跑一次。 */
+    /**
+     * 每次切到 agent tab 都进 tab 语义（记忆衰减 + 补推确认卡，spec §8.3 / M7）。
+     * M7 选项二：确认卡由壳的全局承载「到达即推」，不再依赖 tab 可见性；这里仍补推本地队列兜底。
+     */
     fun onShown() {
-        if (tabOpened) return
-        tabOpened = true
         Thread { runCatching { wiring.onTabOpen() } }.apply { isDaemon = true }.start()
+        if (activeConfirm == null) showNextConfirm()
+    }
+    /** M6：确认卡由壳的全局承载处理，处理完把结果提示写回对话流。 */
+    fun addSystemMessage(text: String) {
+        if (text.isBlank()) return
+        onMain {
+            state.addSystem(text)
+            adapter.notifyDataSetChanged()
+            renderEmpty()
+        }
     }
     /** 顶栏左缘：侧边栏的 ≡ 在场时让位，与 LedgerScreen 顶栏（≡ 后的月份选择器）同一起点。 */
     private fun topLead(): Int =
@@ -408,8 +420,9 @@ class AgentScreen @JvmOverloads constructor(
             consent = o.optBoolean("consent", false)
         )
     }
-    /** 设置页属于 W3 侧边栏；W2 只保留入口，不在这里重复一份设置界面。 */
+    /** M1：设置页在侧边栏；壳回调返回 false（sidebar 未挂载）时退回 toast。 */
     private fun openSettings() {
+        if (onOpenSettings?.invoke() == true) return
         toast("设置页在侧边栏里（S3-W3）")
     }
     private fun loadHistory(page: Int, older: Boolean) {
