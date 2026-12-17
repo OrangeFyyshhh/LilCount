@@ -127,9 +127,14 @@ class ProposalPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
             return
         }
         val row = res.second.firstOrNull()
+        pending = pendingProposal()
         if (row == null || row[0].isBlank()) {
             editMode = false
-            showEmpty("还没有方案", "agent 或你都可以先写一版", "手动新建") { createEmpty() }
+            body = null
+            version = 0
+            updatedAt = 0L
+            if (pending != null) renderEmptyWithPending()
+            else showEmpty("还没有方案", "agent 或你都可以先写一版", "手动新建") { createEmpty() }
             return
         }
         rawBody = row[0]
@@ -142,8 +147,22 @@ class ProposalPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         }
         version = row[1].toIntOrNull() ?: 0
         updatedAt = row[2].toLongOrNull() ?: 0L
-        pending = pendingProposal()
         render()
+    }
+    /** C3：没有现行方案时也先渲染 agent pending 的内联 diff，再显示空态。 */
+    private fun renderEmptyWithPending() {
+        content.removeAllViews()
+        showContent()
+        pending?.let { addPendingCard(it) }
+        addCard {
+            addView(tv("还没有方案", T.font.title, T.color.ink))
+            addView(tv("agent 或你都可以先写一版", T.font.caption, T.color.ink3),
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = c.dp(T.space.xs) })
+            addView(primaryButton("手动新建") { createEmpty() },
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = c.dp(T.space.l) })
+        }
     }
     private fun addExportRawAction() {
         val btn = secondaryButton("导出原始 JSON") {

@@ -12,11 +12,13 @@ import org.json.JSONObject
  */
 class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
 
-    private val prefs = AgentPrefs(ctx, ds)
-    private val http = AgentHttp("LilCount/" + versionName(ctx))
+    /* 应用级 Context：主题切换 recreate 时运行时可跨 Activity 保留，避免持有已销毁的 Activity。 */
+    private val appCtx: Context = ctx.applicationContext ?: ctx
+    private val prefs = AgentPrefs(appCtx, ds)
+    private val http = AgentHttp("LilCount/" + versionName(appCtx))
 
     /** embedder 走 W1 的 `/embeddings`（split §2：W2 不自己发请求）。 */
-    private val svc: AgentServices = AgentServicesFactory.create(ctx) { texts ->
+    private val svc: AgentServices = AgentServicesFactory.create(appCtx) { texts ->
         val id = prefs.provider()
         val url = prefs.embedUrl()
         val model = prefs.embedModel()
@@ -44,6 +46,18 @@ class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
     fun settings(): String = prefs.settingsJson()
 
     fun saveSettings(json: String): String = prefs.saveSettingsJson(json)
+
+    /** C1：清空所有数据 → 清掉 CardRegistry 内存里的待确认卡。 */
+    fun clearPendingCards() {
+        try { (svc as? AgentServicesImpl)?.clearPendingCards() } catch (_: Exception) {}
+    }
+
+    /** C2：重建后把 CardRegistry 内存里的待确认卡重新挂到新的全局确认层。 */
+    fun pendingCardsJson(): String = try {
+        svc.cardsJson()
+    } catch (_: Exception) {
+        "{\"cards\":[]}"
+    }
 
     /** 进 agent tab：跑一次记忆衰减（§8.3：冷启动 + 每次进 tab，不常驻、不定时器）。 */
     fun onTabOpen() {

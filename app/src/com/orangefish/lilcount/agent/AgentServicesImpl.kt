@@ -131,6 +131,8 @@ internal class AgentServicesImpl(
 
     internal fun pendingCardsJson(): String = cards.snapshot()
 
+    internal fun clearPendingCards() = cards.clear()
+
     internal fun bookDeleteCard(bookId: String, title: String): String = cards.addBookDelete(bookId, title)
 
     internal fun unreadBadges(): Int = proactive.unread()

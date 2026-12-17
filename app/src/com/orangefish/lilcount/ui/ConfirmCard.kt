@@ -335,6 +335,12 @@ class ConfirmCenter(
         queue.clear()
     }
 
+    /** C1：清空所有数据后当前卡、队列与去重登记一起清掉，避免旧卡继续引用已删数据。 */
+    fun clearAll() {
+        dismiss()
+        routing.clear()
+    }
+
     private fun showNext() {
         val next = queue.removeFirstOrNull() ?: return
         current = next

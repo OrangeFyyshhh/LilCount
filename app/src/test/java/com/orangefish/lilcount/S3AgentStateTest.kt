@@ -287,6 +287,33 @@ class S3AgentStateTest {
     }
 
     @Test
+    fun resetAllClearsMessagesMeterDegradeAndConfirmQueue() {
+        val s = state()
+        s.applySettings(configured = true, keyInvalid = false, ctxWindow = 64_000, libraryEmpty = false, consent = true)
+        start(s)
+        text(s, "半天")
+        assertNull(s.enqueueConfirm(card("c1")))
+        assertNull(s.enqueueConfirm(card("c2")))
+        s.onDegraded("{\"runId\":\"r1\",\"reason\":\"offline\",\"error\":\"断网\"}")
+        assertTrue(s.messages.isNotEmpty())
+        assertTrue(s.busy)
+        s.resetAll()
+        assertTrue(s.messages.isEmpty())
+        assertNull(s.streaming)
+        assertNull(s.meter)
+        assertNull(s.degraded)
+        assertNull(s.error)
+        assertFalse(s.busy)
+        assertNull(s.runId)
+        assertNull(s.currentConfirm)
+        assertTrue(s.confirmQueue.isEmpty())
+        assertEquals(AgentKeyState.MISSING, s.keyState)
+        assertFalse(s.configured)
+        assertTrue(s.historyEmpty)
+        assertFalse(s.historyLoaded())
+    }
+
+    @Test
     fun kiloMatchesSpecExample() {
         val s = state()
         assertEquals("0", s.kilo(0))

@@ -46,7 +46,7 @@ class AgentScreen @JvmOverloads constructor(
     fun interface BookDeleter {
         fun delete(bookId: String): Boolean
     }
-    private val state = AgentUiState()
+    private var state: AgentUiState = takeRetained()
     private val main = Handler(Looper.getMainLooper())
     private val c: Context get() = context
     private lateinit var topBar: LinearLayout
@@ -67,6 +67,9 @@ class AgentScreen @JvmOverloads constructor(
     private var followBottom = true
     private var historyPage = 1
     private var loadingHistory = false
+    private var historyGen = 0
+    private var settingsGen = 0
+    private var ignoredRunId: String? = null
     private var activeConfirm: ConfirmCard? = null
     private var meterSheet: BottomSheet? = null
     private var regOverlay: BackDispatcher.Registration? = null
@@ -106,10 +109,49 @@ class AgentScreen @JvmOverloads constructor(
             registerBack()
             loadSettings()
             loadHistory(1, older = false)
+            if (state.streaming != null) ensureTicker()
         }
+    }
+    /** C2：主题重建前保留可见状态（消息 / 流式 / 仪表 / 降级 / 错误），新页构造时接回。 */
+    fun retainForRecreate() {
+        historyGen++
+        settingsGen++
+        loadingHistory = false
+        stopTicker()
+        retained = state
+    }
+    /** C1：清空所有数据后重置原生对话页内存态并重新加载空历史 / 设置。 */
+    fun resetAll() {
+        historyGen++
+        settingsGen++
+        loadingHistory = false
+        val rid = state.runId
+        ignoredRunId = if (state.busy) rid else null
+        if (state.busy && !rid.isNullOrEmpty()) runCatching { wiring.cancel(rid) }
+        stopTicker()
+        activeConfirm?.dismiss()
+        activeConfirm = null
+        meterSheet?.dismiss(immediate = true)
+        meterSheet = null
+        state.resetAll()
+        expandedMessages.clear()
+        followBottom = true
+        historyPage = 1
+        input.setText("")
+        backToBottom.visibility = View.GONE
+        adapter.notifyDataSetChanged()
+        renderAll()
+        loadSettings()
+        loadHistory(1, older = false)
+    }
+    private fun runIdOf(json: String): String = try {
+        JSONObject(json).optString("runId", "")
+    } catch (_: Exception) {
+        ""
     }
     /* ---------------- 对外：MainActivity 只做挂载与回推转发 ---------------- */
     fun onAgentDelta(json: String) = onMain {
+        if (ignoredRunId != null && runIdOf(json) == ignoredRunId) return@onMain
         val before = state.messages.size
         state.onDelta(json)
         if (state.messages.size != before) onStructureChanged()
@@ -117,6 +159,10 @@ class AgentScreen @JvmOverloads constructor(
         renderComposer()
     }
     fun onAgentDone(json: String) = onMain {
+        if (ignoredRunId != null && runIdOf(json) == ignoredRunId) {
+            ignoredRunId = null
+            return@onMain
+        }
         state.onDone(json)
         adapter.notifyDataSetChanged()
         stopTicker()
@@ -138,6 +184,7 @@ class AgentScreen @JvmOverloads constructor(
         if (activeConfirm == null) showNextConfirm()
     }
     fun onAgentDegraded(json: String) = onMain {
+        if (ignoredRunId != null && runIdOf(json) == ignoredRunId) return@onMain
         state.onDegraded(json)
         renderDegrade()
         renderComposer()
@@ -394,10 +441,12 @@ class AgentScreen @JvmOverloads constructor(
     }
     /* ---------------- 设置 ---------------- */
     private fun loadSettings() {
+        val gen = settingsGen
         Thread {
             val raw = runCatching { wiring.settings() }.getOrNull()
             val index = runCatching { wiring.indexStatus() }.getOrNull()
             main.post {
+                if (gen != settingsGen) return@post
                 applySettingsJson(raw, index)
                 renderAll()
             }
@@ -428,10 +477,12 @@ class AgentScreen @JvmOverloads constructor(
     private fun loadHistory(page: Int, older: Boolean) {
         if (loadingHistory || state.busy) return
         loadingHistory = true
+        val gen = historyGen
         Thread {
             val limit = page * historyPageSize
             val raw = runCatching { wiring.history(limit) }.getOrNull()
             main.post {
+                if (gen != historyGen) return@post
                 loadingHistory = false
                 val first = listView.firstVisiblePosition
                 val top = listView.getChildAt(0)?.top ?: 0
@@ -1157,6 +1208,14 @@ class AgentScreen @JvmOverloads constructor(
         val i = s.indexOf('\n')
         val t = if (i < 0) s else s.substring(0, i)
         return if (t.length > 120) t.substring(0, 120) else t
+    }
+    companion object {
+        @Volatile private var retained: AgentUiState? = null
+        private fun takeRetained(): AgentUiState {
+            val s = retained
+            retained = null
+            return s ?: AgentUiState()
+        }
     }
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()

@@ -92,6 +92,12 @@ public class MainActivity extends Activity {
     private int lastNightMask;
     private static String reloadTab;
     private static ArrayList<String> reloadStack;
+    /* C2 方案一：主题 recreate 期间把运行时（DataStore / AgentWiring / CardRegistry）与应用级 sink 保留，
+       旧 Activity 销毁时不关库；新 Activity 的 sink 经 active 路由到当前实例。 */
+    private static volatile MainActivity active;
+    private static AgentWiring retainedAgent;
+    private static DataStore retainedDataStore;
+    private boolean keepRuntimeOnDestroy;
     private boolean nativeOverlayOpen = false;
     private boolean overlayOpen = false;
     private boolean sheetOpen = false;
@@ -118,6 +124,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        active = this;
         lastNightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         applySystemBars();
         handleIntent(getIntent());
@@ -160,6 +167,8 @@ public class MainActivity extends Activity {
             lastNightMask = mask;
             reloadTab = tabBar != null ? tabBar.getState().getSelected().name() : null;
             reloadStack = sidebar != null ? new ArrayList<>(sidebar.currentStack()) : null;
+            if (agentScreen != null) agentScreen.retainForRecreate();
+            keepRuntimeOnDestroy = true;
             applySystemBars();
             recreate();
         }
@@ -279,6 +288,58 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** C2：DataStore 回调不持有 Activity，重连到当前实例。 */
+    private static void dispatchDataReady(String json) {
+        MainActivity m = active;
+        if (m != null) m.onDataReady(json);
+    }
+
+    private void onDataReady(String json) {
+        postJs("__dataReady", json);
+        mainHandler.post(() -> { if (ledgerScreen != null) ledgerScreen.reload(); });
+    }
+
+    /** C2：应用级 sink，不持有 Activity，重建后旧 run 的增量也能路由到新实例。 */
+    private static final class AgentSinkProxy implements AgentSink {
+        public void delta(String json) {
+            MainActivity m = active;
+            if (m != null) m.handleAgentDelta(json);
+        }
+        public void done(String json) {
+            MainActivity m = active;
+            if (m != null) m.handleAgentDone(json);
+        }
+        public void confirm(String json) {
+            MainActivity m = active;
+            if (m != null) m.handleAgentConfirm(json);
+        }
+        public void degraded(String json) {
+            MainActivity m = active;
+            if (m != null) m.handleAgentDegraded(json);
+        }
+    }
+
+    private void handleAgentDelta(String json) {
+        postJs("__agentDelta", json);
+        if (agentScreen != null) agentScreen.onAgentDelta(json);
+    }
+
+    private void handleAgentDone(String json) {
+        postJs("__agentDone", json);
+        if (agentScreen != null) agentScreen.onAgentDone(json);
+    }
+
+    private void handleAgentConfirm(String json) {
+        postJs("__agentConfirm", json);
+        /* M6：确认卡只投一个全局承载（高于全屏页 / 侧边栏），不再双投给 AgentScreen + Sidebar。 */
+        if (confirmCenter != null) confirmCenter.onCard(json);
+    }
+
+    private void handleAgentDegraded(String json) {
+        postJs("__agentDegraded", json);
+        if (agentScreen != null) agentScreen.onAgentDegraded(json);
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -316,10 +377,9 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         /* S1 数据层（spec-s1-data §1 / §3.3）：首屏不阻塞，迁移在单线程 worker 上做，
            完成后经 __dataReady 回推快照。 */
-        dataStore = new DataStore(this, json -> {
-            postJs("__dataReady", json);
-            mainHandler.post(() -> { if (ledgerScreen != null) ledgerScreen.reload(); });
-        });
+        DataStore reusedDs = retainedDataStore;
+        retainedDataStore = null;
+        dataStore = reusedDs != null ? reusedDs : new DataStore(this, json -> dispatchDataReady(json));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -378,26 +438,14 @@ public class MainActivity extends Activity {
         updater = new UpdateManager(this, web);
         /* S2 agent 运行时（spec-s2 §2）：构造点在 AgentWiring，桥只做一行转发。
            数据面经 DataStore.agentHost() 复用同一条写连接，这里不建第二套。 */
-        agent = new AgentWiring(this, dataStore, new AgentSink() {
-            public void delta(String json) {
-                postJs("__agentDelta", json);
-                if (agentScreen != null) agentScreen.onAgentDelta(json);
-            }
-            public void done(String json) {
-                postJs("__agentDone", json);
-                if (agentScreen != null) agentScreen.onAgentDone(json);
-            }
-            public void confirm(String json) {
-                postJs("__agentConfirm", json);
-                /* M6：确认卡只投一个全局承载（高于全屏页 / 侧边栏），不再双投给 AgentScreen + Sidebar。 */
-                if (confirmCenter != null) confirmCenter.onCard(json);
-            }
-            public void degraded(String json) {
-                postJs("__agentDegraded", json);
-                if (agentScreen != null) agentScreen.onAgentDegraded(json);
-            }
-        });
-        agent.onColdStart();
+        AgentWiring reusedAgent = retainedAgent;
+        retainedAgent = null;
+        if (reusedAgent != null) {
+            agent = reusedAgent;
+        } else {
+            agent = new AgentWiring(this, dataStore, new AgentSinkProxy());
+            agent.onColdStart();
+        }
         /* S3 W2：一页一开关。flag.agent 开 → 原生对话页压在最上层；旧 WebView 页仍在下面，关开关即回退。 */
         if (UiFlags.agent(this)) {
             agentScreen = new AgentScreen(this, agent, bookId -> BookStore.delete(this, bookId), () -> {
@@ -439,6 +487,7 @@ public class MainActivity extends Activity {
         mountSidebar(root);
         mountNativeOverlays(root);
         mountConfirmCenter(root);
+        replayPendingCards();
         /* 没有 tab 栏时 agent 页一挂上就是可见的：tab 语义在首次显示时进一次 */
         if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
@@ -481,7 +530,7 @@ public class MainActivity extends Activity {
     /** S3 W3 挂载：只在这里建侧边栏与它的依赖，页面不碰 Activity。 */
     private void mountSidebar(FrameLayout root) {
         if (!UiFlags.sidebar(this)) return;
-        sidebar = new Sidebar(this, new SidebarDeps(
+        SidebarDeps deps = new SidebarDeps(
                 dataStore, versionName(), versionCode(),
                 () -> { requestBookImport(); return Unit.INSTANCE; },
                 () -> BookStore.listJson(this),
@@ -519,7 +568,10 @@ public class MainActivity extends Activity {
                     }
                     return Unit.INSTANCE;
                 }
-        ));
+        );
+        /* C1：清空成功后切回账本空态，并清 agent / 确认卡 / 侧边栏 / 全屏页内存态。 */
+        deps.setOnDataCleared(() -> { afterClearAllData(); return Unit.INSTANCE; });
+        sidebar = new Sidebar(this, deps);
         root.addView(sidebar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         /* 抽屉展开 / 全屏入口页打开时隐藏底部 tab 栏，关闭后恢复（nav §1.3） */
@@ -572,6 +624,46 @@ public class MainActivity extends Activity {
                         () -> confirmCenter != null && confirmCenter.onBack());
             }
         });
+    }
+
+    /** C2：重建后把 CardRegistry 内存里的待确认卡重新挂到新的全局确认层。 */
+    private void replayPendingCards() {
+        if (confirmCenter == null || agent == null) return;
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(agent.pendingCardsJson());
+            org.json.JSONArray arr = root.optJSONArray("cards");
+            if (arr == null) return;
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject card = arr.optJSONObject(i);
+                if (card != null) confirmCenter.onCard(card.toString());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** C1：清空所有数据后的原生收尾（账本 tab 空态 + 清内存旧数据）。 */
+    private void afterClearAllData() {
+        if (confirmCenter != null) confirmCenter.clearAll();
+        if (agent != null) agent.clearPendingCards();
+        if (agentScreen != null) agentScreen.resetAll();
+        if (readerScreen != null && readerScreen.isReaderOpen()) {
+            readerScreen.close(true);
+            nativeOverlayOpen = false;
+            updateTabVisibility();
+        }
+        if (shareScreen != null && shareScreen.isShareOpen()) {
+            shareScreen.close();
+            nativeOverlayOpen = false;
+            updateTabVisibility();
+        }
+        if (sidebar != null) sidebar.closeAllPages();
+        if (tabBar != null) {
+            showTab(TabId.LEDGER);
+            tabBar.selectSilently(TabId.LEDGER);
+        } else if (agentScreen != null) {
+            agentScreen.hideToLedger();
+        }
+        if (ledgerScreen != null) ledgerScreen.reload();
     }
 
     private void toastRoot(String msg) {
@@ -1105,6 +1197,16 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (active == this) active = null;
+        boolean keepRuntime = keepRuntimeOnDestroy;
+        keepRuntimeOnDestroy = false;
+        if (keepRuntime) {
+            retainedAgent = agent;
+            retainedDataStore = dataStore;
+        } else {
+            retainedAgent = null;
+            retainedDataStore = null;
+        }
         if (updater != null) {
             updater.detach();
             updater = null;
@@ -1132,7 +1234,7 @@ public class MainActivity extends Activity {
         rootView = null;
         ledgerScreen = null;
         if (dataStore != null) {
-            dataStore.shutdown();   // 停 worker 关库；文件保留，下次启动重开
+            if (!keepRuntime) dataStore.shutdown();   // 主题 recreate 暂时保留连接，正常销毁才关库
             dataStore = null;
         }
         if (web != null) {

@@ -451,6 +451,30 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         historyEmpty = false
         return true
     }
+    /** 清空所有数据（C1）：把内存里的会话 / 仪表 / 降级 / 错误 / 流式 / 待确认队列一起归零。 */
+    fun resetAll() {
+        messages.clear()
+        streaming = null
+        busy = false
+        runId = null
+        meter = null
+        degraded = null
+        error = null
+        keyState = AgentKeyState.MISSING
+        configured = false
+        ctxWindow = 128_000
+        libraryEmpty = false
+        consentNeeded = false
+        historyEmpty = true
+        confirmQueue.clear()
+        currentConfirm = null
+        confirmStatus = ConfirmStatus.PENDING
+        confirmError = null
+        lastUserInput = ""
+        stopRequested = false
+        seenHistory.clear()
+        historyLoaded = false
+    }
     fun setError(text: String?) { error = text }
     fun addSystem(text: String) {
         if (text.isBlank()) return
