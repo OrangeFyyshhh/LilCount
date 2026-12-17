@@ -85,6 +85,8 @@ public class MainActivity extends Activity {
     private DataStore dataStore;
     private AgentWiring agent;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    /* W6：导入线程只做 IO / 解析，收尾的 UI 刷新一律经这里回主线程（非主线程改 View 会崩） */
+    private final ImportUi importUi = new ImportUi(mainHandler);
     static final int REQ_PICK_BOOK = 4301;
     static final int REQ_PICK_DATA = 4302;
     private volatile boolean importing;
@@ -169,8 +171,12 @@ public class MainActivity extends Activity {
 
     private void postImport(final String json) {
         importing = false;
-        postJs("__bookImported", json);
-        if (sidebar != null) sidebar.onContentChanged();
+        importUi.afterImport(new Runnable() {
+            public void run() {
+                postJs("__bookImported", json);
+                if (sidebar != null) sidebar.onContentChanged();
+            }
+        });
         /* spec-s2 §7.1：导入完成后静默入队建索引（单线程串行，不阻塞阅读与对话） */
         if (agent != null) {
             try {
@@ -308,7 +314,14 @@ public class MainActivity extends Activity {
             public void confirm(String json) {
                 postJs("__agentConfirm", json);
                 if (agentScreen != null) agentScreen.onAgentConfirm(json);
-                if (sidebar != null) sidebar.onAgentConfirm(json);
+                if (sidebar != null) {
+                    /* W6：确认卡也是 View，sink 可能在 agent 线程回调，必须回主线程 */
+                    mainHandler.post(new Runnable() {
+                        public void run() {
+                            if (sidebar != null) sidebar.onAgentConfirm(json);
+                        }
+                    });
+                }
             }
             public void degraded(String json) {
                 postJs("__agentDegraded", json);
@@ -864,6 +877,22 @@ public class MainActivity extends Activity {
                 return "cancel";
             }
             return res[0];
+        }
+    }
+
+    /**
+     * 导入收尾的 UI 刷新（W6）：导入线程只做 IO / 解析，书架重建等 View 操作必须回主线程。
+     * 抽成可注入 Handler 的小类，单测能断言“刷新不在导入线程上直接跑”。
+     */
+    static final class ImportUi {
+        private final Handler main;
+
+        ImportUi(Handler main) {
+            this.main = main;
+        }
+
+        void afterImport(Runnable ui) {
+            main.post(ui);
         }
     }
 
