@@ -7,6 +7,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.T
+import com.orangefish.lilcount.ui.UiFlags
 import com.orangefish.lilcount.ui.applyFont
 import com.orangefish.lilcount.ui.color
 import com.orangefish.lilcount.ui.dp
@@ -103,7 +104,7 @@ class BookshelfPage(context: Context, deps: SidebarDeps) : SidebarPage(context, 
             val chapters = o.optJSONArray("chapters") ?: JSONArray()
             var total = 0
             for (i in 0 until chapters.length()) total += chapters.optJSONObject(i)?.optInt("chars", 0) ?: 0
-            val pct = progressOf(id)
+            val pct = progressOf(id, chapters)
             val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -156,14 +157,42 @@ class BookshelfPage(context: Context, deps: SidebarDeps) : SidebarPage(context, 
         paintSelection()
         load()
     }
-    private fun progressOf(id: String): Int =
-        c.getSharedPreferences("lilcount.reader.native", Context.MODE_PRIVATE).getInt("p_$id", 0)
+    /** 书架进度：新的 book_progress 表（章节 + 章内字符偏移），公式与 0.40 阅读器一致。 */
+    private fun progressOf(id: String, chapters: JSONArray): Int {
+        val row = try {
+            deps.store?.withDb { db ->
+                db.rawQuery("SELECT chapter, off, chars FROM book_progress WHERE book_id=?", arrayOf(id)).use { c ->
+                    if (c.moveToFirst()) intArrayOf(c.getInt(0), c.getInt(1), c.getInt(2)) else null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        } ?: return 0
+        val n = chapters.length()
+        if (n <= 0) return 0
+        val ch = row[0].coerceIn(0, n - 1)
+        var chars = chapters.optJSONObject(ch)?.optInt("chars", 0) ?: 0
+        if (chars <= 0) chars = row[2]
+        val f = if (chars > 0) (row[1].toFloat() / chars).coerceIn(0f, 1f) else 0f
+        return Math.round((ch + f) / n * 100).coerceIn(0, 100)
+    }
     private fun openDetail(doc: JSONObject) {
         val id = doc.optString("id")
         val chapters = doc.optJSONArray("chapters") ?: JSONArray()
         val body = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         body.addView(tv("${chapters.length()} 章 · ${doc.optString("author", "")}",
             T.font.caption, T.color.ink3))
+        if (progressOf(id, chapters) > 0) {
+            body.addView(tv("继续阅读", T.font.body, T.color.accent).apply {
+                minimumHeight = c.dp(T.size.touch)
+                gravity = Gravity.CENTER_VERTICAL
+                contentDescription = "继续阅读"
+                setOnClickListener {
+                    sheet?.dismiss()
+                    deps.onOpenReader(id, -1)
+                }
+            })
+        }
         val preview = TextView(c).apply {
             applyFont(T.font.caption, T.color.ink2)
             setPadding(0, c.dp(T.space.m), 0, 0)
@@ -179,6 +208,11 @@ class BookshelfPage(context: Context, deps: SidebarDeps) : SidebarPage(context, 
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 setOnClickListener {
+                    if (UiFlags.reader(c)) {
+                        sheet?.dismiss()
+                        deps.onOpenReader(id, i)
+                        return@setOnClickListener
+                    }
                     val json = try {
                         JSONObject(deps.readChapter(id, href, 0, 1200))
                     } catch (_: Throwable) {

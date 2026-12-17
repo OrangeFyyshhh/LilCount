@@ -8,8 +8,9 @@ package com.orangefish.lilcount
  * meta 是内部表：不导出、不进 SQL 白名单。
  */
 object Schema {
-    /** S2：1 → 2 追加 agent / 记忆 / 知识库 / 方案 / 角标表（spec-s2-runtime.md §5.4 / §7.1 / §8.1 / §9 / §12）。 */
-    const val USER_VERSION = 2
+    /** S2：1 → 2 追加 agent / 记忆 / 知识库 / 方案 / 角标表（spec-s2-runtime.md §5.4 / §7.1 / §8.1 / §9 / §12）。
+     *  S3：2 → 3 追加阅读进度表 book_progress（spec-s3-ui-sidebar.md §10，C4）。 */
+    const val USER_VERSION = 3
 
     /** 白名单（spec-s1 §8.1 + spec-s2 §6）：裸标识符小写后必须命中这里。meta / sqlite_master /
      *  pragma_* / 表值函数 / load_extension / fts3_tokenizer 永不在白名单。
@@ -99,5 +100,16 @@ object Schema {
   body TEXT NOT NULL, reason TEXT NOT NULL, source_ref TEXT, created_at INTEGER NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS agent_badge (id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL,
   created_at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0)"""
+    )
+
+    /**
+     * S3 追加 DDL（`user_version` 2 → 3，只加表不改旧表；spec-s3-ui-sidebar.md §10）。
+     * `book_progress` 是内部表：不进 SQL 白名单，也不导出；`lilcount.reader` 旧键保留不删。
+     * off/chars 是章节内的源字符偏移与本章总字符数（与 BookStore 的 chars 同口径）。
+     */
+    val DDL_V3 = listOf(
+        """CREATE TABLE IF NOT EXISTS book_progress (book_id TEXT PRIMARY KEY NOT NULL,
+  chapter INTEGER NOT NULL DEFAULT 0, off INTEGER NOT NULL DEFAULT 0, chars INTEGER NOT NULL DEFAULT 0,
+  font INTEGER NOT NULL DEFAULT 1, at INTEGER NOT NULL DEFAULT 0)"""
     )
 }

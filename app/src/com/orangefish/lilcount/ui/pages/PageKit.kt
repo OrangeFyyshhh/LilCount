@@ -91,7 +91,11 @@ class SidebarDeps(
     val updateState: () -> String = { "" },
     val updateCancel: () -> String = { "__ERR__noupdater" },
     val updateInstall: () -> String = { "__ERR__noupdater" },
-    val updatePermission: () -> String = { "__ERR__noupdater" }
+    val updatePermission: () -> String = { "__ERR__noupdater" },
+    /** 阅读器：书架详情 → 壳里的全屏 ReaderScreen（chapter < 0 = 接着上次读）。 */
+    val onOpenReader: (String, Int) -> Unit = { _, _ -> },
+    /** 分享卡：设置页「生成分享卡」→ 壳里的全屏 ShareCardScreen。 */
+    val onOpenShare: () -> Unit = {}
 )
 /**
  * 入口页骨架（sidebar §1）：TopBar（返回 + 标题 + 可选动作）、可滚动 Content、StateHost 四态。

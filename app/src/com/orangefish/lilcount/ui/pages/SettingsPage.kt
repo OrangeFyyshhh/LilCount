@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.T
+import com.orangefish.lilcount.ui.UiFlags
 import com.orangefish.lilcount.ui.color
 import com.orangefish.lilcount.ui.dp
 import com.orangefish.lilcount.ui.hairline
@@ -67,6 +68,17 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
             row.contentDescription = "打开更新"
             row.setOnClickListener { open(SidebarPageId.UPDATE) }
             addView(row)
+        }
+        /* 分享卡入口（sidebar §11「入口在设置 / 我的」）：flag.share 关时保持旧 canvas 分享页。 */
+        if (UiFlags.share(c)) {
+            sectionLabel("分享")
+            addCard {
+                val row = keyValueRow("生成分享卡", "本月收支 · 存相册")
+                row.isClickable = true
+                row.contentDescription = "生成分享卡"
+                row.setOnClickListener { deps.onOpenShare() }
+                addView(row)
+            }
         }
         sectionLabel("危险区")
         addCard {
@@ -296,7 +308,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
                 db.beginTransaction()
                 try {
                     for (table in listOf("ledger", "portfolio", "pref", "memory", "proposal", "proposal_rev",
-                        "book_index", "book_chunk", "book_vec", "agent_msg", "agent_run", "agent_badge")) {
+                        "book_index", "book_chunk", "book_vec", "book_progress", "agent_msg", "agent_run", "agent_badge")) {
                         db.execSQL("DELETE FROM $table")
                     }
                     db.setTransactionSuccessful()
