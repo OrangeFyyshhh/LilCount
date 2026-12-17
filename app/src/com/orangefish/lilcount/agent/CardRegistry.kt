@@ -374,6 +374,11 @@ internal class CardRegistry(
         }
     }
 
+    /** C1：清空所有数据时同步清掉内存卡（确认卡与方案页 pending 都读这里）。 */
+    fun clear() {
+        synchronized(this) { cards.clear() }
+    }
+
     /** 单测 / 自检用：卡表内容（不含 body 正文） */
     fun debugIds(): List<String> = synchronized(this) { cards.keys.toList() }
 }

@@ -512,8 +512,12 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
                 ClearDataOps.clearWebStorage(c)
                 if (ok) {
                     toast("已清空")
-                    ClearDataOps.reloadLedger(c)
-                    if (onBack != null) onBack?.invoke() else load()
+                    val cb = deps.onDataCleared
+                    if (cb != null) cb()
+                    else {
+                        ClearDataOps.reloadLedger(c)
+                        if (onBack != null) onBack?.invoke() else load()
+                    }
                 } else {
                     toast("清空失败")
                 }

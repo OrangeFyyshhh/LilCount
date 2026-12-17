@@ -100,7 +100,10 @@ class SidebarDeps @JvmOverloads constructor(
     val pendingCards: () -> String = { com.orangefish.lilcount.agent.CardRegistry.pendingJson() },
     /** 记忆详情来源跳转：→ 壳里的 agent tab 定位到该轮（返回 false = 当前壳不支持）。 */
     val onOpenAgentTurn: (String, Int) -> Boolean = { _, _ -> false }
-)
+) {
+    /** C1：清空成功后的壳收尾（切账本空态 + 清 agent / 确认卡 / 侧边栏内存态）；null 时页面内回退。 */
+    var onDataCleared: (() -> Unit)? = null
+}
 /**
  * 入口页骨架（sidebar §1）：TopBar（返回 + 标题 + 可选动作）、可滚动 Content、StateHost 四态。
  * 页面自己只填内容；间距 / 圆角 / 字号全部取 [T]。
@@ -176,6 +179,13 @@ abstract class SidebarPage(
         }
     }
     fun reload() {
+        if (firstLoad) {
+            /* C2：重建后的下层页面首次返回（popPage → reload）也要补完整 TopBar，不能只有内容。 */
+            firstLoad = false
+            buildTopBar()
+            load()
+            return
+        }
         if (isAttachedToWindow) load()
     }
     protected abstract fun load()
