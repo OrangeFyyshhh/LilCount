@@ -68,7 +68,7 @@ class SidebarNav {
  * 壳交给侧边栏的全部依赖（split §2：W3 不新增数据接口）。
  * 数据读写仍走既有 [DataStore]；页面不持有 Activity，也不直接碰 agent 运行时。
  */
-class SidebarDeps(
+class SidebarDeps @JvmOverloads constructor(
     val store: DataStore?,
     val versionName: String,
     val versionCode: Int,
@@ -95,7 +95,11 @@ class SidebarDeps(
     /** 阅读器：书架详情 → 壳里的全屏 ReaderScreen（chapter < 0 = 接着上次读）。 */
     val onOpenReader: (String, Int) -> Unit = { _, _ -> },
     /** 分享卡：设置页「生成分享卡」→ 壳里的全屏 ShareCardScreen。 */
-    val onOpenShare: () -> Unit = {}
+    val onOpenShare: () -> Unit = {},
+    /** 方案页内联 diff：读 agent 待处理确认卡快照（默认读 CardRegistry 内存卡）。 */
+    val pendingCards: () -> String = { com.orangefish.lilcount.agent.CardRegistry.pendingJson() },
+    /** 记忆详情来源跳转：→ 壳里的 agent tab 定位到该轮（返回 false = 当前壳不支持）。 */
+    val onOpenAgentTurn: (String, Int) -> Boolean = { _, _ -> false }
 )
 /**
  * 入口页骨架（sidebar §1）：TopBar（返回 + 标题 + 可选动作）、可滚动 Content、StateHost 四态。
