@@ -116,6 +116,7 @@ class BottomSheet(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM
         ))
+        TabBarOverlay.sheetShown()
         val dur = ctx.motionDuration(T.motion.sheet)
         panel.post {
             if (closing || !shown) return@post
@@ -152,6 +153,7 @@ class BottomSheet(
         backdrop.animate().cancel()
         (backdrop.parent as? ViewGroup)?.removeView(backdrop)
         (panel.parent as? ViewGroup)?.removeView(panel)
+        TabBarOverlay.sheetDismissed()
         if (!closedFired) {
             closedFired = true
             onClosed()

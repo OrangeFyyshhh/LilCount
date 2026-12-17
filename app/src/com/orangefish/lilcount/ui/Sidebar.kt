@@ -50,6 +50,8 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
     private var currentItem: SidebarPageId? = null
     private var open = false
     private var pushing = false
+    /** 全屏覆盖（抽屉展开 / 入口页）变化时通知外壳，用于显隐底部 tab 栏；不改开合逻辑。 */
+    var onOverlayChanged: ((Boolean) -> Unit)? = null
     private var drawerWidth = 0
     private var safeTop = 0
     private var safeBottom = 0
@@ -230,6 +232,7 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
     fun openDrawer() {
         if (open || nav.size() > 0) return
         open = true
+        notifyOverlay()
         drawer.visibility = View.VISIBLE
         scrim.visibility = View.VISIBLE
         drawer.translationX = -drawerWidth.toFloat()
@@ -247,6 +250,7 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
             return
         }
         open = false
+        notifyOverlay()
         val duration = context.motionDuration(T.motion.drawer)
         drawer.animate().translationX(-drawerWidth.toFloat()).setDuration(duration)
             .setInterpolator(context.spring()).withEndAction {
@@ -263,6 +267,9 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
         }
     }
     fun isDrawerOpen(): Boolean = open
+    private fun notifyOverlay() {
+        onOverlayChanged?.invoke(open || nav.size() > 0)
+    }
     /* ---------------- 页面栈（nav §1.4 第 2 层） ---------------- */
     fun openPage(id: SidebarPageId) {
         if (pushing) return
@@ -277,6 +284,7 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
             pageHost.visibility = View.VISIBLE
             menuBtn.visibility = View.GONE
             refreshHighlight()
+            notifyOverlay()
             page.attach()
         }
         if (open) {
@@ -298,6 +306,7 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
         } else {
             (pageHost.getChildAt(pageHost.childCount - 1) as? SidebarPage)?.reload()
         }
+        notifyOverlay()
         refreshHighlight()
         return true
     }
@@ -476,6 +485,7 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
                 dragging = false
                 if (shouldOpen) {
                     open = true
+                    notifyOverlay()
                     drawer.visibility = View.VISIBLE
                     scrim.visibility = View.VISIBLE
                     drawer.animate().translationX(0f).setDuration(context.motionDuration(T.motion.drawer))

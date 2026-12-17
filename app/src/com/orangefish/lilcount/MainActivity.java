@@ -36,6 +36,10 @@ import com.orangefish.lilcount.ui.AgentScreen;
 import com.orangefish.lilcount.ui.BackDispatcher;
 import com.orangefish.lilcount.ui.LedgerScreen;
 import com.orangefish.lilcount.ui.Sidebar;
+import com.orangefish.lilcount.ui.TabBar;
+import com.orangefish.lilcount.ui.TabBarOverlay;
+import com.orangefish.lilcount.ui.TabId;
+import com.orangefish.lilcount.ui.TabState;
 import com.orangefish.lilcount.ui.UiFlags;
 import com.orangefish.lilcount.ui.pages.SidebarDeps;
 import kotlin.Unit;
@@ -67,6 +71,12 @@ public class MainActivity extends Activity {
     private AgentScreen agentScreen;
     /* S3 W3：flag.sidebar 打开时挂左抽屉 + 9 个入口页；关闭时保持五 tab 旧导航 */
     private Sidebar sidebar;
+    /* S3 W5：底部两 tab（账本 / agent），只在两个原生页都挂上时接管显隐 */
+    private TabBar tabBar;
+    private boolean overlayOpen = false;
+    private boolean sheetOpen = false;
+    private boolean agentTabOpened = false;
+    private int tabBarHeight = -1;
     private Function1<? super String, Unit> pendingDataCallback;
     private static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
     private FrameLayout rootView;
@@ -211,7 +221,12 @@ public class MainActivity extends Activity {
 
     private void runLedger() {
         pendingLedger = false;
-        if (agentScreen != null) agentScreen.hideToLedger();
+        if (tabBar != null) {
+            showTab(TabId.LEDGER);
+            tabBar.selectSilently(TabId.LEDGER);
+        } else if (agentScreen != null) {
+            agentScreen.hideToLedger();
+        }
         if (ledgerScreen != null) {
             ledgerScreen.openNewEntry();
             return;
@@ -307,9 +322,74 @@ public class MainActivity extends Activity {
             root.addView(agentScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
+        /* S3 W5：底部两 tab（账本 / agent）。两个原生页都在时才接管显隐；
+           默认账本，agent 页初始 GONE（冷启动固定回账本，nav §1.1）。 */
+        if (ledgerScreen != null && agentScreen != null) {
+            agentScreen.setVisibility(View.GONE);
+            tabBar = new TabBar(this, new TabState(), tab -> {
+                showTab(tab);
+                return Unit.INSTANCE;
+            });
+            root.addView(tabBar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.BOTTOM));
+            /* 页面底边抬到 tab 栏上沿：账本 FAB 与 agent 输入框不被遮住 */
+            tabBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int h = b - t;
+                if (h != tabBarHeight) {
+                    tabBarHeight = h;
+                    applyTabInset(h);
+                }
+            });
+            TabBarOverlay.setListener(hidden -> {
+                sheetOpen = hidden;
+                updateTabVisibility();
+                return Unit.INSTANCE;
+            });
+            showTab(TabId.LEDGER);
+        }
         mountSidebar(root);
+        /* 没有 tab 栏时 agent 页一挂上就是可见的：tab 语义在首次显示时进一次 */
+        if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
+    }
+
+    /** 切 tab：默认账本；agent 首次显示时进 tab 语义（记忆衰减 + 补推确认卡，spec §8.3）。 */
+    private void showTab(TabId tab) {
+        boolean agent = tab == TabId.AGENT;
+        if (agentScreen != null) {
+            agentScreen.setVisibility(agent ? View.VISIBLE : View.GONE);
+            if (agent && !agentTabOpened) {
+                agentTabOpened = true;
+                agentScreen.onShown();
+            }
+        }
+        if (ledgerScreen != null) ledgerScreen.setVisibility(agent ? View.GONE : View.VISIBLE);
+    }
+
+    /** 侧边栏 / 全屏页 / 弹层任一打开时收起 tab 栏（nav §1.3），全部关闭后恢复。 */
+    private void updateTabVisibility() {
+        if (tabBar == null) return;
+        tabBar.setVisibility(overlayOpen || sheetOpen ? View.GONE : View.VISIBLE);
+    }
+
+    /** tab 栏高度变了：账本 / agent 页让出底部这一条。 */
+    private void applyTabInset(int height) {
+        for (View v : new View[]{ledgerScreen, agentScreen}) {
+            if (v == null) continue;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+            if (lp.bottomMargin == height) continue;
+            lp.bottomMargin = height;
+            v.setLayoutParams(lp);
+        }
+    }
+
+    /** 返回后把 tab 栏对齐到实际可见页：agent 已被隐藏就回账本（第 4 层 → 第 5 层）。 */
+    private void syncTabAfterBack() {
+        if (tabBar == null) return;
+        if (agentScreen != null && agentScreen.isShowing()) return;
+        tabBar.handleBack();
     }
 
     /** S3 W3 挂载：只在这里建侧边栏与它的依赖，页面不碰 Activity。 */
@@ -340,6 +420,12 @@ public class MainActivity extends Activity {
         ));
         root.addView(sidebar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        /* 抽屉展开 / 全屏入口页打开时隐藏底部 tab 栏，关闭后恢复（nav §1.3） */
+        sidebar.setOnOverlayChanged(over -> {
+            overlayOpen = over;
+            updateTabVisibility();
+            return Unit.INSTANCE;
+        });
         sidebar.openFromIntent(getIntent());
     }
 
@@ -785,9 +871,13 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         /* nav §1.4 唯一五级返回栈：原生页在时先问 BackDispatcher，第 5 层才交系统退出 */
-        if (BackDispatcher.dispatch()) return;
+        if (BackDispatcher.dispatch()) {
+            syncTabAfterBack();
+            return;
+        }
         if (agentScreen != null && agentScreen.isShowing()) {
             agentScreen.hideToLedger();
+            syncTabAfterBack();
             return;
         }
         if (ledgerScreen != null) {
@@ -808,6 +898,11 @@ public class MainActivity extends Activity {
         agent = null;
         agentScreen = null;
         sidebar = null;
+        TabBarOverlay.setListener(null);
+        TabBarOverlay.reset();
+        tabBar = null;
+        overlayOpen = false;
+        sheetOpen = false;
         pendingDataCallback = null;
         rootView = null;
         ledgerScreen = null;
