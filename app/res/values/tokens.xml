@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="t_bg">#F4F4F2</color>
+    <color name="t_surface">#FFFFFF</color>
+    <color name="t_surface2">#E8E8E4</color>
+    <color name="t_surface3">#DCDCD6</color>
+    <color name="t_sep">#1F14171A</color>
+    <color name="t_scrim">#5914171A</color>
+    <color name="t_highlight">#1A1D6B62</color>
+    <color name="t_ink">#14171A</color>
+    <color name="t_ink2">#565C60</color>
+    <color name="t_ink3">#5A6064</color>
+    <color name="t_accent">#1D6B62</color>
+    <color name="t_on_accent">#FFFFFF</color>
+    <color name="t_expense">#A63A2A</color>
+    <color name="t_income">#2A6B4F</color>
+    <color name="t_save">#33597F</color>
+    <color name="t_warn">#7A5A10</color>
+    <color name="t_danger">#9E2B2B</color>
+</resources>

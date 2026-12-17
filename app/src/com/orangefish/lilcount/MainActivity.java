@@ -17,6 +17,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.widget.FrameLayout;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
@@ -31,6 +32,9 @@ import android.webkit.WebViewClient;
 
 import com.orangefish.lilcount.agent.AgentSink;
 import com.orangefish.lilcount.agent.AgentWiring;
+import com.orangefish.lilcount.ui.BackDispatcher;
+import com.orangefish.lilcount.ui.LedgerScreen;
+import com.orangefish.lilcount.ui.UiFlags;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -52,6 +56,8 @@ public class MainActivity extends Activity {
     private static final String BG = "#F7F4EE";
     private static final String ORIGIN = "https://appassets.local/";
     private WebView web;
+    /* S3 W1：flag.ledger 打开时挂原生账本页；关闭时保持 0.40 的 WebView 账本 */
+    private LedgerScreen ledgerScreen;
     private boolean pendingLedger = false;
     private UpdateManager updater;
     private DataStore dataStore;
@@ -86,6 +92,7 @@ public class MainActivity extends Activity {
         /* 兑底：ACTION_VIEW 安装器在很多 ROM 上不回 RESULT_OK，甚至不回调；
            回到前台时用已装 versionCode 对比待装记录，装完就地清（不阻塞、无网络） */
         if (updater != null) updater.syncInstalled();
+        if (ledgerScreen != null) ledgerScreen.onResumeRefresh();
         if (web != null) {
             web.postDelayed(new Runnable() {
                 public void run() {
@@ -167,6 +174,10 @@ public class MainActivity extends Activity {
 
     private void runLedger() {
         pendingLedger = false;
+        if (ledgerScreen != null) {
+            ledgerScreen.openNewEntry();
+            return;
+        }
         web.evaluateJavascript("window.__openLedger && window.__openLedger()", null);
     }
 
@@ -174,7 +185,10 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         /* S1 数据层（spec-s1-data §1 / §3.3）：首屏不阻塞，迁移在单线程 worker 上做，
            完成后经 __dataReady 回推快照。 */
-        dataStore = new DataStore(this, json -> postJs("__dataReady", json));
+        dataStore = new DataStore(this, json -> {
+            postJs("__dataReady", json);
+            mainHandler.post(() -> { if (ledgerScreen != null) ledgerScreen.reload(); });
+        });
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -213,7 +227,20 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        setContentView(web);
+        /* S3 W1：一页一开关。flag.ledger 开 → 原生账本页压在 WebView 之上（旧页仍在，关开关即回退）。
+           WebView 只能有一个父容器，所以先建 root 再 setContentView 一次。 */
+        if (UiFlags.ledger(this)) {
+            FrameLayout root = new FrameLayout(this);
+            root.addView(web, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            ledgerScreen = new LedgerScreen(this, dataStore);
+            root.addView(ledgerScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            web.setVisibility(View.GONE);
+            setContentView(root);
+        } else {
+            setContentView(web);
+        }
         updater = new UpdateManager(this, web);
         /* S2 agent 运行时（spec-s2 §2）：构造点在 AgentWiring，桥只做一行转发。
            数据面经 DataStore.agentHost() 复用同一条写连接，这里不建第二套。 */
@@ -643,6 +670,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        /* nav §1.4 唯一五级返回栈：原生页在时先问 BackDispatcher，第 5 层才交系统退出 */
+        if (ledgerScreen != null) {
+            if (BackDispatcher.dispatch()) return;
+            finish();
+            return;
+        }
         if (web != null) {
             web.evaluateJavascript("window.__back && window.__back()", null);
         }
@@ -655,6 +688,7 @@ public class MainActivity extends Activity {
             updater = null;
         }
         agent = null;
+        ledgerScreen = null;
         if (dataStore != null) {
             dataStore.shutdown();   // 停 worker 关库；文件保留，下次启动重开
             dataStore = null;
