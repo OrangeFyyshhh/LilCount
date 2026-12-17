@@ -108,11 +108,15 @@ class AgentScreen @JvmOverloads constructor(
         post {
             registerBack()
             loadSettings()
-            loadHistory(1, older = false)
+            if (!state.historyLoaded()) loadHistory(1, older = false)
             if (state.streaming != null) ensureTicker()
         }
     }
-    /** C2：主题重建前保留可见状态（消息 / 流式 / 仪表 / 降级 / 错误），新页构造时接回。 */
+    /**
+     * C2：主题重建前保留可见状态（消息 / 流式 / 仪表 / 降级 / 错误），新页构造时接回。
+     * 已知限制：静态 retained 依赖旧 onDestroy 先于新 onCreate 且重建必会创建新实例（取消重建时驻留到进程结束）；
+     * 旧 onDestroy 清 active 到新 onCreate 置 active 的窄窗口内，AgentSinkProxy 的流式帧会被丢弃。
+     */
     fun retainForRecreate() {
         historyGen++
         settingsGen++
@@ -176,6 +180,7 @@ class AgentScreen @JvmOverloads constructor(
         }
     }
     fun onAgentConfirm(json: String) = onMain {
+        if (ignoredRunId != null && runIdOf(json) == ignoredRunId) return@onMain
         val err = state.enqueueConfirm(json)
         if (err == "E_TOOMANY") {
             toast("最多 3 张待确认卡")

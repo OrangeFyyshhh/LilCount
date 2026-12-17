@@ -257,6 +257,48 @@ class S3AgentStateTest {
         assertTrue(s.historyEmpty)
     }
 
+    /* ---------------- C4：保留状态重建后不重复加载本次会话消息 ---------------- */
+
+    @Test
+    fun retainedSessionDoesNotDuplicateOnHistoryReload() {
+        val s = state()
+        assertEquals(0, s.loadHistory("{\"messages\":[]}", older = false))
+        assertTrue(s.historyLoaded())
+        start(s)
+        text(s, "答")
+        s.onDone(
+            "{\"runId\":\"r1\",\"ok\":true,\"stop\":\"done\",\"usage\":{\"in\":1,\"out\":1,\"ctx\":2}," +
+                "\"tools\":[],\"pending\":0}"
+        )
+        assertEquals(2, s.messages.size)
+        // 重建新页接回 retained 后再取最新一页 DB 行（时间戳与本地不同，key 对不上 seenHistory）
+        val dbRows = "{\"messages\":[" +
+            "{\"role\":\"user\",\"content\":\"你好\",\"created_at\":2000}," +
+            "{\"role\":\"assistant\",\"content\":\"答\",\"created_at\":2001}]}"
+        assertEquals(0, s.loadHistory(dbRows, older = false))
+        assertEquals(2, s.messages.size)
+        assertEquals(AgentRole.USER, s.messages[0].role)
+        assertEquals("你好", s.messages[0].text)
+        assertEquals(AgentRole.ASSISTANT, s.messages[1].role)
+        assertEquals("答", s.messages[1].text)
+    }
+
+    @Test
+    fun retainedLocalMessagesSkipReloadEvenBeforeHistoryLoaded() {
+        val s = state()
+        start(s)
+        text(s, "答")
+        s.onDone(
+            "{\"runId\":\"r1\",\"ok\":true,\"stop\":\"timeout\",\"usage\":{\"in\":1,\"out\":1,\"ctx\":2}," +
+                "\"tools\":[],\"pending\":0}"
+        )
+        assertEquals(2, s.messages.size)
+        val dbRows = "{\"messages\":[" +
+            "{\"role\":\"user\",\"content\":\"你好\",\"created_at\":2000}]}"
+        assertEquals(0, s.loadHistory(dbRows, older = false))
+        assertEquals(2, s.messages.size)
+    }
+
     /* ---------------- §2.11 空态 / 新对话 ---------------- */
 
     @Test
