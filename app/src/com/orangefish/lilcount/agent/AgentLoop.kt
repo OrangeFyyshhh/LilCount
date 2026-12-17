@@ -126,9 +126,8 @@ internal class AgentLoop(
                 if (run.cancelled.get()) { stop = "cancelled"; break }
                 val remain = deadline - System.currentTimeMillis()
                 if (remain <= 0) { stop = "timeout"; break }
-                if (round++ >= MAX_ROUNDS) { stop = "limit"; break }
 
-                val turnNo = round
+                val turnNo = ++round
                 val gaugeLine = ctxb.gauge(est, prefs.ctxWindow(), inTok, outTok, System.currentTimeMillis() - startedAt, toolNames, compacted)
                 val req = ChatRequest(
                     model = prefs.model(),
@@ -174,9 +173,13 @@ internal class AgentLoop(
                 for (c in res.toolCalls) {
                     if (run.cancelled.get()) break
                     toolNames.add(toolNameOf(c.name))
-                    val out = tools.run(c.args.ifEmpty { "{}" }.let { argsJson ->
-                        try { JSONObject(argsJson).optString("cmd", "") } catch (_: Exception) { "" }
-                    }, run.id, turnNo)
+                    val rawArgs = c.args.ifEmpty { "{}" }
+                    val argsObj = try { JSONObject(rawArgs) } catch (_: Exception) { null }
+                    val out = if (argsObj == null) {
+                        agentError("E_SYNTAX", "run 参数不是合法 JSON：$rawArgs", "参数必须是 {\"cmd\":\"…\"}")
+                    } else {
+                        tools.run(argsObj.optString("cmd", ""), run.id, turnNo)
+                    }
                     emitDelta(
                         run,
                         JSONObject().put("kind", "tool")
@@ -472,19 +475,49 @@ internal class AgentLoop(
         } catch (_: Exception) { null }
         if (m != null && !m.startsWith("ERROR")) {
             try {
-                val rows = JSONObject(m).optJSONArray("rows")
+                val mo = JSONObject(m)
+                val rows = mo.optJSONArray("rows")
+                val cols = mo.optJSONArray("columns")
+                val colIdx = HashMap<String, Int>()
+                if (cols != null) for (j in 0 until cols.length()) colIdx[cols.optString(j, "")] = j
+                fun addSnippet(month: String, expense: Double, income: Double, save: Double, n: Int) {
+                    snippets.put(
+                        JSONObject()
+                            .put("src", "账本 · " + month)
+                            .put(
+                                "text", "支出 " + expense + " · 收入 " + income +
+                                    " · 存钱 " + save + " · " + n + " 笔"
+                            )
+                    )
+                }
                 if (rows != null) {
                     for (i in 0 until rows.length()) {
-                        val o = rows.optJSONObject(i) ?: continue
-                        snippets.put(
-                            JSONObject()
-                                .put("src", "账本 · " + o.optString("month", ""))
-                                .put(
-                                    "text", "支出 " + o.optDouble("expense_yuan", 0.0) +
-                                        " · 收入 " + o.optDouble("income_yuan", 0.0) +
-                                        " · 存钱 " + o.optDouble("save_yuan", 0.0) + " · " + o.optInt("n", 0) + " 笔"
-                                )
-                        )
+                        val arr = rows.optJSONArray(i)
+                        if (arr != null) {
+                            fun cell(name: String, pos: Int): Any? {
+                                val j = colIdx[name] ?: (if (colIdx.isEmpty()) pos else return null)
+                                if (j < 0 || j >= arr.length()) return null
+                                val v = arr.opt(j)
+                                return if (v == null || v == JSONObject.NULL) null else v
+                            }
+                            fun num(name: String, pos: Int): Double = when (val v = cell(name, pos)) {
+                                is Number -> v.toDouble()
+                                is String -> v.toDoubleOrNull() ?: 0.0
+                                else -> 0.0
+                            }
+                            addSnippet(
+                                cell("month", 0)?.toString().orEmpty(),
+                                num("expense_yuan", 1), num("income_yuan", 2),
+                                num("save_yuan", 3), num("n", 4).toInt()
+                            )
+                        } else {
+                            val o = rows.optJSONObject(i) ?: continue
+                            addSnippet(
+                                o.optString("month", ""),
+                                o.optDouble("expense_yuan", 0.0), o.optDouble("income_yuan", 0.0),
+                                o.optDouble("save_yuan", 0.0), o.optInt("n", 0)
+                            )
+                        }
                     }
                 }
             } catch (_: Exception) {}
@@ -546,7 +579,6 @@ internal class AgentLoop(
 
     companion object {
         const val MAX_INPUT = 8000
-        const val MAX_ROUNDS = 8
         const val FLUSH_MS = 50L
     }
 }

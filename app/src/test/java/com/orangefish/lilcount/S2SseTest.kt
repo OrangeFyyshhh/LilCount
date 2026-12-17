@@ -79,6 +79,9 @@ class S2SseTest {
         val big = "x".repeat(1024 * 1024 + 16)
         r.line("data: " + big)
         assertTrue(r.overflow)
+        r.line("data: " + "y".repeat(4096))
+        val after = r.flush()
+        assertTrue("溢出后不得再返回更大事件: ${after?.data?.length}", after == null || after.data.length <= 1024 * 1024)
     }
 
     @Test

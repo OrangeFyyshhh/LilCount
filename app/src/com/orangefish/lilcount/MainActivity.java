@@ -450,7 +450,11 @@ public class MainActivity extends Activity {
             return BookStore.readChapterJson(MainActivity.this, id, href, offset, limit);
         }
         @JavascriptInterface public String deleteBook(String id) {
-            return BookStore.delete(MainActivity.this, id) ? "ok" : "__ERR__io";
+            if (!BookStore.delete(MainActivity.this, id)) return "__ERR__io";
+            if (agent != null) {
+                try { agent.dropBookIndex(id); } catch (Throwable ignored) {}
+            }
+            return "ok";
         }
 
         /* ---------------- S2 agent 桥（spec-s2 §2 表，语义固定） ---------------- */

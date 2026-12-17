@@ -186,10 +186,21 @@ class S2ProviderTest {
     fun `chat 工具名与参数分片按 index 累积并替换晚到的 id`() {
         val p = ProviderChat()
         p.reset()
-        p.onEvent(ev("""{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"run","arguments":"{\"cmd\":"}}]}}]}"""))
-        val second = p.onEvent(ev("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"\"x\"}"}}]}}]}"""))
-        assertTrue(second.any { it is Delta.ToolStart && it.callId == "call_1" })
-        assertTrue(second.any { it is Delta.ToolArgs && it.callId == "call_1" })
+        val all = ArrayList<Delta>()
+        all.addAll(p.onEvent(ev("""{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"run","arguments":"{\"cmd\":"}}]}}]}""")))
+        all.addAll(p.onEvent(ev("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"\"x\"}"}}]}}]}""")))
+        val ids = all.filter { it is Delta.ToolStart || it is Delta.ToolArgs }.map {
+            when (it) {
+                is Delta.ToolStart -> it.callId
+                is Delta.ToolArgs -> it.callId
+                else -> ""
+            }
+        }.toSet()
+        assertEquals("一次调用只能有一个 callId", setOf("call_1"), ids)
+        val args = all.filterIsInstance<Delta.ToolArgs>().filter { it.callId == "call_1" }
+            .joinToString("") { it.json }
+        assertEquals("前半段参数不能丢", "{\"cmd\":\"x\"}", args)
+        assertEquals("x", JSONObject(args).getString("cmd"))
     }
 
     @Test

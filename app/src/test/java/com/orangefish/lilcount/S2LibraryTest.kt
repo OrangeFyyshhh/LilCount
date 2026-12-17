@@ -161,10 +161,45 @@ class S2LibraryTest : S2ServicesTestBase() {
         assertEquals("done", waitIndexed())
         rawDb().use { db -> db.execSQL("UPDATE book_vec SET dim = 999") }
         val o = JSONObject(svc.bookSearch("持仓", true))
-        assertEquals("维度不符时只回关键词", "on", o.getString("vec"))
+        assertEquals("维度不符时只回关键词", "off", o.getString("vec"))
         val hits = o.getJSONArray("hits")
         assertTrue("关键词命中仍在", hits.length() >= 1)
         for (i in 0 until hits.length()) assertTrue("维度不符时不该出现向量分", hits.getJSONObject(i).isNull("score"))
+    }
+
+    /* 第 6 条续：book_vec 为空 → 只回关键词、vec:"off" */
+    @Test
+    fun emptyBookVecDegradesQuietly() {
+        writeBook(listOf("<p>基金持仓成本。</p>"))
+        svc.enqueueBookIndex(BOOK_ID)
+        assertEquals("done", waitIndexed())
+        putPref("agent.vector", "true")
+        assertEquals("前置：book_vec 必须为空", 0, count("book_vec"))
+        val o = JSONObject(svc.bookSearch("持仓", true))
+        assertEquals("空 book_vec 时 vec 必须为 off", "off", o.getString("vec"))
+        val hits = o.getJSONArray("hits")
+        assertTrue("关键词命中仍在", hits.length() >= 1)
+        for (i in 0 until hits.length()) assertTrue("空向量时不该出现向量分", hits.getJSONObject(i).isNull("score"))
+    }
+
+    /* 删书后索引三表必须清空，bookSearch 不再命中；删不存在的书不抛异常 */
+    @Test
+    fun dropBookIndexClearsChunkFtsAndIndex() {
+        writeBook(listOf("<p>基金持仓成本是投资的重要概念。</p>"))
+        svc.enqueueBookIndex(BOOK_ID)
+        assertEquals("done", waitIndexed())
+        assertTrue("前置：删前必须能搜到", JSONObject(svc.bookSearch("持仓", false)).getJSONArray("hits").length() >= 1)
+        BookStore.delete(appCtx, BOOK_ID)
+        svc.dropBookIndex(BOOK_ID)
+        assertEquals("删书后不再命中", 0, JSONObject(svc.bookSearch("持仓", false)).getJSONArray("hits").length())
+        rawDb().use { db ->
+            for (t in listOf("book_chunk", "book_fts", "book_index")) {
+                db.rawQuery("SELECT COUNT(*) FROM $t", null).use { c ->
+                    assertTrue(c.moveToFirst()); assertEquals("$t 应为 0 行", 0, c.getInt(0))
+                }
+            }
+        }
+        svc.dropBookIndex("bffffffffffffffff")
     }
 
     /* 第 11 条：book read 纯文本、无标签、越界夹到章长、非法 id E_NOTFOUND */
