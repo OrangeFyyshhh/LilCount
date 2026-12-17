@@ -22,6 +22,7 @@ interface AgentServices {
     fun bookRead(bookId: String, chapter: Int, start: Int, end: Int): String
     fun bookIndexStatus(): String
     fun enqueueBookIndex(bookId: String)
+    fun dropBookIndex(bookId: String)   // 书删除（spec §7.1）：同事务清 chunk/fts/index/vec
     fun proposalShow(): String
     fun proposalPropose(json: String, runId: String, turn: Int): String
 

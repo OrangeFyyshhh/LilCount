@@ -32,6 +32,7 @@ class S2ContextTest {
             override fun bookRead(bookId: String, chapter: Int, start: Int, end: Int): String = "{}"
             override fun bookIndexStatus(): String = "{}"
             override fun enqueueBookIndex(bookId: String) = Unit
+            override fun dropBookIndex(bookId: String) = Unit
             override fun proposalShow(): String = "{}"
             override fun proposalPropose(json: String, runId: String, turn: Int): String = "{}"
             override fun pendingCards(): Int = 0

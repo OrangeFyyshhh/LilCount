@@ -87,6 +87,12 @@ class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
         t.start()
     }
 
+    /** 删书后清索引（spec §7.1）：由 `MainActivity.deleteBook` 在目录删除成功后调用。 */
+    fun dropBookIndex(bookId: String) {
+        if (bookId.isBlank()) return
+        try { svc.dropBookIndex(bookId) } catch (_: Exception) {}
+    }
+
     fun indexStatus(): String = try { svc.bookIndexStatus() } catch (e: Exception) {
         agentError("E_DENY", e.message ?: "数据层未就绪")
     }

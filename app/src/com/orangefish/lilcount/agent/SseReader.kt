@@ -5,7 +5,7 @@ package com.orangefish.lilcount.agent
  *
  * - 只认 `data:` / `event:`；`:` 开头是注释（Anthropic 的 ping），`id:` / `retry:` 忽略。
  * - 多行 `data` 用 `\n` 连接（同一事件内）。
- * - 单事件上限 1 MB：超了置 [overflow]，调用方按 `truncated` 收尾（spec §4）。
+ * - 单事件上限 1 MB：超了置 [overflow] 并清空/丢弃后续 `data:`，调用方按 `truncated` 收尾（spec §4）。
  */
 internal class SseReader {
 
@@ -29,11 +29,16 @@ internal class SseReader {
         when {
             raw.startsWith(":") -> Unit
             raw.startsWith("data:") -> {
+                if (overflow) return null
                 var v = raw.substring(5)
                 if (v.startsWith(" ")) v = v.substring(1)
                 if (buf.isNotEmpty()) buf.append('\n')
                 buf.append(v)
-                if (buf.length > MAX) overflow = true
+                if (buf.length > MAX) {
+                    overflow = true
+                    buf.setLength(0)
+                    event = null
+                }
             }
             raw.startsWith("event:") -> {
                 var v = raw.substring(6)

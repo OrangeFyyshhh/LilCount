@@ -17,15 +17,32 @@ internal class ProviderChat : Provider {
     override val id = "chat"
     override val path = "/chat/completions"
 
-    /** index → callId（`id` 晚到前用 `#index` 顶替）。 */
+    /** index → callId（`id` 晚到前用 `#index` 暂存，拿到真 id 前不发出临时调用）。 */
     private val byIndex = HashMap<Int, String>()
     private val nameOf = HashMap<String, String>()
+    /** index → 参数缓冲；`id` 到位时整体迁到真 id 并一次补发完整 ToolArgs。 */
+    private val argBuf = HashMap<Int, StringBuilder>()
+    private val emitted = HashSet<Int>()
     private var usage: JSONObject? = null
 
     override fun reset() {
         byIndex.clear()
         nameOf.clear()
+        argBuf.clear()
+        emitted.clear()
         usage = null
+    }
+
+    /** 整个流都没等到真 id 时，在 finish_reason 处把缓冲的调用按临时键交出去。 */
+    private fun flushPending(out: MutableList<Delta>) {
+        for ((idx, cid) in byIndex) {
+            if (emitted.contains(idx)) continue
+            emitted.add(idx)
+            val nm = nameOf[cid] ?: ""
+            if (nm.isNotEmpty()) out.add(Delta.ToolStart(cid, nm))
+            val b = argBuf[idx]?.toString() ?: ""
+            if (b.isNotEmpty()) out.add(Delta.ToolArgs(cid, b))
+        }
     }
 
     override fun headers(key: String): Map<String, String> {
@@ -115,34 +132,37 @@ internal class ProviderChat : Provider {
                         val idx = item.optInt("index", j)
                         val rawId = item.optString("id", "")
                         val cur = byIndex[idx]
-                        val cid: String
                         if (rawId.isNotEmpty()) {
-                            cid = rawId
                             if (cur != null && cur != rawId) {
-                                /* id 晚到：把先前用临时键发出的 name/args 迁移到真 id 上 */
+                                /* id 晚到：名字迁到真 id；参数缓冲在下面按完整缓冲一并补发 */
                                 nameOf[cur]?.let { nameOf[rawId] = it; nameOf.remove(cur) }
-                                byIndex[idx] = rawId
-                                out.add(Delta.ToolStart(rawId, nameOf[rawId] ?: ""))
-                            } else {
-                                byIndex[idx] = rawId
                             }
-                        } else {
-                            cid = cur ?: "#$idx"
-                            if (cur == null) byIndex[idx] = cid
+                            byIndex[idx] = rawId
                         }
+                        val cid = byIndex[idx] ?: "#$idx".also { byIndex[idx] = it }
                         val fn = item.optJSONObject("function")
                         val nm = fn?.optString("name", "").orEmpty()
-                        if (nm.isNotEmpty() && nameOf[cid] != nm) {
-                            nameOf[cid] = nm
-                            out.add(Delta.ToolStart(cid, nm))
-                        }
+                        if (nm.isNotEmpty()) nameOf[cid] = nm
                         val args = fn?.opt("arguments")
-                        if (args is String && args.isNotEmpty()) out.add(Delta.ToolArgs(cid, args))
+                        val chunk = if (args is String) args else ""
+                        val buf = argBuf.getOrPut(idx) { StringBuilder() }
+                        if (chunk.isNotEmpty()) buf.append(chunk)
+                        if (cid.startsWith("#")) {
+                            /* id 未到：先按 index 暂存，不向 AgentLoop 发出临时调用 */
+                        } else if (emitted.add(idx)) {
+                            out.add(Delta.ToolStart(cid, nameOf[cid] ?: ""))
+                            if (buf.isNotEmpty()) out.add(Delta.ToolArgs(cid, buf.toString()))
+                        } else if (chunk.isNotEmpty()) {
+                            out.add(Delta.ToolArgs(cid, chunk))
+                        }
                     }
                 }
             }
             val fr = c.optString("finish_reason", "")
-            if (fr.isNotEmpty() && fr != "null") out.add(Delta.Stop(fr))
+            if (fr.isNotEmpty() && fr != "null") {
+                flushPending(out)
+                out.add(Delta.Stop(fr))
+            }
         }
         return out
     }

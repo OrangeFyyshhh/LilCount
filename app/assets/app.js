@@ -1416,8 +1416,8 @@
     if (!currentRec) return;
     /* spec-s2 §10：删除类无例外都要确认卡（split §8 S2-2「只加确认、不改视觉」） */
     var r = currentRec;
-    var line = "− " + dayKey(r.ts) + " · " + catOf(r.cat).name + " · " +
-      (isIncome(r) || isSave(r) ? "+" : "-") + "¥" + money(r.amount);
+    var line = (isIncome(r) || isSave(r) ? "+ " : "− ") + dayKey(r.ts) + " · " +
+      catOf(r.cat).name + " · " + money(r.amount);
     agConfirmLocal("删掉这笔？", line + "\n删了就找不回来", "删除", function () {
       S.ledger = S.ledger.filter(function (x) { return x.id !== r.id; });
       save({ op: "ledger.delete", id: r.id });

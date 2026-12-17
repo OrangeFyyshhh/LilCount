@@ -390,9 +390,15 @@ internal class LibraryStore(
             }
             val queryVec = embedder(listOf(q))?.firstOrNull()
                 ?: return agentError("E_NOVEC", "embedding 端点未配置")
-            vecState = "on"
             val qq = Quant.q(queryVec)
-            if (hits.size < MAX_HITS) {
+            val hasVec = db.rawQuery(
+                "SELECT 1 FROM book_vec v JOIN book_chunk c ON c.id = v.chunk_id " +
+                    "WHERE v.dim = ? " +
+                    "AND c.book_id IN (SELECT book_id FROM book_index WHERE state='done') LIMIT 1",
+                arrayOf(qq.dim.toString())
+            ).use { it.moveToFirst() }
+            vecState = if (hasVec) "on" else "off"
+            if (hasVec && hits.size < MAX_HITS) {
                 val scored = ArrayList<Triple<Long, Double, Long>>()   // chunkId, score, bookIdHash
                 db.rawQuery(
                     "SELECT v.chunk_id, v.q, v.scale, c.book_id, c.chapter, c.text FROM book_vec v " +

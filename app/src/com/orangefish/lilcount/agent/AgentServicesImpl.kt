@@ -99,6 +99,19 @@ internal class AgentServicesImpl(
 
     override fun enqueueBookIndex(bookId: String) = library.enqueue(bookId)
 
+    override fun dropBookIndex(bookId: String) {
+        ds?.withDb { db ->
+            db.beginTransactionNonExclusive()
+            try {
+                library.dropBookRows(db, bookId)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            true
+        }
+    }
+
     override fun proposalShow(): String = proposal.show()
 
     override fun proposalPropose(json: String, runId: String, turn: Int): String =
