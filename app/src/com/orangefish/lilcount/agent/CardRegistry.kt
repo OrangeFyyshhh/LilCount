@@ -30,7 +30,12 @@ internal class CardRegistry(
         /** 金额上限：9 位整数 + 2 位小数（spec-s3-ui-nav `T.limit.amount`），超了 E_SYNTAX */
         const val MAX_AMOUNT_YUAN = 999_999_999.99
         private val KINDS = setOf("ledger", "memory", "proposal", "book_delete")
+        /** 方案页读取待处理建议用（内存卡不落盘；最后一次构造的实例胜出，同 DataStore.agentHost）。 */
+        @Volatile private var host: CardRegistry? = null
+        internal fun pendingJson(): String = host?.snapshot() ?: "{\"cards\":[]}"
     }
+
+    init { host = this }
 
     private data class Card(
         val id: String,
