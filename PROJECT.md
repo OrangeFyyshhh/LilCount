@@ -1,6 +1,6 @@
 # LilCount · 项目进度与关键信息
 
-> 最后更新：2026-12-15 · 版本 0.40.0（agent 落地决策见 §12）
+> 最后更新：2026-12-18 · 版本 0.40.0（S0–S3 代码阶段完成，agent 落地记录见 §12）
 > 新会话接手：先读这份，再动代码。
 
 ---
@@ -174,6 +174,16 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
   竖拍照片按 EXIF 转正（缓存键带代数 `-v2`，旧缓存不命中就重算），封面 `?w=240`。修掉大图采样只降不补（放大后画面糊）、
   0 尺寸图写坏宽高、章尾图片页读不到、首次导入误报空间不足、EPUB 封面 404、压缩炸弹可绕过上限、导入中退出崩溃。
   评审轨迹 S3 r1 `2 blocker / 4 major` → r2 `1 blocker` → r3 `approve`；图片缩放那轮 r1 `1 major`（`inSampleSize` 只降不补）→ r2 `approve`。
+- 0.41（未发版，S0–S3 代码阶段）：**agent 化 + 原生 View**。
+  - S0（2026-12-16）：构建链路换 Gradle + Kotlin + AGP；`review-s0-20261216.md` approve，用户在模拟器上验收通过。
+  - S1（2026-12-16）：`localStorage` → SQLite（`DataStore` / `Schema` / `Migration` / `SqlTool` / `FtsTokenizer`）；
+    独立复核 `review-s1-independent-20261216.md` changes-required → 修复 → `review-s1-fix3-20261217.md` approve。
+  - S2（2026-12-17）：agent 运行时（三协议 / SSE / 单工具 run / 上下文 / 桥 / 对话页）+ 数据面（会话 / 记忆 / 知识库 / 方案 / 确认卡 / 主动指正）；
+    `review-s2-20261217.md` changes-required（B1–B4）→ 修复 → `review-s2-fix-20261217.md` approve。
+  - S3（2026-12-17 至 12-18）：UI 逐页换原生 View（账本 / agent 对话 / 侧边栏 9 入口 / 阅读器 / 分享卡，W1–W6）；
+    `review-s3-20261217.md` changes-required（7 major）→ 修复 A/B → `review-s3-r2-20261218.md` changes-required（C1–C3）→
+    修复 C → `review-s3-r3-20261218.md` changes-required（C4）→ 修复 D → **`review-s3-r4-20261218.md` approve（S3 可验收）**。
+  - 阶段验收方式：用户定「一次性验收」（§12.20）；收尾记录与验收清单见 `design/agent/acceptance-20261218.md`。
 
 ## 9. 安装与验证
 
@@ -250,6 +260,17 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
 
 ## 11. 待办 / 未定
 
+- **S3 之后（2026-12-18 收尾记录，完整清单见 `design/agent/acceptance-20261218.md`）**：
+  - **R8 暂不开**（用户未拍板）：`isMinifyEnabled = false` 不变，留作独立可回退的小任务再评估。
+  - **真机复验**：模拟器（`Orca_API_36`）已覆盖的写在验收清单里；未知来源安装、真实行情网络、帧率 / GPU、权限弹窗时序仍需真机。
+  - **API 24–28**：FTS4 ICU 未验证（运行时已自动切 bigram，未补验前不得宣布 minSdk 24 已验证）；导出在 API 24–28 需运行时权限申请。
+  - **桌面小组件占格**：Pixel Launcher 模拟器上 2×2，spec 写 4×1，provider 元数据 target 3×1，待定改 spec 还是 provider。
+  - **局域网端点**：agent 模型与 embedding 端点可用局域网地址，本机未实测；用户自有 baseUrl 由用户在设置里填。
+  - **免费路由实现的波次**：S3 W3 / W4 / W5 / W6 在 deepseek 无额度时用了免费路由（`subq-savant-1.4-free` 等），
+    评审已 approve、设备手测正常，未重做；之后的修复波次改用 `deepseek-v4.1-flash`。
+  - **S3 剩余 minor / nit 与观察项**：见 `design/agent/review-s3-r4-20261218.md`（含 WebView 镜像不回写、遮罩触摸穿透等）。
+  - **记忆表无 `updated_at`**：冲突检测用打开详情时的正文 / 状态快照（已接受），后续 schema v3 可补。
+  - **主题切换用 `recreate()`**：偏离 spec「不重启 Activity」，已保留运行时与可见状态、评审判可接受，待用户复核。
 - 浅色主题的观感还没经用户肉眼验收（对比度、灰阶层次可能要调）
 - 柱形图目前只覆盖当前查看月份；跨月浏览要用月份选择器
 - `app.js` 里仍有多段历史重复代码（持仓、外观各两份），改这些模块要两处都改；分享卡已在 0.39 收敛为单份 `renderShareSheet()`
@@ -583,3 +604,32 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
   按“先不开”处理，**留到 S3 做完、功能稳定后作为独立可回退的小任务**再评估（跟 S0 换构建链路同法：独立分支，失败 revert）。
   理由：400 多 KB 的体积收益对用户无感，而混淆会改字节码、可能悄悄改变已验证行为，且 S2/S3 还会大改代码。
   备选：只做代码精简（shrink）不做混淆，风险小得多，届时一并实测。
+
+### 12.21 S2 / S3 落地记录（2026-12-17 至 12-18，代码阶段完成）
+
+> 全部合并在本地 `main`，**未 push**（用户要求）。
+
+**S2（agent 运行时）**
+
+- 拆分：`docs/agent/split/20261216-s2-runtime.md`（运行时面 W1 + 数据面 W2，文件所有权 / 接缝签名 / wiring 归属 / 合并序）。
+- 合并：`6d149cd merge(S2)`；评审 `review-s2-20261217.md` changes-required（B1–B4）→ 修复 `cb7eab5 merge(S2-fix)` →
+  `review-s2-fix-20261217.md` approve（B1–B7 关闭，G 项通过）。
+- 要点：三协议（OpenAI Chat Completions / OpenAI Responses / Anthropic Messages）、SSE 断流处理、`run` 单工具 7 组命令、
+  只读 SQL 复用 S1 的 `SqlTool`、运行时描述模板（§12.15 A6）、上下文自管 + 85% 兜底压缩、记忆三态 / 衰减 / 常驻小档案、
+  书籍分块 + FTS4 + 向量（int8）、确认卡、方案版本、主动指正、超时与 401/403/429 判读、降级为只返回检索片段。
+- 模型：W1 / W2 用 `deepseek-v4.1-flash`；修复波次按当时可用额度派发。
+
+**S3（UI 逐页换原生 View）**
+
+- 拆分：`docs/agent/split/20261217-s3-native.md`（W1–W6 波次，执行记录见该文件 §9）。
+- 合并：`9ae198f merge(S3)`（W1–W6）→ 评审 `review-s3-20261217.md` changes-required（7 major / 12 minor / 3 nit / 1 Q）→
+  修复 A（M1/M5/M6/M7）+ 修复 B（M2/M3/M4）→ `review-s3-r2-20261218.md` changes-required（C1–C3）→ 修复 C →
+  `review-s3-r3-20261218.md` changes-required（C4）→ 修复 D → `review-s3-r4-20261218.md` **approve（S3 可验收）**。
+- 每轮评审都另开新会话、只读、含 `§10.6` 三条命令原始输出与 G 项，结论均为通过。
+- 模型：W1 / W2 用 `deepseek-v4.1-flash`；W3 / W4 / W5 / W6 因额度用尽改用免费路由（`subq-savant-1.4-free` 等），
+  评审 approve 且设备手测正常，**未重做**；之后的修复 A–D 与复审改用 `magpie/opendesign/deepseek-v4.1-flash-1214`。
+- 设备：`Orca_API_36`（API 36 模拟器）。已验：冷启动账本、两 tab、顶栏、侧边栏 9 入口、M1 去设置、M4 清空流程、
+  M5 主题切换（Activity 重建、栈与 tab 保留、系统栏跟随）、C1 清空回账本空态、C2 嵌套页重建返回有 TopBar、
+  阅读器导入 / 分页 / 字号保持偏移 / `book_progress`、分享卡存相册、导入崩溃修复。未验：真机项与 API 24–28（见 §11）。
+- **R8 仍不开**（§12.20）：`isMinifyEnabled = false` 保持不变。
+- 验收：用户「一次性验收」，清单 `design/agent/acceptance-20261218.md`。
