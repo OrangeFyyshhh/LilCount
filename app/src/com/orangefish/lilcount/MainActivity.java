@@ -17,6 +17,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.widget.FrameLayout;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
@@ -31,6 +32,21 @@ import android.webkit.WebViewClient;
 
 import com.orangefish.lilcount.agent.AgentSink;
 import com.orangefish.lilcount.agent.AgentWiring;
+import com.orangefish.lilcount.ui.AgentScreen;
+import com.orangefish.lilcount.ui.BackDispatcher;
+import com.orangefish.lilcount.ui.LedgerScreen;
+import com.orangefish.lilcount.ui.ReaderProgress;
+import com.orangefish.lilcount.ui.ReaderScreen;
+import com.orangefish.lilcount.ui.ShareCardScreen;
+import com.orangefish.lilcount.ui.Sidebar;
+import com.orangefish.lilcount.ui.TabBar;
+import com.orangefish.lilcount.ui.TabBarOverlay;
+import com.orangefish.lilcount.ui.TabId;
+import com.orangefish.lilcount.ui.TabState;
+import com.orangefish.lilcount.ui.UiFlags;
+import com.orangefish.lilcount.ui.pages.SidebarDeps;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -52,12 +68,34 @@ public class MainActivity extends Activity {
     private static final String BG = "#F7F4EE";
     private static final String ORIGIN = "https://appassets.local/";
     private WebView web;
+    /* S3 W1：flag.ledger 打开时挂原生账本页；关闭时保持 0.40 的 WebView 账本 */
+    private LedgerScreen ledgerScreen;
+    /* S3 W2：flag.agent 打开时挂原生对话页；关闭时保持 S2 的 WebView 对话 */
+    private AgentScreen agentScreen;
+    /* S3 W3：flag.sidebar 打开时挂左抽屉 + 9 个入口页；关闭时保持五 tab 旧导航 */
+    private Sidebar sidebar;
+    /* S3 W5：底部两 tab（账本 / agent），只在两个原生页都挂上时接管显隐 */
+    private TabBar tabBar;
+    /* S3 W4：阅读器 + 分享卡全屏页（flag.reader / flag.share 各自开关，关掉保持旧 WebView / canvas 页） */
+    private ReaderScreen readerScreen;
+    private ShareCardScreen shareScreen;
+    private boolean nativeOverlayOpen = false;
+    private boolean overlayOpen = false;
+    private boolean sheetOpen = false;
+    private boolean agentTabOpened = false;
+    private int tabBarHeight = -1;
+    private Function1<? super String, Unit> pendingDataCallback;
+    private static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
+    private FrameLayout rootView;
     private boolean pendingLedger = false;
     private UpdateManager updater;
     private DataStore dataStore;
     private AgentWiring agent;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    /* W6：导入线程只做 IO / 解析，收尾的 UI 刷新一律经这里回主线程（非主线程改 View 会崩） */
+    private final ImportUi importUi = new ImportUi(mainHandler);
     static final int REQ_PICK_BOOK = 4301;
+    static final int REQ_PICK_DATA = 4302;
     private volatile boolean importing;
     private long lastProgressAt; private String lastPhase;
     private final BookParser.Progress progress = new BookParser.Progress() {
@@ -86,6 +124,7 @@ public class MainActivity extends Activity {
         /* 兑底：ACTION_VIEW 安装器在很多 ROM 上不回 RESULT_OK，甚至不回调；
            回到前台时用已装 versionCode 对比待装记录，装完就地清（不阻塞、无网络） */
         if (updater != null) updater.syncInstalled();
+        if (ledgerScreen != null) ledgerScreen.onResumeRefresh();
         if (web != null) {
             web.postDelayed(new Runnable() {
                 public void run() {
@@ -107,6 +146,28 @@ public class MainActivity extends Activity {
             else postImport("{\"ok\":false,\"error\":\"cancelled\"}");
             return;
         }
+        if (requestCode == REQ_PICK_DATA) {
+            String raw = (data != null && data.getData() != null) ? readUriText(data.getData()) : "";
+            Function1<? super String, Unit> cb = pendingDataCallback;
+            pendingDataCallback = null;
+            if (cb != null) cb.invoke(raw);
+        }
+    }
+
+    /** 设置页的导入：选文件 → 原文回给页面（页面自己解析 / 确认，不在这里写库）。 */
+    private String readUriText(Uri uri) {
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) return "";
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            return bo.toString("UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private void startImport(final Uri uri) {
@@ -117,7 +178,12 @@ public class MainActivity extends Activity {
 
     private void postImport(final String json) {
         importing = false;
-        postJs("__bookImported", json);
+        importUi.afterImport(new Runnable() {
+            public void run() {
+                postJs("__bookImported", json);
+                if (sidebar != null) sidebar.onContentChanged();
+            }
+        });
         /* spec-s2 §7.1：导入完成后静默入队建索引（单线程串行，不阻塞阅读与对话） */
         if (agent != null) {
             try {
@@ -155,6 +221,7 @@ public class MainActivity extends Activity {
         if (handleIntent(intent) && web != null) {
             runLedger();
         }
+        if (sidebar != null) sidebar.openFromIntent(intent);
     }
 
     private boolean handleIntent(Intent intent) {
@@ -167,6 +234,16 @@ public class MainActivity extends Activity {
 
     private void runLedger() {
         pendingLedger = false;
+        if (tabBar != null) {
+            showTab(TabId.LEDGER);
+            tabBar.selectSilently(TabId.LEDGER);
+        } else if (agentScreen != null) {
+            agentScreen.hideToLedger();
+        }
+        if (ledgerScreen != null) {
+            ledgerScreen.openNewEntry();
+            return;
+        }
         web.evaluateJavascript("window.__openLedger && window.__openLedger()", null);
     }
 
@@ -174,7 +251,10 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         /* S1 数据层（spec-s1-data §1 / §3.3）：首屏不阻塞，迁移在单线程 worker 上做，
            完成后经 __dataReady 回推快照。 */
-        dataStore = new DataStore(this, json -> postJs("__dataReady", json));
+        dataStore = new DataStore(this, json -> {
+            postJs("__dataReady", json);
+            mainHandler.post(() -> { if (ledgerScreen != null) ledgerScreen.reload(); });
+        });
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -211,21 +291,229 @@ public class MainActivity extends Activity {
                         public void run() { runLedger(); }
                     }, 260);
                 }
+                /* S3 W4：旧 `lilcount.reader` 进度导入新表 book_progress；旧键只读不删（C4）。 */
+                web.evaluateJavascript(
+                        "(function(){try{return localStorage.getItem('lilcount.reader')||''}catch(e){return ''}})()",
+                        value -> ReaderProgress.INSTANCE.importLegacy(dataStore, value));
             }
         });
-        setContentView(web);
+        /* S3 W1：一页一开关。flag.ledger 开 → 原生账本页压在 WebView 之上（旧页仍在，关开关即回退）。
+           WebView 只能有一个父容器，所以先建 root 再 setContentView 一次。 */
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (UiFlags.ledger(this)) {
+            ledgerScreen = new LedgerScreen(this, dataStore);
+            root.addView(ledgerScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            web.setVisibility(View.GONE);
+        }
+        rootView = root;
+        setContentView(root);
         updater = new UpdateManager(this, web);
         /* S2 agent 运行时（spec-s2 §2）：构造点在 AgentWiring，桥只做一行转发。
            数据面经 DataStore.agentHost() 复用同一条写连接，这里不建第二套。 */
         agent = new AgentWiring(this, dataStore, new AgentSink() {
-            public void delta(String json) { postJs("__agentDelta", json); }
-            public void done(String json) { postJs("__agentDone", json); }
-            public void confirm(String json) { postJs("__agentConfirm", json); }
-            public void degraded(String json) { postJs("__agentDegraded", json); }
+            public void delta(String json) {
+                postJs("__agentDelta", json);
+                if (agentScreen != null) agentScreen.onAgentDelta(json);
+            }
+            public void done(String json) {
+                postJs("__agentDone", json);
+                if (agentScreen != null) agentScreen.onAgentDone(json);
+            }
+            public void confirm(String json) {
+                postJs("__agentConfirm", json);
+                if (agentScreen != null) agentScreen.onAgentConfirm(json);
+                if (sidebar != null) {
+                    /* W6：确认卡也是 View，sink 可能在 agent 线程回调，必须回主线程 */
+                    mainHandler.post(new Runnable() {
+                        public void run() {
+                            if (sidebar != null) sidebar.onAgentConfirm(json);
+                        }
+                    });
+                }
+            }
+            public void degraded(String json) {
+                postJs("__agentDegraded", json);
+                if (agentScreen != null) agentScreen.onAgentDegraded(json);
+            }
         });
         agent.onColdStart();
+        /* S3 W2：一页一开关。flag.agent 开 → 原生对话页压在最上层；旧 WebView 页仍在下面，关开关即回退。 */
+        if (UiFlags.agent(this)) {
+            agentScreen = new AgentScreen(this, agent, bookId -> BookStore.delete(this, bookId));
+            root.addView(agentScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        /* S3 W5：底部两 tab（账本 / agent）。两个原生页都在时才接管显隐；
+           默认账本，agent 页初始 GONE（冷启动固定回账本，nav §1.1）。 */
+        if (ledgerScreen != null && agentScreen != null) {
+            agentScreen.setVisibility(View.GONE);
+            tabBar = new TabBar(this, new TabState(), tab -> {
+                showTab(tab);
+                return Unit.INSTANCE;
+            });
+            root.addView(tabBar, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.BOTTOM));
+            /* 页面底边抬到 tab 栏上沿：账本 FAB 与 agent 输入框不被遮住 */
+            tabBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int h = b - t;
+                if (h != tabBarHeight) {
+                    tabBarHeight = h;
+                    applyTabInset(h);
+                }
+            });
+            TabBarOverlay.setListener(hidden -> {
+                sheetOpen = hidden;
+                updateTabVisibility();
+                return Unit.INSTANCE;
+            });
+            showTab(TabId.LEDGER);
+        }
+        mountSidebar(root);
+        mountNativeOverlays(root);
+        /* 没有 tab 栏时 agent 页一挂上就是可见的：tab 语义在首次显示时进一次 */
+        if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
+    }
+
+    /** 切 tab：默认账本；agent 首次显示时进 tab 语义（记忆衰减 + 补推确认卡，spec §8.3）。 */
+    private void showTab(TabId tab) {
+        boolean agent = tab == TabId.AGENT;
+        if (agentScreen != null) {
+            agentScreen.setVisibility(agent ? View.VISIBLE : View.GONE);
+            if (agent && !agentTabOpened) {
+                agentTabOpened = true;
+                agentScreen.onShown();
+            }
+        }
+        if (ledgerScreen != null) ledgerScreen.setVisibility(agent ? View.GONE : View.VISIBLE);
+    }
+
+    /** 侧边栏 / 全屏页 / 弹层任一打开时收起 tab 栏（nav §1.3），全部关闭后恢复。 */
+    private void updateTabVisibility() {
+        if (tabBar == null) return;
+        tabBar.setVisibility(overlayOpen || sheetOpen || nativeOverlayOpen ? View.GONE : View.VISIBLE);
+    }
+
+    /** tab 栏高度变了：账本 / agent 页让出底部这一条。 */
+    private void applyTabInset(int height) {
+        for (View v : new View[]{ledgerScreen, agentScreen}) {
+            if (v == null) continue;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+            if (lp.bottomMargin == height) continue;
+            lp.bottomMargin = height;
+            v.setLayoutParams(lp);
+        }
+    }
+
+    /** 返回后把 tab 栏与页面显隐对齐到同一状态（B4：只改 TabState 不回账本页会整屏空白）。 */
+    private void syncTabAfterBack() {
+        if (tabBar == null) return;
+        if (tabBar.handleBack(agentScreen != null && agentScreen.isShowing())) showTab(TabId.LEDGER);
+    }
+
+    /** S3 W3 挂载：只在这里建侧边栏与它的依赖，页面不碰 Activity。 */
+    private void mountSidebar(FrameLayout root) {
+        if (!UiFlags.sidebar(this)) return;
+        sidebar = new Sidebar(this, new SidebarDeps(
+                dataStore, versionName(), versionCode(),
+                () -> { requestBookImport(); return Unit.INSTANCE; },
+                () -> BookStore.listJson(this),
+                (id, href, off, lim) -> BookStore.readChapterJson(this, id, href, off, lim),
+                id -> { if (agent != null) agent.enqueueBook(id); return Unit.INSTANCE; },
+                cb -> {
+                    pendingDataCallback = cb;
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                            .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain"}),
+                            REQ_PICK_DATA);
+                    return Unit.INSTANCE;
+                },
+                (id, title) -> { if (agent != null) agent.bookDeleteCard(id, title); return Unit.INSTANCE; },
+                (cardId, button) -> agent == null ? "__ERR__" : agent.confirm(cardId, button),
+                () -> UpdateManager.fetchJson(UPDATE_JSON_URL),
+                json -> updater == null ? "__ERR__noupdater" : updater.startDownload(json),
+                () -> updater == null ? "" : updater.downloadState(),
+                () -> updater == null ? "__ERR__noupdater" : updater.cancel(),
+                () -> updater == null ? "__ERR__noupdater" : updater.install(),
+                () -> updater == null ? "__ERR__noupdater" : updater.openPermission(),
+                (id, chapter) -> {
+                    if (readerScreen != null) {
+                        readerScreen.show(id, chapter);
+                        nativeOverlayOpen = readerScreen.isReaderOpen();
+                        updateTabVisibility();
+                    }
+                    return Unit.INSTANCE;
+                },
+                () -> {
+                    if (shareScreen != null) {
+                        shareScreen.show();
+                        nativeOverlayOpen = shareScreen.isShareOpen();
+                        updateTabVisibility();
+                    }
+                    return Unit.INSTANCE;
+                }
+        ));
+        root.addView(sidebar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        /* 抽屉展开 / 全屏入口页打开时隐藏底部 tab 栏，关闭后恢复（nav §1.3） */
+        sidebar.setOnOverlayChanged(over -> {
+            overlayOpen = over;
+            updateTabVisibility();
+            return Unit.INSTANCE;
+        });
+        sidebar.openFromIntent(getIntent());
+    }
+
+    /** S3 W4：阅读器 / 分享卡全屏页。只在各自开关打开时创建；关掉就还是旧 WebView / canvas 页。 */
+    private void mountNativeOverlays(FrameLayout root) {
+        if (UiFlags.reader(this)) {
+            readerScreen = new ReaderScreen(this, dataStore,
+                    () -> BookStore.listJson(this),
+                    (id, href, off, lim) -> BookStore.readChapterJson(this, id, href, off, lim),
+                    (id, name) -> BookStore.resolve(new File(BookStore.dir(this), id), name),
+                    id -> BookStore.delete(this, id),
+                    () -> { requestBookImport(); return Unit.INSTANCE; },
+                    () -> { nativeOverlayOpen = false; updateTabVisibility(); return Unit.INSTANCE; });
+            root.addView(readerScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        if (UiFlags.share(this)) {
+            shareScreen = new ShareCardScreen(this, dataStore,
+                    () -> { nativeOverlayOpen = false; updateTabVisibility(); return Unit.INSTANCE; });
+            root.addView(shareScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+    }
+
+    private void requestBookImport() {
+        if (importing) return;
+        importing = true;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain",
+                        "application/epub+zip", "application/zip", "application/octet-stream"}), REQ_PICK_BOOK);
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private int versionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) return (int) pi.getLongVersionCode();
+            return pi.versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     private static String mime(String name) {
@@ -641,8 +929,38 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 导入收尾的 UI 刷新（W6）：导入线程只做 IO / 解析，书架重建等 View 操作必须回主线程。
+     * 抽成可注入 Handler 的小类，单测能断言“刷新不在导入线程上直接跑”。
+     */
+    static final class ImportUi {
+        private final Handler main;
+
+        ImportUi(Handler main) {
+            this.main = main;
+        }
+
+        void afterImport(Runnable ui) {
+            main.post(ui);
+        }
+    }
+
     @Override
     public void onBackPressed() {
+        /* nav §1.4 唯一五级返回栈：原生页在时先问 BackDispatcher，第 5 层才交系统退出 */
+        if (BackDispatcher.dispatch()) {
+            syncTabAfterBack();
+            return;
+        }
+        if (agentScreen != null && agentScreen.isShowing()) {
+            agentScreen.hideToLedger();
+            syncTabAfterBack();
+            return;
+        }
+        if (ledgerScreen != null) {
+            finish();
+            return;
+        }
         if (web != null) {
             web.evaluateJavascript("window.__back && window.__back()", null);
         }
@@ -655,6 +973,19 @@ public class MainActivity extends Activity {
             updater = null;
         }
         agent = null;
+        agentScreen = null;
+        readerScreen = null;
+        shareScreen = null;
+        sidebar = null;
+        TabBarOverlay.setListener(null);
+        TabBarOverlay.reset();
+        tabBar = null;
+        overlayOpen = false;
+        sheetOpen = false;
+        nativeOverlayOpen = false;
+        pendingDataCallback = null;
+        rootView = null;
+        ledgerScreen = null;
         if (dataStore != null) {
             dataStore.shutdown();   // 停 worker 关库；文件保留，下次启动重开
             dataStore = null;

@@ -186,6 +186,20 @@ object Migration {
     }
 
     /**
+     * S3 追加迁移（`user_version` 2 → 3，spec-s3-ui-sidebar.md §10）：只加 book_progress，不动旧表。
+     * 调用方已 BEGIN；幂等（IF NOT EXISTS），连跑两次表结构与行数不变。
+     */
+    fun migrateV3InTx(db: SQLiteDatabase) {
+        Schema.DDL_V3.forEach { db.execSQL(it) }
+    }
+
+    /** 从 from 版本一路升到 [Schema.USER_VERSION]（只加不改；调用方已 BEGIN 并负责写 user_version）。 */
+    fun migrateTo(db: SQLiteDatabase, from: Int) {
+        if (from < 2) migrateV2InTx(db)
+        if (from < 3) migrateV3InTx(db)
+    }
+
+    /**
      * 建 `book_fts`：tokenize 取 `FtsTokenizer` 的探测结果（spec-s2 §7.1 / spec-s1 §8.2）。
      * `tokenize=icu` 的值不加引号；ICU 报 `unknown tokenizer` → 落 `meta.fts_tokenizer="bigram"` 并改走
      * bigram 建表。其它异常不静默切换，抛回调用方（事务回滚，下次启动重试）。
