@@ -35,6 +35,9 @@ import com.orangefish.lilcount.agent.AgentWiring;
 import com.orangefish.lilcount.ui.AgentScreen;
 import com.orangefish.lilcount.ui.BackDispatcher;
 import com.orangefish.lilcount.ui.LedgerScreen;
+import com.orangefish.lilcount.ui.ReaderProgress;
+import com.orangefish.lilcount.ui.ReaderScreen;
+import com.orangefish.lilcount.ui.ShareCardScreen;
 import com.orangefish.lilcount.ui.Sidebar;
 import com.orangefish.lilcount.ui.TabBar;
 import com.orangefish.lilcount.ui.TabBarOverlay;
@@ -73,6 +76,10 @@ public class MainActivity extends Activity {
     private Sidebar sidebar;
     /* S3 W5：底部两 tab（账本 / agent），只在两个原生页都挂上时接管显隐 */
     private TabBar tabBar;
+    /* S3 W4：阅读器 + 分享卡全屏页（flag.reader / flag.share 各自开关，关掉保持旧 WebView / canvas 页） */
+    private ReaderScreen readerScreen;
+    private ShareCardScreen shareScreen;
+    private boolean nativeOverlayOpen = false;
     private boolean overlayOpen = false;
     private boolean sheetOpen = false;
     private boolean agentTabOpened = false;
@@ -278,6 +285,10 @@ public class MainActivity extends Activity {
                         public void run() { runLedger(); }
                     }, 260);
                 }
+                /* S3 W4：旧 `lilcount.reader` 进度导入新表 book_progress；旧键只读不删（C4）。 */
+                web.evaluateJavascript(
+                        "(function(){try{return localStorage.getItem('lilcount.reader')||''}catch(e){return ''}})()",
+                        value -> ReaderProgress.INSTANCE.importLegacy(dataStore, value));
             }
         });
         /* S3 W1：一页一开关。flag.ledger 开 → 原生账本页压在 WebView 之上（旧页仍在，关开关即回退）。
@@ -349,6 +360,7 @@ public class MainActivity extends Activity {
             showTab(TabId.LEDGER);
         }
         mountSidebar(root);
+        mountNativeOverlays(root);
         /* 没有 tab 栏时 agent 页一挂上就是可见的：tab 语义在首次显示时进一次 */
         if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
@@ -371,7 +383,7 @@ public class MainActivity extends Activity {
     /** 侧边栏 / 全屏页 / 弹层任一打开时收起 tab 栏（nav §1.3），全部关闭后恢复。 */
     private void updateTabVisibility() {
         if (tabBar == null) return;
-        tabBar.setVisibility(overlayOpen || sheetOpen ? View.GONE : View.VISIBLE);
+        tabBar.setVisibility(overlayOpen || sheetOpen || nativeOverlayOpen ? View.GONE : View.VISIBLE);
     }
 
     /** tab 栏高度变了：账本 / agent 页让出底部这一条。 */
@@ -415,7 +427,23 @@ public class MainActivity extends Activity {
                 () -> updater == null ? "" : updater.downloadState(),
                 () -> updater == null ? "__ERR__noupdater" : updater.cancel(),
                 () -> updater == null ? "__ERR__noupdater" : updater.install(),
-                () -> updater == null ? "__ERR__noupdater" : updater.openPermission()
+                () -> updater == null ? "__ERR__noupdater" : updater.openPermission(),
+                (id, chapter) -> {
+                    if (readerScreen != null) {
+                        readerScreen.show(id, chapter);
+                        nativeOverlayOpen = readerScreen.isReaderOpen();
+                        updateTabVisibility();
+                    }
+                    return Unit.INSTANCE;
+                },
+                () -> {
+                    if (shareScreen != null) {
+                        shareScreen.show();
+                        nativeOverlayOpen = shareScreen.isShareOpen();
+                        updateTabVisibility();
+                    }
+                    return Unit.INSTANCE;
+                }
         ));
         root.addView(sidebar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -426,6 +454,27 @@ public class MainActivity extends Activity {
             return Unit.INSTANCE;
         });
         sidebar.openFromIntent(getIntent());
+    }
+
+    /** S3 W4：阅读器 / 分享卡全屏页。只在各自开关打开时创建；关掉就还是旧 WebView / canvas 页。 */
+    private void mountNativeOverlays(FrameLayout root) {
+        if (UiFlags.reader(this)) {
+            readerScreen = new ReaderScreen(this, dataStore,
+                    () -> BookStore.listJson(this),
+                    (id, href, off, lim) -> BookStore.readChapterJson(this, id, href, off, lim),
+                    (id, name) -> BookStore.resolve(new File(BookStore.dir(this), id), name),
+                    id -> BookStore.delete(this, id),
+                    () -> { requestBookImport(); return Unit.INSTANCE; },
+                    () -> { nativeOverlayOpen = false; updateTabVisibility(); return Unit.INSTANCE; });
+            root.addView(readerScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        if (UiFlags.share(this)) {
+            shareScreen = new ShareCardScreen(this, dataStore,
+                    () -> { nativeOverlayOpen = false; updateTabVisibility(); return Unit.INSTANCE; });
+            root.addView(shareScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
     }
 
     private void requestBookImport() {
@@ -896,12 +945,15 @@ public class MainActivity extends Activity {
         }
         agent = null;
         agentScreen = null;
+        readerScreen = null;
+        shareScreen = null;
         sidebar = null;
         TabBarOverlay.setListener(null);
         TabBarOverlay.reset();
         tabBar = null;
         overlayOpen = false;
         sheetOpen = false;
+        nativeOverlayOpen = false;
         pendingDataCallback = null;
         rootView = null;
         ledgerScreen = null;
