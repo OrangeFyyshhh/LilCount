@@ -156,6 +156,9 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
     /* ---------------- 历史 ---------------- */
     /** 从 `agentHistory(limit)` 的 JSON 合并消息；older=true 时把新增的旧消息插到最前。返回新增条数。 */
     fun loadHistory(json: String, older: Boolean): Int {
+        // C4：首屏（!older）只在空状态加载一次；重建接回 retained 的会话已有本次新消息，
+        // 不再从 DB 重取最新一页追加（否则会因未进 seenHistory 而重复且在末尾乱序）。
+        if (!older && (historyLoaded || messages.isNotEmpty())) return 0
         val o = parse(json) ?: return 0
         val arr = o.optJSONArray("messages") ?: return 0
         val fresh = ArrayList<AgentMessage>()
