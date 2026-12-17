@@ -385,11 +385,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 返回后把 tab 栏对齐到实际可见页：agent 已被隐藏就回账本（第 4 层 → 第 5 层）。 */
+    /** 返回后把 tab 栏与页面显隐对齐到同一状态（B4：只改 TabState 不回账本页会整屏空白）。 */
     private void syncTabAfterBack() {
         if (tabBar == null) return;
-        if (agentScreen != null && agentScreen.isShowing()) return;
-        tabBar.handleBack();
+        if (tabBar.handleBack(agentScreen != null && agentScreen.isShowing())) showTab(TabId.LEDGER);
     }
 
     /** S3 W3 挂载：只在这里建侧边栏与它的依赖，页面不碰 Activity。 */

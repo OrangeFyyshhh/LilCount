@@ -70,6 +70,16 @@ class TabState {
 }
 
 /**
+ * 返回键后的 chrome 决策（B4）：agent 页仍可见就保持原 tab；
+ * 否则必须同时回账本页与账本选中态——只改 TabState 会让账本页仍 GONE，整屏空白。
+ */
+object TabChrome {
+    @JvmStatic
+    fun afterBack(selected: TabId, agentVisible: Boolean): TabId =
+        if (agentVisible) selected else TabId.LEDGER
+}
+
+/**
  * S3 W5 · 底部两 tab（nav §1.1）：两项等分、无中间凸起；选中态是 0.39 的滑动胶囊（`Q8`）。
  *
  * 只画壳并维护 [TabState]；点按后由外壳决定页面显隐。侧边栏展开 / 全屏页打开时
@@ -131,9 +141,11 @@ class TabBar @JvmOverloads constructor(
         positionPill(animate = true)
     }
 
-    /** tab 层的返回：agent → 账本并消费；账本 → false 交系统退出。 */
-    fun handleBack(): Boolean {
-        if (!state.onBack()) return false
+    /** tab 层的返回（B4）：agent 可见就保持；否则选中态回账本。
+     *  返回 true 时调用方必须同时显示账本页（只改选中态会整屏空白）。 */
+    fun handleBack(agentVisible: Boolean): Boolean {
+        if (TabChrome.afterBack(state.selected, agentVisible) == TabId.AGENT) return false
+        state.onBack()
         positionPill(animate = true)
         return true
     }
