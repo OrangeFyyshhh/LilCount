@@ -233,6 +233,7 @@ public class MainActivity extends Activity {
                 }
             }, 120);
         }
+        if (agentScreen != null && agentScreen.isShowing()) agentScreen.refreshStatus();
     }
 
     @Override
@@ -285,13 +286,7 @@ public class MainActivity extends Activity {
 
     private void postImport(final String json) {
         importing = false;
-        importUi.afterImport(new Runnable() {
-            public void run() {
-                postJs("__bookImported", json);
-                if (sidebar != null) sidebar.onContentChanged();
-            }
-        });
-        /* spec-s2 §7.1：导入完成后静默入队建索引（单线程串行，不阻塞阅读与对话） */
+        /* spec-s2 §7.1：导入完成后静默入队建索引（单线程串行，不阻塞阅读与对话）；先 enqueue 再主线程刷新 */
         if (agent != null) {
             try {
                 org.json.JSONObject o = new org.json.JSONObject(json);
@@ -302,6 +297,13 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
+        importUi.afterImport(new Runnable() {
+            public void run() {
+                postJs("__bookImported", json);
+                if (sidebar != null) sidebar.onContentChanged();
+                if (agentScreen != null) agentScreen.refreshStatus();
+            }
+        });
     }
 
     private void postProgress(final String phase, final int pct) {
@@ -635,11 +637,20 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         /* 抽屉展开 / 全屏入口页打开时隐藏底部 tab 栏，关闭后恢复（nav §1.3） */
         sidebar.setOnOverlayChanged(over -> {
+            boolean was = overlayOpen;
             overlayOpen = over;
             updateTabVisibility();
+            if (shouldRefreshAgent(was, over, agentScreen != null && agentScreen.isShowing())) {
+                agentScreen.refreshStatus();
+            }
             return Unit.INSTANCE;
         });
         sidebar.openFromIntent(getIntent());
+    }
+
+    /** W4：overlay 从开→关且 agent 页可见时才刷新。 */
+    static boolean shouldRefreshAgent(boolean wasOverlayOpen, boolean overlayOpen, boolean agentShowing) {
+        return wasOverlayOpen && !overlayOpen && agentShowing;
     }
 
     /** S3 W4：阅读器 / 分享卡全屏页。只在各自开关打开时创建；关掉就还是旧 WebView / canvas 页。 */
@@ -651,7 +662,12 @@ public class MainActivity extends Activity {
                     (id, name) -> BookStore.resolve(new File(BookStore.dir(this), id), name),
                     id -> BookStore.delete(this, id),
                     () -> { requestBookImport(); return Unit.INSTANCE; },
-                    () -> { nativeOverlayOpen = false; updateTabVisibility(); return Unit.INSTANCE; });
+                    () -> {
+                        nativeOverlayOpen = false;
+                        updateTabVisibility();
+                        if (sidebar != null) sidebar.onContentChanged();
+                        return Unit.INSTANCE;
+                    });
             root.addView(readerScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
