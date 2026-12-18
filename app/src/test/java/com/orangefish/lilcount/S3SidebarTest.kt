@@ -44,6 +44,20 @@ class S3SidebarTest {
     }
 
     @Test
+    fun settingsToUpdateStackPopsOneLayerAtATime() {
+        val nav = SidebarNav()
+        nav.push(SidebarPageId.SETTINGS)
+        nav.push(SidebarPageId.UPDATE)
+        assertFalse(nav.isEmpty())
+        assertEquals(SidebarPageId.UPDATE, nav.pop())
+        assertEquals(SidebarPageId.SETTINGS, nav.current())
+        assertFalse(nav.isEmpty())
+        assertEquals(SidebarPageId.SETTINGS, nav.pop())
+        assertTrue(nav.isEmpty())
+        assertNull(nav.current())
+    }
+
+    @Test
     fun navClearResetsStack() {
         val nav = SidebarNav()
         nav.push(SidebarPageId.BOOKS)
