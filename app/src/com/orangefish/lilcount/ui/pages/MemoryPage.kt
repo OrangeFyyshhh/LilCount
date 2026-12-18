@@ -5,6 +5,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
+import com.orangefish.lilcount.DataStore
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.T
 import com.orangefish.lilcount.ui.applyFont
@@ -17,9 +18,31 @@ import java.util.Date
 import java.util.Locale
 
 internal object MemoryOps {
-    /** 现有 schema 无 updated_at：用打开详情时的正文 / 状态快照做冲突检测（不改表）。 */
-    fun conflicts(currentText: String, currentState: String, originalText: String, originalState: String): Boolean =
-        currentText != originalText || currentState != originalState
+    /** 所有写路径都刷新 updated_at：时间戳变化 = 打开详情后该行被写过（spec §3.1）。 */
+    fun conflicts(currentUpdatedAt: Long, snapshotUpdatedAt: Long): Boolean =
+        currentUpdatedAt != snapshotUpdatedAt
+
+    /** 编辑正文并刷新 updated_at；异常吐掉返回 false（与 update() 一致）。 */
+    fun saveText(store: DataStore?, id: String, text: String, now: Long): Boolean = try {
+        store?.withDb { db ->
+            db.execSQL("UPDATE memory SET text=?, updated_at=? WHERE id=?", arrayOf<Any?>(text, now, id))
+            true
+        } == true
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** 状态切换并刷新 updated_at；归档时 archived_at 与 updated_at 同用 now，异常返回 false。 */
+    fun setState(store: DataStore?, id: String, state: String, now: Long): Boolean = try {
+        val archivedAt: Any? = if (state == "archived") now else null
+        store?.withDb { db ->
+            db.execSQL("UPDATE memory SET state=?, archived_at=?, updated_at=? WHERE id=?",
+                arrayOf<Any?>(state, archivedAt, now, id))
+            true
+        } == true
+    } catch (_: Throwable) {
+        false
+    }
 }
 
 /** 记忆页（sidebar §6）：在用 / 待处理 / 归档三态 + 详情编辑 + 物理删除二次确认。 */
@@ -33,7 +56,7 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
     private var loadGen = 0
     private var detailId = ""
     private var detailText = ""
-    private var detailState = ""
+    private var detailUpdatedAt = 0L
     override fun load() {
         val gen = ++loadGen
         val wantTab = tab
@@ -48,8 +71,8 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             for (row in counts.second) countMap[row[0]] = row[1].toIntOrNull() ?: 0
             val chosen = if (wantTab < 0) (if ((countMap["pending"] ?: 0) > 0) 1 else 0) else wantTab
             val state = states[chosen]
-            val res = query("SELECT id, text, source_run, source_turn, created_at, hit_count, state FROM memory " +
-                "WHERE state='$state' ORDER BY created_at DESC LIMIT 50 OFFSET $wantOffset")
+            val res = query("SELECT id, text, source_run, source_turn, created_at, hit_count, state, updated_at " +
+                "FROM memory WHERE state='$state' ORDER BY created_at DESC LIMIT 50 OFFSET $wantOffset")
             main.post {
                 if (gen != loadGen) return@post
                 if (res == null) {
@@ -89,13 +112,14 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             val createdAt = row[4].toLongOrNull() ?: 0L
             val hits = row[5].toIntOrNull() ?: 0
             val rowState = row[6].ifBlank { state }
+            val updatedAt = row[7].toLongOrNull() ?: 0L
             val item = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
                 minimumHeight = c.dp(T.size.touch)
                 setPadding(0, c.dp(T.space.m), 0, c.dp(T.space.m))
                 isClickable = true
                 contentDescription = text.take(20)
-                setOnClickListener { openDetail(id, text, run, turn, createdAt, hits, rowState) }
+                setOnClickListener { openDetail(id, text, run, turn, createdAt, hits, rowState, updatedAt) }
             }
             item.addView(tv(text, T.font.body, T.color.ink).apply {
                 maxLines = 3
@@ -133,10 +157,10 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
     }
-    private fun openDetail(id: String, text: String, run: String, turn: Int, createdAt: Long, hits: Int, state: String) {
+    private fun openDetail(id: String, text: String, run: String, turn: Int, createdAt: Long, hits: Int, state: String, updatedAt: Long) {
         detailId = id
         detailText = text
-        detailState = state
+        detailUpdatedAt = updatedAt
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         val editor = EditText(c).apply {
             applyFont(T.font.body, T.color.ink)
@@ -202,22 +226,23 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             toast("正文不能为空")
             return
         }
-        val originalText = detailText
-        val originalState = detailState
+        val snapshotUpdatedAt = detailUpdatedAt
         Thread({
             val cur = readRow(id)
             if (cur == null) {
                 main.post { toast("这条已经不在了") }
                 return@Thread
             }
-            if (MemoryOps.conflicts(cur.first, cur.second, originalText, originalState)) {
+            if (MemoryOps.conflicts(cur.third, snapshotUpdatedAt)) {
                 main.post { showConflict(cur.first, next) }
                 return@Thread
             }
-            val ok = update("UPDATE memory SET text=? WHERE id=?", arrayOf<Any?>(next, id))
+            val now = System.currentTimeMillis()
+            val ok = MemoryOps.saveText(deps.store, id, next, now)
             main.post {
                 if (ok) {
                     detailText = next
+                    detailUpdatedAt = now
                     toast("已保存")
                     dismissDetail()
                 } else {
@@ -226,10 +251,10 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             }
         }, "lilcount-memory-save").apply { isDaemon = true }.start()
     }
-    private fun readRow(id: String): Pair<String, String>? = try {
+    private fun readRow(id: String): Triple<String, String, Long>? = try {
         deps.store?.withDb { db ->
-            db.rawQuery("SELECT text, state FROM memory WHERE id=?", arrayOf(id)).use { c ->
-                if (c.moveToFirst()) c.getString(0) to c.getString(1) else null
+            db.rawQuery("SELECT text, state, updated_at FROM memory WHERE id=?", arrayOf(id)).use { c ->
+                if (c.moveToFirst()) Triple(c.getString(0), c.getString(1), c.getLong(2)) else null
             }
         }
     } catch (_: Throwable) {
@@ -283,9 +308,8 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
         sheet?.setContent("删除这条记忆？", box)
     }
     private fun setStateAsync(id: String, state: String, done: (Boolean) -> Unit) {
-        val archivedAt: Any? = if (state == "archived") System.currentTimeMillis() else null
         Thread({
-            val ok = update("UPDATE memory SET state=?, archived_at=? WHERE id=?", arrayOf<Any?>(state, archivedAt, id))
+            val ok = MemoryOps.setState(deps.store, id, state, System.currentTimeMillis())
             main.post {
                 done(ok)
                 if (sheet?.isOpen == true) dismissDetail() else load()

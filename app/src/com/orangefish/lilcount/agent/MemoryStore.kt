@@ -21,8 +21,8 @@ internal class MemoryStore(private val ds: DataStore?) {
         val ok = ds?.withDb { db ->
             db.execSQL(
                 "INSERT OR REPLACE INTO memory (id, text, state, source_run, source_turn, created_at, " +
-                    "last_hit, hit_count, archived_at) VALUES (?,?,?,?,?,?,NULL,0,NULL)",
-                arrayOf<Any?>(id, text, state, runId, turn, now)
+                    "last_hit, hit_count, archived_at, updated_at) VALUES (?,?,?,?,?,?,NULL,0,NULL,?)",
+                arrayOf<Any?>(id, text, state, runId, turn, now, now)
             )
             true
         }
@@ -51,9 +51,10 @@ internal class MemoryStore(private val ds: DataStore?) {
         if (text == null || state != "active") {
             return agentError("E_NOTFOUND", "记忆 $id 不存在")
         }
+        val now = System.currentTimeMillis()
         db.execSQL(
-            "UPDATE memory SET hit_count = hit_count + 1, last_hit = ? WHERE id=?",
-            arrayOf<Any?>(System.currentTimeMillis(), id)
+            "UPDATE memory SET hit_count = hit_count + 1, last_hit = ?, updated_at = ? WHERE id=?",
+            arrayOf<Any?>(now, now, id)
         )
         return JSONObject()
             .put("id", id)
@@ -107,12 +108,13 @@ internal class MemoryStore(private val ds: DataStore?) {
         db.beginTransactionNonExclusive()
         try {
             changed += exec(db,
-                "UPDATE memory SET state='archived', archived_at=? WHERE state='pending' AND created_at<=?",
-                arrayOf<Any?>(now, cut))
+                "UPDATE memory SET state='archived', archived_at=?, updated_at=? " +
+                    "WHERE state='pending' AND created_at<=?",
+                arrayOf<Any?>(now, now, cut))
             changed += exec(db,
-                "UPDATE memory SET state='archived', archived_at=? " +
+                "UPDATE memory SET state='archived', archived_at=?, updated_at=? " +
                     "WHERE state='active' AND hit_count=0 AND created_at<=?",
-                arrayOf<Any?>(now, cut))
+                arrayOf<Any?>(now, now, cut))
             changed += exec(db,
                 "DELETE FROM memory WHERE state='archived' AND archived_at IS NOT NULL " +
                     "AND archived_at<=? AND hit_count<3",

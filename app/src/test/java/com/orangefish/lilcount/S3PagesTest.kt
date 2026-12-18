@@ -181,11 +181,11 @@ class S3PagesTest : S2ServicesTestBase() {
         assertTrue(ClearDataOps.canConfirm(" 清空 ", 2500, 2000))
     }
 
-    /* m7 / Q：无 updated_at 时用正文+状态快照检测并发修改 */
+    /* m7 / Q：schema v4 起用 updated_at 快照检测并发修改 */
     @Test
     fun memoryConflictDetectsConcurrentEditWithoutSchemaChange() {
-        assertFalse(MemoryOps.conflicts("原文", "active", "原文", "active"))
-        assertTrue(MemoryOps.conflicts("被 agent 改了", "active", "原文", "active"))
-        assertTrue(MemoryOps.conflicts("原文", "archived", "原文", "active"))
+        assertFalse(MemoryOps.conflicts(1000L, 1000L))
+        assertTrue(MemoryOps.conflicts(2000L, 1000L))
+        assertTrue(MemoryOps.conflicts(0L, 1000L))
     }
 }
