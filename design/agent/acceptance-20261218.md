@@ -122,3 +122,17 @@ adb shell am start -n com.orangefish.lilcount/.MainActivity
 - 偏差（spec §3.5 已定）：不做跟手拖动 / 甩动 / Gooey 拉长形变 / 文字 90ms 颜色过渡；图标圆角用 `quadTo` 近似（误差 < 0.1 viewBox 单位）；标签文案沿用 `agent`（非 0.40 的「对话」）。
 - 设备实测（emulator-5554，浅/深；0.40 基线经 `flag.ledger=false` WebView 抓图）：两项等分、图标+标签纵向居中、墨色胶囊落在选中格且图标/文字反色、点 agent 胶囊滑到右格并切换到 agent 页、返回键回账本；与 0.40 六项版对比图标/标签/胶囊/顶线风格一致。
 - 单测：222 例 0 失败（`S3TabBarTest` +2 例：`TabBarGeom` 几何与 0.40 常量）；`node --check app/assets/app.js` exit 0；签名包 `out/LilCount-0.41.0.apk`（1,377,001 字节，SHA-256 `66bfb245242673dfdd9bcdbc89b824c27492ecb9ac15f6f6871d84c2e27db1ac`）。
+
+## 6. 2026-12-18 追加修复：W1–W4（review approve）
+
+| 需求 | 评审结论 | 评审文件 | main 合并 |
+|---|---|---|---|
+| R2 书架补齐 0.40 + m11 多选删书 | approve（0 阻塞） | `design/agent/review-parity-fixes-20261218.md` | `ea13dd6`（W1 `12e9004`） |
+| R3 记忆表 `updated_at`（schema v4） | approve（0 阻塞） | 同上 | `9c9a2ba`（W2 `6382c8c`） |
+| R4 知识库关键词+向量混合默认开 | approve（0 阻塞） | 同上 | `ba2e5e9`（W3 `8f546b2`） |
+| R1 Agent 页返回自动刷新 + 阅读器关闭刷新书架 | approve（0 阻塞） | 同上 | `4b6c54f`（W4 `8642d1e`） |
+
+- 评审：全新 Codex 只读会话，**approve**（0 blocker / 0 major；4 条 minor 记录在评审 §3）；§10.6 本轮 `2a14e4c..ea13dd6` 新增行 0 命中，G 项通过。
+- 单测：**29 个测试文件 / 248 例 / 0 失败**（`S4BookshelfTest` 5、`S4MemoryV4Test` 8、`S4KbHybridTest` 10、`S4AgentRefreshTest` 3）；`node --check app/assets/app.js` exit 0。
+- 签名包：`out/LilCount-0.41.0.apk`，1,385,132 字节，SHA-256 `d09567187c5d884754c69fac5c7a123eb848e64e84168ac7fba3095407f406cd`；已覆盖安装到 `emulator-5554` 并冷启动无崩溃（保留数据）。
+- 待用户验收：模拟器/真机手测四项（书架排序/封面/预览、模型保存返回刷新与导入后提示、记忆编辑冲突、知识库默认混合与 embedding 降级）；真实厂商 key/embedding 端点；未 push。

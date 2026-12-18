@@ -270,8 +270,8 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
   - **局域网端点**：agent 模型与 embedding 端点可用局域网地址，本机未实测；用户自有 baseUrl 由用户在设置里填。
   - **免费路由实现的波次**：S3 W3 / W4 / W5 / W6 在 deepseek 无额度时用了免费路由（`subq-savant-1.4-free` 等），
     评审已 approve、设备手测正常，未重做；之后的修复波次改用 `deepseek-v4.1-flash`。
-  - **S3 剩余 minor / nit 与观察项**：见 `design/agent/review-s3-r4-20261218.md`（含 WebView 镜像不回写、遮罩触摸穿透等）。
-  - **记忆表无 `updated_at`**：2026-12-18 用户要求本轮补齐（schema v4 迁移 + 写入/状态更新刷新 + 冲突检测改用 `updated_at`；见 §12.25）。
+  - **S3 剩余 minor / nit 与观察项**：见 `design/agent/review-s3-r4-20261218.md`（含 WebView 镜像不回写、遮罩触摸穿透等）。书架 m1/m11（最近阅读排序 / 真实封面 / 章节预览 HTML / 多选删书确认队列）已于 2026-12-18 修复（见 §12.26）。
+  - **记忆表 `updated_at`**：2026-12-18 已完成（schema v4 迁移 + 写入/状态更新刷新 + 冲突检测改用 `updated_at`；见 §12.26）。
   - **主题切换用 `recreate()`**：偏离 spec「不重启 Activity」，已保留运行时与可见状态、评审判可接受，待用户复核。
 - 浅色主题的观感还没经用户肉眼验收（对比度、灰阶层次可能要调）
 - 柱形图目前只覆盖当前查看月份；跨月浏览要用月份选择器
@@ -709,3 +709,15 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 
 - **Embedding 咨询（非本轮实现）**：DeepSeek 官方 API 目前不提供 embeddings；国内常见可用 OpenAI 兼容 `/embeddings` 的服务如硅基流动 SiliconFlow、智谱 BigModel、阿里云百炼 DashScope、火山方舟等（按厂商实际开通为准，key 由用户在知识库页自填）。端侧 embedding 当前版本未实现，属另立项：推理不常驻、可要用再加载，冷启动有体感延时。
 - **流程**：4 个需求各由一个 Codex 设计者出 spec 并派 pi worker（并发 2 波次）；worker 分支交回后统一整合到 main、跑全量单测/`node --check`、新 Codex 会话只读评审（含 §10.6 G 项），直至 approve；不 push。
+
+### 12.26 2026-12-18 完成记录：W1–W4 追加修复（review approve）
+
+- **分支与合并**：四个需求各由 Codex 设计者派 1 个 pi worker 实现，各自分支交付（未合 main、未 push）→ 统一整合 Codex 按 `W2 → W4 → W3 → W1` 零冲突合并到本地 main（merge commit 依次 `9c9a2ba`、`4b6c54f`、`ba2e5e9`、`ea13dd6`，基线 `2a14e4c`）。
+  - W1 书架：`OrangeFyyshhh/req-bookshelf-designer` @ `12e9004`（spec + `BookshelfPage.kt` + `S4BookshelfTest.kt`；+347/−30 含测试）
+  - W2 记忆 v4：`OrangeFyyshhh/req-memory-designer` @ `6382c8c`（spec + `Schema.kt`/`Migration.kt`/`MemoryStore.kt`/`MemoryPage.kt` + `S4MemoryV4Test.kt`；+247/−42 含测试；旧测试仅按授权最小同步版本断言 3→4 与 conflicts 用例）
+  - W3 知识库默认混合：`OrangeFyyshhh/req-kb-designer` @ `8f546b2`（spec + `AgentPrefs.kt`/`CmdParser.kt`/`LibraryStore.kt`/`ToolRunner.kt`/`LibraryPage.kt` + `S4KbHybridTest.kt`；+293/−74 含测试）
+  - W4 返回刷新：`OrangeFyyshhh/req-refresh-designer` @ `8642d1e`（spec + `AgentScreen.kt`/`MainActivity.java` + `S4AgentRefreshTest.kt`；+120/−11 含测试；含阅读器关闭回调 `sidebar.onContentChanged()`）
+- **评审**：全新 Codex 会话只读评审 `design/agent/review-parity-fixes-20261218.md`，结论 **approve**（0 blocker / 0 major，4 条 minor 记录不阻塞）；§10.6 本轮新增行 0 命中，G 项通过。
+- **验证**：`.\gradlew.bat testDebugUnitTest --no-daemon` **29 个测试文件 / 248 例 / 0 失败**（基线 222 + W1 5 + W2 8 + W3 10 + W4 3；评审另用 `--rerun-tasks` 强制重跑 2m46s 仍是 248/0）；`node --check app/assets/app.js` exit 0；工作区干净。
+- **签名包与模拟器**：`out/LilCount-0.41.0.apk`（1,385,132 字节，SHA-256 `d09567187c5d884754c69fac5c7a123eb848e64e84168ac7fba3095407f406cd`；versionCode 42 / versionName 0.40.0 未改，签名证书指纹与基线一致）；已覆盖安装到 `emulator-5554` 并冷启动无崩溃，保留原数据。
+- **未做 / 留待用户验收**：真机与真实厂商 key/embedding 端点实测；端侧 embedding 未实现（非本轮需求）；4 条评审 minor（导入完成瞬间状态刷新窄竞态、两处旧注释/测试名、UI/壳级自动断言可补强、spec 记忆 v4 一处措辞）不阻塞；**未 push**，发版前仍待用户同意升版本号。
