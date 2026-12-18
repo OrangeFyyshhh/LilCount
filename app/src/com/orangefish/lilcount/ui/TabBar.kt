@@ -235,10 +235,11 @@ class TabBar @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w > 0 && w != laidOutWidth) {
-            laidOutWidth = w
-            positionBlob(animate = false)
-        }
+        if (w <= 0 || w == laidOutWidth) return
+        laidOutWidth = w
+        /* 布局过程中改子 View 的 lp.width 不会向上触达 ViewRoot（父级 isLayoutRequested 为真），
+           推迟到布局结束再设宽落位；否则 0 宽的胶囊要等第一次点按后才出现。 */
+        post { if (laidOutWidth == w) positionBlob(animate = false) }
     }
 
     /** 胶囊宽 = 0.62 × 格宽，水平中心对齐选中格中心；切换用 200ms spring 滑动。 */
