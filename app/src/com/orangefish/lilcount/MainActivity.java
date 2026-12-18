@@ -123,18 +123,21 @@ public class MainActivity extends Activity {
 
     @Override
     protected void attachBaseContext(Context newBase) {
-        String scheme;
+        String raw;
         try {
-            scheme = newBase.getSharedPreferences("lilcount.ui", Context.MODE_PRIVATE).getString("scheme", "auto");
+            raw = newBase.getSharedPreferences("lilcount.ui", Context.MODE_PRIVATE).getString("scheme", SchemeKt.DEFAULT_THEME);
         } catch (Throwable t) {
-            scheme = "auto";
+            raw = SchemeKt.DEFAULT_THEME;
         }
-        if (!"light".equals(scheme) && !"dark".equals(scheme)) {
-            super.attachBaseContext(newBase);
-            return;
+        final String theme = SchemeKt.normalizeTheme(raw);
+        if (!theme.equals(raw)) {
+            try {
+                newBase.getSharedPreferences("lilcount.ui", Context.MODE_PRIVATE).edit().putString("scheme", theme).apply();
+            } catch (Throwable ignored) {
+            }
         }
         Configuration cfg = new Configuration(newBase.getResources().getConfiguration());
-        cfg.uiMode = SchemeKt.schemeNightMode(scheme, cfg.uiMode);
+        cfg.uiMode = SchemeKt.themeNightMode(theme, cfg.uiMode);
         super.attachBaseContext(newBase.createConfigurationContext(cfg));
     }
 
