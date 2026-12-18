@@ -90,7 +90,7 @@ class S3ReaderTest {
         }
         val ds = openStore()
         ds.withDb { db ->
-            assertEquals(3, userVersion(db))
+            assertEquals(4, userVersion(db))
             assertTrue(hasTable(db, "book_progress"))
             assertEquals("S1 数据不丢", 1, count(db, "ledger"))
             assertEquals("S2 表不丢", true, hasTable(db, "memory"))
@@ -109,7 +109,7 @@ class S3ReaderTest {
             } finally {
                 db.endTransaction()
             }
-            assertEquals(3, userVersion(db))
+            assertEquals(4, userVersion(db))
             assertEquals(1, count(db, "ledger"))
             assertEquals(true, hasTable(db, "book_progress"))
         }
@@ -135,7 +135,7 @@ class S3ReaderTest {
         prefs.edit().putBoolean("needsReconcile", true).commit()
         val ds = openStore()
         ds.withDb { db ->
-            assertEquals(3, userVersion(db))
+            assertEquals(4, userVersion(db))
             assertTrue(hasTable(db, "book_progress"))
             assertEquals("对齐后账目仍来自镜像", 1, count(db, "ledger"))
         }
