@@ -84,10 +84,11 @@ fun pressable(ctx: Context, normal: Int, pressed: Int, radiusPx: Float, topOnly:
 
 fun TextView.applyFont(token: FontToken, colorRes: Int? = null, numeric: Boolean = false) {
     setTextSize(TypedValue.COMPLEX_UNIT_SP, token.sizeSp)
-    typeface = Typeface.create(
-        if (token.weight >= 500) "sans-serif-medium" else "sans-serif",
-        if (token.weight >= 600) Typeface.BOLD else Typeface.NORMAL
-    )
+    typeface = if (android.os.Build.VERSION.SDK_INT >= 28) {
+        Typeface.create(Typeface.create(T.font.family, Typeface.NORMAL), token.weight, false)
+    } else {
+        Typeface.create(T.font.family, if (token.weight >= 600) Typeface.BOLD else Typeface.NORMAL)
+    }
     includeFontPadding = false
     if (numeric) fontFeatureSettings = "tnum"
     if (colorRes != null) setTextColor(context.color(colorRes))

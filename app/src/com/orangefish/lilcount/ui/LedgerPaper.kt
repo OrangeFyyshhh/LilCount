@@ -4,8 +4,8 @@ import android.content.Context
 import android.graphics.Typeface
 
 /**
- * 账本页私有纸面 token（0.40 素纸 / 墨夜）。只在账本页内部引用，不改公共 T.kt / tokens.xml。
- * 值对照 `app/assets/index.html` :root 与 html[data-scheme="dark"]。
+ * 过渡兼容层：只把 T.color 映射为 TabBar 仍在用的 Palette 字段，不存任何硬编码色值。
+ * 新代码禁止引用 LedgerPaper（D2 落地后删除）。
  */
 object LedgerPaper {
     data class Palette(
@@ -17,45 +17,23 @@ object LedgerPaper {
         val scrim: Int
     )
 
-    private val LIGHT = Palette(
-        bg = 0xFFF7F4EE.toInt(), elev2 = 0xFFEFEBE3.toInt(), elev3 = 0xFFE6E1D6.toInt(),
-        label = 0xFF1C1B18.toInt(), label2 = 0xFF5C574E.toInt(), label3 = 0xFF9A9488.toInt(),
-        sep = 0x241C1B18, hairline = 0x141C1B18,
-        green = 0xFF2F5D50.toInt(), teal = 0xFF3A5B7D.toInt(), pink = 0xFFA8492F.toInt(),
-        orange = 0xFFA1741F.toInt(), purple = 0xFF6A4F70.toInt(),
-        c1 = 0xFFA8492F.toInt(), c2 = 0xFF2F5D50.toInt(), c3 = 0xFF3A5B7D.toInt(),
-        c4 = 0xFFA1741F.toInt(), c5 = 0xFF6A4F70.toInt(),
-        scrim = 0x5C1C1B18
+    fun of(c: Context): Palette = Palette(
+        bg = c.color(T.color.bg), elev2 = c.color(T.color.surface2), elev3 = c.color(T.color.surface3),
+        label = c.color(T.color.ink), label2 = c.color(T.color.ink2), label3 = c.color(T.color.ink3),
+        sep = c.color(T.color.sep), hairline = c.color(T.color.sep),
+        green = c.color(T.color.income), teal = c.color(T.color.save), pink = c.color(T.color.danger),
+        orange = c.color(T.color.warn), purple = c.color(T.color.accent2),
+        c1 = c.color(T.color.cat1), c2 = c.color(T.color.cat2), c3 = c.color(T.color.cat3),
+        c4 = c.color(T.color.cat4), c5 = c.color(T.color.cat5),
+        scrim = c.color(T.color.scrim)
     )
 
-    private val DARK = Palette(
-        bg = 0xFF15140F.toInt(), elev2 = 0xFF1E1C16.toInt(), elev3 = 0xFF26231B.toInt(),
-        label = 0xFFF2EDE1.toInt(), label2 = 0xFFBDB6A6.toInt(), label3 = 0xFF847D6F.toInt(),
-        sep = 0x26F2EDE1, hairline = 0x14F2EDE1,
-        green = 0xFF7FB59C.toInt(), teal = 0xFF7C9FC4.toInt(), pink = 0xFFC8714F.toInt(),
-        orange = 0xFFC79A45.toInt(), purple = 0xFF9C82A6.toInt(),
-        c1 = 0xFFC8714F.toInt(), c2 = 0xFF6FA890.toInt(), c3 = 0xFF7C9FC4.toInt(),
-        c4 = 0xFFC39A45.toInt(), c5 = 0xFF9C82A6.toInt(),
-        scrim = 0x5C1C1B18
-    )
-
-    fun of(c: Context): Palette = if (c.isNight()) DARK else LIGHT
-
-    /** 0.40 `.num` / 标题数字：宋体（serif）。 */
     fun serif(bold: Boolean = false): Typeface =
-        Typeface.create("serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+        Typeface.create(T.font.family, if (bold) Typeface.BOLD else Typeface.NORMAL)
 
-    /** 0.40 `catColor(name)` 唯一映射：餐饮 c1 / 日用 c2 / 交通 c3 / 房租 c4 / 其他 c5，其余 label3。 */
-    fun catColor(p: Palette, name: String): Int = when (name) {
-        "餐饮" -> p.c1
-        "日用" -> p.c2
-        "交通" -> p.c3
-        "房租" -> p.c4
-        "其他" -> p.c5
-        else -> p.label3
-    }
+    fun catColor(p: Palette, name: String): Int =
+        slotColor(p, Categories.all.firstOrNull { it.name == name }?.slot ?: 5)
 
-    /** 兜底：按 Categories.slot 映射到 c1..c5（other / 超出落 label3）。 */
     fun slotColor(p: Palette, slot: Int): Int = when (slot) {
         0 -> p.c1
         1 -> p.c2
@@ -64,4 +42,14 @@ object LedgerPaper {
         4 -> p.c5
         else -> p.label3
     }
+}
+
+/** 分类 slot → T.color 资源（0..4 → cat1..cat5，其余 ink3）；纯函数便于单测。 */
+fun catSlotColorRes(slot: Int): Int = when (slot) {
+    0 -> T.color.cat1
+    1 -> T.color.cat2
+    2 -> T.color.cat3
+    3 -> T.color.cat4
+    4 -> T.color.cat5
+    else -> T.color.ink3
 }

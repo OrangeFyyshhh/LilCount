@@ -14,19 +14,30 @@ object T {
         val surface = R.color.t_surface
         val surface2 = R.color.t_surface2
         val surface3 = R.color.t_surface3
+        val line = R.color.t_line
+        val line2 = R.color.t_line2
         val sep = R.color.t_sep
         val scrim = R.color.t_scrim
         val highlight = R.color.t_highlight
+        val glow = R.color.t_glow
+        val selectedWash get() = glow
+        val scanline = R.color.t_scanline
         val ink = R.color.t_ink
         val ink2 = R.color.t_ink2
         val ink3 = R.color.t_ink3
         val accent = R.color.t_accent
+        val accent2 = R.color.t_accent2
         val onAccent = R.color.t_on_accent
         val expense = R.color.t_expense
         val income = R.color.t_income
         val save = R.color.t_save
         val warn = R.color.t_warn
         val danger = R.color.t_danger
+        val cat1 = R.color.t_cat1
+        val cat2 = R.color.t_cat2
+        val cat3 = R.color.t_cat3
+        val cat4 = R.color.t_cat4
+        val cat5 = R.color.t_cat5
         // 语义别名（nav §2.1，只映射不新增色值）
         val paper get() = surface
         val text get() = ink
@@ -37,15 +48,42 @@ object T {
     }
 
     object font {
-        val display = FontToken(40f, 500)
-        val amountLong = FontToken(32f, 500)
-        val amountInput = FontToken(28f, 500)
-        val num = FontToken(22f, 500)
-        val title = FontToken(20f, 600)
+        const val family = "monospace"
+        val display = FontToken(34f, 700)
+        val amountLong = FontToken(28f, 700)
+        val amountInput = FontToken(28f, 600)
+        val num = FontToken(20f, 600)
+        val title = FontToken(18f, 700)
         val read = FontToken(18f, 400)
         val body = FontToken(15f, 400)
         val caption = FontToken(13f, 400)
         val micro = FontToken(11f, 500)
+        val tiny = FontToken(9f, 500)
+        val button = FontToken(14f, 700)
+        val mono get() = body
+    }
+
+    object track {
+        const val section = 0.14f
+        const val label = 0.06f
+    }
+
+    object deco {
+        const val tag = ":: "
+        const val comment = "// "
+        const val chipL = "["
+        const val chipR = "]"
+        const val barFull = "▓"
+        const val barEmpty = "░"
+        const val branchV = "│"
+        const val branchT = "├"
+        const val branchL = "└"
+        const val branchH = "─"
+        const val branchMark = "▮"
+        const val dot = "·"
+        const val chevron = "›"
+        const val prompt = ">"
+        const val progressCells = 10
     }
 
     object space {
@@ -58,10 +96,11 @@ object T {
     }
 
     object radius {
-        const val chip = 10f
-        const val card = 18f
-        const val sheet = 24f
-        const val pill = 999f
+        const val xs = 2f
+        const val chip = 4f
+        const val card = 6f
+        const val sheet = 8f
+        const val pill = 6f
     }
 
     object size {
@@ -80,6 +119,7 @@ object T {
         const val snippetMax = 8
         const val toolResultMax = 24
         const val categoryBar = 8f
+        const val scanline = 3f
     }
 
     object scale {
@@ -103,10 +143,13 @@ object T {
         const val drawer = 260L
         const val drag = 1f
         val spring = SpringToken(0.22f, 1f, 0.36f, 1f)
+        val ease = SpringToken(0.32f, 0.72f, 0f, 1f)
         val settle = SettleToken(0.78f, 420f)
         const val counter = 180L
         const val listRemove = 180L
         const val thinking = 900L
+        const val blink = 1000L
+        const val breathe = 1600L
     }
 
     object gesture {
