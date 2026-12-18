@@ -40,6 +40,8 @@ object Categories {
         LedgerKind.SAVE -> save
         LedgerKind.INCOME -> income
     }
+    /** 0.40 catsOf(kind)[0]：支出 food / 存钱 emergency / 收入 salary。 */
+    fun defaultCat(kind: LedgerKind): String = forKind(kind).first().id
     fun byId(id: String?): Category? = all.firstOrNull { it.id == id }
     fun nameOf(id: String?): String = byId(id)?.name ?: "其他"
     fun iconOf(id: String?): String = byId(id)?.icon ?: "other"
@@ -82,6 +84,10 @@ object LedgerDates {
     fun nextMonth(year: Int, month: Int): Pair<Int, Int> = if (month >= 12) year + 1 to 1 else year to month + 1
     fun prevMonth(year: Int, month: Int): Pair<Int, Int> = if (month <= 1) year - 1 to 12 else year to month - 1
 
+    fun addDays(date: DayDate, offset: Int): DayDate = Calendar.getInstance().apply {
+        clear(); set(date.year, date.month - 1, date.day); add(Calendar.DAY_OF_MONTH, offset)
+    }.let { DayDate(it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1, it.get(Calendar.DAY_OF_MONTH)) }
+
     fun daysInMonth(year: Int, month: Int): Int = Calendar.getInstance().apply {
         clear(); set(year, month - 1, 1)
     }.getActualMaximum(Calendar.DAY_OF_MONTH)
@@ -113,6 +119,9 @@ data class Summary(
 
 data class CategorySlice(val id: String, val name: String, val amountCents: Long, val pct: Int, val slot: Int)
 data class DayBar(val date: DayDate, val expenseCents: Long, val incomeCents: Long, val saveCents: Long)
+data class WeekCell(val date: DayDate, val expenseCents: Long, val incomeCents: Long, val saveCents: Long, val isFuture: Boolean)
+data class DeltaText(val text: String, val boldPart: String? = null)
+data class CatRow(val id: String, val name: String, val amountCents: Long, val pct: Int, val slot: Int)
 data class DayGroup(val date: DayDate, val weekday: String, val expenseCents: Long, val records: List<LedgerRecord>)
 
 data class EditorState(
@@ -260,7 +269,7 @@ class LedgerUiState(private val clock: () -> Long = { System.currentTimeMillis()
 
     fun openMonthPicker() { monthPickerOpen = true; pickerYear = visibleYear }
     fun closeMonthPicker() { monthPickerOpen = false }
-    fun pickerPrevYear() { pickerYear -= 1 }
+    fun pickerPrevYear() { if (pickerYear > PICKER_MIN_YEAR) pickerYear -= 1 }
     fun pickerNextYear() { if (pickerYear < nowDate().year) pickerYear += 1 }
     fun isFutureMonth(year: Int, month: Int): Boolean {
         val t = nowDate()
@@ -398,6 +407,146 @@ class LedgerUiState(private val clock: () -> Long = { System.currentTimeMillis()
         .filter { it.valid && it.kind == LedgerKind.EXPENSE && LedgerDates.dateOf(it.ts) == date }
         .sumOf { it.amountCents }
 
+    /* ---------------- 0.40 账本页新增派生（§5） ---------------- */
+
+    fun weekCells(): List<WeekCell> {
+        val today = nowDate()
+        val sums = HashMap<DayDate, LongArray>()
+        for (r in records) {
+            if (!r.valid) continue
+            val d = LedgerDates.dateOf(r.ts)
+            val arr = sums.getOrPut(d) { LongArray(3) }
+            when (r.kind) {
+                LedgerKind.SAVE -> arr[2] += r.amountCents
+                LedgerKind.INCOME -> arr[1] += r.amountCents
+                else -> arr[0] += r.amountCents
+            }
+        }
+        val out = ArrayList<WeekCell>(5)
+        for (offset in -2..2) {
+            val d = LedgerDates.addDays(selectedDate, offset)
+            val arr = sums[d] ?: LongArray(3)
+            out.add(WeekCell(d, arr[0], arr[1], arr[2], d > today))
+        }
+        return out
+    }
+
+    fun weekCap(): Long {
+        val vals = ArrayList<Long>(15)
+        for (cell in weekCells()) {
+            vals.add(cell.expenseCents); vals.add(cell.incomeCents); vals.add(cell.saveCents)
+        }
+        return robustCap(vals)
+    }
+
+    fun weekOver(): Boolean {
+        val cap = weekCap()
+        if (cap <= 0) return false
+        return weekCells().any { it.expenseCents > cap || it.incomeCents > cap || it.saveCents > cap }
+    }
+
+    fun weekNote(maxCents: Long): String {
+        if (!weekOver()) return ""
+        return "刻度上限 " + Money.format(weekCap()) + "，尖角柱实际更高（最高 " + Money.format(maxCents) + "）"
+    }
+
+    fun weekRangeText(): String {
+        val start = LedgerDates.addDays(selectedDate, -2)
+        val end = LedgerDates.addDays(selectedDate, 2)
+        val crossYear = start.year != end.year
+        fun fmt(d: DayDate): String = (if (crossYear) "${d.year}/" else "") + "${d.month}/${d.day}"
+        return fmt(start) + " — " + fmt(end)
+    }
+
+    fun heroDateText(): String =
+        "${selectedDate.month}月${selectedDate.day}日 · ${LedgerDates.weekdayLabel(selectedDate)}"
+
+    fun monthPickText(): String {
+        val y = nowDate().year
+        return (if (visibleYear != y) "${visibleYear}年" else "") + "${visibleMonth}月"
+    }
+
+    fun segDelta(): DeltaText {
+        val today = nowDate()
+        if (mode == LedgerMode.DAY) {
+            val title = if (selectedDate == today) "今日支出" else "${selectedDate.month}月${selectedDate.day}日支出"
+            val count = records.count { it.valid && it.kind == LedgerKind.EXPENSE && LedgerDates.dateOf(it.ts) == selectedDate }
+            return DeltaText("$title · $count 笔", null)
+        }
+        val shown = shownRecords()
+        if (shown.isEmpty()) {
+            return DeltaText(if (visibleIsCurrentMonth()) "还没有记录，从第一笔开始" else "这个月没有记录", null)
+        }
+        val current = records.filter {
+            it.valid && it.kind == LedgerKind.EXPENSE && inVisibleMonth(it)
+        }
+        val total = current.sumOf { it.amountCents }
+        val (py, pm) = LedgerDates.prevMonth(visibleYear, visibleMonth)
+        val prevTotal = records.filter {
+            it.valid && it.kind == LedgerKind.EXPENSE && LedgerDates.dateOf(it.ts).let { d -> d.year == py && d.month == pm }
+        }.sumOf { it.amountCents }
+        if (prevTotal <= 0L) return DeltaText("${current.size} 笔", null)
+        val pct = Math.round((total - prevTotal) * 100.0 / prevTotal).toInt()
+        val word = if (pct == 0) "和上月持平" else if (pct > 0) "比上月多 ${kotlin.math.abs(pct)}%" else "比上月少 ${kotlin.math.abs(pct)}%"
+        return DeltaText("${current.size} 笔 · $word", word)
+    }
+
+    /** 0.40 renderCatBars：当期支出按分类汇总，全部显示（不合并 other），金额降序稳定（同额按 CATS 顺序）。 */
+    fun categoryRows(): List<CatRow> {
+        val scoped = records.filter { it.valid && it.kind == LedgerKind.EXPENSE && inViewDate(it) }
+        val total = scoped.sumOf { it.amountCents }
+        if (total <= 0L) return emptyList()
+        val sums = HashMap<String, Long>()
+        for (r in scoped) {
+            val id = if (Categories.byId(r.cat)?.kind == LedgerKind.EXPENSE) r.cat else "other"
+            sums[id] = (sums[id] ?: 0L) + r.amountCents
+        }
+        val order = Categories.expense.withIndex().associate { it.value.id to it.index }
+        return Categories.expense.mapNotNull { cat ->
+            val v = sums[cat.id] ?: return@mapNotNull null
+            if (v <= 0L) null else CatRow(cat.id, cat.name, v, Math.round(v * 100.0 / total).toInt(), cat.slot)
+        }.sortedWith(compareByDescending<CatRow> { it.amountCents }.thenBy { order[it.id] ?: Int.MAX_VALUE })
+    }
+
+    fun catTitleText(): String = if (mode == LedgerMode.DAY) {
+        if (selectedDate == nowDate()) "今日分类" else "${selectedDate.month}/${selectedDate.day} 分类"
+    } else "本月分类"
+
+    fun dayGroupLabel(d: DayDate): String {
+        val today = nowDate()
+        val yesterday = LedgerDates.addDays(today, -1)
+        return when (d) {
+            today -> "今天"
+            yesterday -> "昨天"
+            else -> "${d.month}月${d.day}日"
+        }
+    }
+
+    fun hasAnyRecords(): Boolean = records.isNotEmpty()
+
+    private fun robustCap(vals: List<Long>): Long {
+        val xs = vals.filter { it > 0L }.sorted()
+        val n = xs.size
+        if (n == 0) return 0L
+        val max = xs[n - 1]
+        if (n < 3) return max
+        val second = xs[n - 2]
+        if (max <= second * 2.5) return max
+        val med = xs[n / 2]
+        val cap = maxOf(second * 1.5, med * 3.0)
+        if (cap >= max) return max
+        return niceCeil(cap)
+    }
+
+    private fun niceCeil(v: Double): Long {
+        if (!(v > 0.0)) return 0L
+        val mag = Math.pow(10.0, Math.floor(Math.log10(v)))
+        val n = v / mag
+        val steps = doubleArrayOf(1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
+        for (s in steps) if (n <= s + 1e-9) return Math.round(s * mag)
+        return Math.round(10.0 * mag)
+    }
+
     /** core §1.7：只有两种文案——当月无记录但其他月有 → 「这个月还没有记录」，其余 → 「还没有记账」。 */
     fun emptyTitle(): String {
         val monthHas = records.any { inVisibleMonth(it) }
@@ -422,7 +571,10 @@ class LedgerUiState(private val clock: () -> Long = { System.currentTimeMillis()
 
     fun canSave(ed: EditorState): Boolean = amountError(ed) == null
 
-    fun openNewEditor() { editor = EditorState(date = selectedDate) }
+    /** 0.40 打开新记录：DAY = 选中日；MONTH = 今天（不是选中日）。分类默认值由调用方按 defaultCat 填（保持旧测试语义）。 */
+    fun openNewEditor() {
+        editor = EditorState(date = if (mode == LedgerMode.DAY) selectedDate else nowDate())
+    }
 
     fun openEditor(rec: LedgerRecord) {
         editor = EditorState(
@@ -438,7 +590,7 @@ class LedgerUiState(private val clock: () -> Long = { System.currentTimeMillis()
 
     fun editKind(kind: LedgerKind) = edit { ed ->
         val validCat = ed.cat?.takeIf { cid -> Categories.forKind(kind).any { it.id == cid } }
-        ed.copy(kind = kind, cat = validCat, catError = false, saveError = null)
+        ed.copy(kind = kind, cat = validCat ?: Categories.defaultCat(kind), catError = false, saveError = null)
     }
     fun editAmount(text: String) = edit { it.copy(amountText = text, amountTouched = true, saveError = null) }
     fun editCat(id: String) = edit { ed ->
@@ -498,5 +650,9 @@ class LedgerUiState(private val clock: () -> Long = { System.currentTimeMillis()
         val amt = amountError(ed)
         if (amt != null && (ed.amountTouched || ed.amountText.isNotEmpty())) return amt
         return null
+    }
+
+    companion object {
+        const val PICKER_MIN_YEAR = 2015
     }
 }
