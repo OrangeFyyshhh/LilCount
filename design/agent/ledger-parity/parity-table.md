@@ -21,6 +21,7 @@
 | 音效/震动（key/coin/thud + haptic 5/6/8/12/14，prefs 开关） | `ui/LedgerFx.kt`；`reload()` 刷新快照 prefs | 编译 + 设备对照 |
 | 隐藏 tab 栏（弹层开关 `TabBarOverlay`） | `LedgerSheet.show()/finishClose()` | 编译 + 设备对照 |
 | 返回键逐层关闭 | `ensureSheet()` 注册 `BackDispatcher.LEVEL_OVERLAY`；确认卡取消回详情 | 编译 + 设备对照 |
+| 底部 tab（两项各 50%、纸色底 + 顶 hairline、22dp 图标 + 11sp 标签、38dp 墨色胶囊 0.62 格宽 top12、200ms spring 滑动） | `ui/TabBar.kt` + `TabBarGeom`（`LedgerPaper.of` 色板、`choose` 触感 6 + key、`handleBack` 回账本触感 6、`selectSilently` 静默；偏差：不做跟手拖动 / 甩动 / Gooey / 90ms 文字过渡） | `S3TabBarTest` + 设备对照 |
 
 ## 实现备注 / 与 spec 的取舍
 
