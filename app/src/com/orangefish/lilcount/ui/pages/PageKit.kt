@@ -345,10 +345,10 @@ abstract class SidebarPage(
         }
         for (i in labels.indices) {
             val on = i == selected
-            val cell = tv(labels[i], T.font.caption, if (on) T.color.ink else T.color.ink3).apply {
+            val cell = tv(labels[i], T.font.caption, if (on) T.color.onAccent else T.color.ink2).apply {
                 gravity = Gravity.CENTER
                 minimumHeight = c.dp(T.size.touch - T.space.s)
-                setBackground(rounded(c.color(if (on) T.color.surface else T.color.surface2), c.dp(T.radius.chip).toFloat()))
+                setBackground(rounded(c.color(if (on) T.color.accent else T.color.surface2), c.dp(T.radius.chip).toFloat()))
                 isClickable = true
                 contentDescription = labels[i]
                 setOnClickListener { onSelect(i) }
