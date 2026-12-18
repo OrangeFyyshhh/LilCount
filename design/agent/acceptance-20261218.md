@@ -111,3 +111,14 @@ adb shell am start -n com.orangefish.lilcount/.MainActivity
 - 设备实测（emulator-5554，mock HTTP `10.0.2.2:18080`，`agent.allowLan=true`）：设置 → agent → 模型配置 → 填 baseUrl/key → 拉取模型（GET /v1/models，Bearer）→ 选 mock-chat（ctxWindow 自动 64000）→ 测试模型（POST /v1/chat/completions，pong）→ 401 分类（鉴权失败(401)）→ 保存 → 占位符 `sk-****1234` → agent 页「当前模型：mock-chat」；账本 0.40 对照（浅/深、360×800 / 390×844 / 411×914）：hero-top 今日/本月/日期、5 天窗、分类条、列表、记一笔/详情/删除确认/月份选择、编辑器三段、月份模式。
 - 未验（留给用户）：真实厂商 key 的三协议连通、API 24–28 导出权限真机路径、真机音效/震动、大于 411dp 屏宽的观感。
 - 遗留 minor：Phase 1 12 条（含「清除 key 后输入新 key 时 editClear 未复位」）；Phase 2 11 条（见 R1 §5）。
+
+### 5.1 底部 tab 复刻 0.40（2026-12-18 用户追加）
+
+| 阶段 | 结论 | 评审文件 | 合并 / 修复 commit |
+|---|---|---|---|
+| 底部 tab 风格排版（仅 `ui/TabBar.kt`） | 待评审 → 见评审文件 | `design/agent/review-tabbar-parity-20261218.md` | 实现 `ab84d72` → 合并 `45bb5af`；协调者修复 `1883eb1`、`c90017c` |
+
+- 内容：只保留「账本 / agent」两项（各 50%），视觉按 0.40（`.tabbar/.wheel/.wheel-blob/.tab`）：纸色底 `#F7F4EE/#15140F` + 顶 hairline `sep`、内容 62dp + 底部安全区、22dp 0.40 原路径图标 + 11sp/0.08em 标签、gap 3dp、底 padding 4dp、38dp 墨色胶囊（0.62 格宽、top 12dp、圆角 19dp）、200ms spring 滑动、选中反色；`choose` 触感 6 + key、`handleBack` 触感 6、`selectSilently` 静默；`TabState/TabChrome/TabBarOverlay` 与 `choose/selectSilently/handleBack` 签名语义不变。
+- 偏差（spec §3.5 已定）：不做跟手拖动 / 甩动 / Gooey 拉长形变 / 文字 90ms 颜色过渡；图标圆角用 `quadTo` 近似（误差 < 0.1 viewBox 单位）；标签文案沿用 `agent`（非 0.40 的「对话」）。
+- 设备实测（emulator-5554，浅/深；0.40 基线经 `flag.ledger=false` WebView 抓图）：两项等分、图标+标签纵向居中、墨色胶囊落在选中格且图标/文字反色、点 agent 胶囊滑到右格并切换到 agent 页、返回键回账本；与 0.40 六项版对比图标/标签/胶囊/顶线风格一致。
+- 单测：222 例 0 失败（`S3TabBarTest` +2 例：`TabBarGeom` 几何与 0.40 常量）；`node --check app/assets/app.js` exit 0；签名包 `out/LilCount-0.41.0.apk`（1,377,001 字节，SHA-256 `66bfb245242673dfdd9bcdbc89b824c27492ecb9ac15f6f6871d84c2e27db1ac`）。
