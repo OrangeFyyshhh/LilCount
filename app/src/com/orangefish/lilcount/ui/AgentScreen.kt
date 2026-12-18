@@ -475,15 +475,17 @@ class AgentScreen @JvmOverloads constructor(
         }
     }
     /* ---------------- 设置 ---------------- */
+    /** W4：从侧边栏设置 / 导入书返回后只刷新配置与库状态（不重建历史、不动输入与滚动）。 */
+    fun refreshStatus() { loadSettings() }
     private fun loadSettings() {
-        val gen = settingsGen
+        val gen = ++settingsGen
         Thread {
             val raw = runCatching { wiring.settings() }.getOrNull()
             val index = runCatching { wiring.indexStatus() }.getOrNull()
             main.post {
                 if (gen != settingsGen) return@post
                 applySettingsJson(raw, index)
-                renderAll()
+                renderStatus()
             }
         }.apply { isDaemon = true }.start()
     }
@@ -588,12 +590,15 @@ class AgentScreen @JvmOverloads constructor(
         main.removeCallbacks(ticker)
     }
     /* ---------------- 渲染 ---------------- */
-    private fun renderAll() {
+    private fun renderStatus() {
         renderTop()
         renderMeter()
         renderDegrade()
         renderComposer()
         renderEmpty()
+    }
+    private fun renderAll() {
+        renderStatus()
         adapter.notifyDataSetChanged()
     }
     private fun renderTop() {
