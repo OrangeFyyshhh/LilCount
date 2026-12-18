@@ -778,6 +778,7 @@ public class MainActivity extends Activity {
             }
         }
         if (sidebar != null) sidebar.onContentChanged();
+        if (ledgerScreen != null && "ledger".equals(card.getKind())) ledgerScreen.reload();
     }
 
     private void requestBookImport() {
