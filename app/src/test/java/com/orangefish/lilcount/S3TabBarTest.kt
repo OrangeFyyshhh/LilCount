@@ -1,5 +1,6 @@
 package com.orangefish.lilcount
 
+import com.orangefish.lilcount.ui.TabBarGeom
 import com.orangefish.lilcount.ui.TabChrome
 import com.orangefish.lilcount.ui.TabId
 import com.orangefish.lilcount.ui.TabState
@@ -63,5 +64,42 @@ class S3TabBarTest {
         assertEquals(TabId.AGENT, TabChrome.afterBack(TabId.AGENT, agentVisible = true))
         assertFalse(TabState().onBack())                        // 账本 tab：交系统退出
         assertTrue(TabState().apply { select(TabId.AGENT) }.onBack())  // agent tab：回账本
+    }
+
+    /** 0.40 胶囊：宽 = 0.62 格宽，居中于选中格，360 / 390 宽两项下不越界。 */
+    @Test
+    fun blobGeometryStaysInsideCellAt360And390() {
+        for (w in listOf(360f, 390f)) {
+            val cell = w / 2f
+            val blobW = TabBarGeom.blobWidth(w)
+            assertEquals(cell * TabBarGeom.BLOB_WIDTH_RATIO, blobW, 1e-4f)
+            for (i in 0 until TabBarGeom.TABS) {
+                val left = TabBarGeom.blobLeft(w, i)
+                val center = left + blobW / 2f
+                assertTrue(left >= cell * i - 1e-4f)
+                assertTrue(left + blobW <= cell * (i + 1) + 1e-4f)
+                assertTrue(left >= 0f)
+                assertTrue(left + blobW <= w + 1e-4f)
+                assertEquals(cell * (i + 0.5f), center, 1e-4f)
+            }
+        }
+    }
+
+    /** 量值常量与 0.40 事实源一致（CSS .tabbar/.wheel/.wheel-blob/.tab + app.js place）。 */
+    @Test
+    fun tabBarGeometryConstantsMatch040() {
+        assertEquals(2, TabBarGeom.TABS)
+        assertEquals(62f, TabBarGeom.BAR_HEIGHT_DP, 1e-6f)
+        assertEquals(0.62f, TabBarGeom.BLOB_WIDTH_RATIO, 1e-6f)
+        assertEquals(38f, TabBarGeom.BLOB_HEIGHT_DP, 1e-6f)
+        assertEquals(12f, TabBarGeom.BLOB_TOP_DP, 1e-6f)
+        assertEquals(19f, TabBarGeom.BLOB_RADIUS_DP, 1e-6f)
+        assertEquals(22f, TabBarGeom.ICON_DP, 1e-6f)
+        assertEquals(11f, TabBarGeom.LABEL_SP, 1e-6f)
+        assertEquals(0.08f, TabBarGeom.LABEL_TRACKING_EM, 1e-6f)
+        assertEquals(3f, TabBarGeom.GAP_DP, 1e-6f)
+        assertEquals(4f, TabBarGeom.BOTTOM_PAD_DP, 1e-6f)
+        assertEquals(1.8f, TabBarGeom.STROKE_WIDTH, 1e-6f)
+        assertEquals(24f, TabBarGeom.VIEWBOX, 1e-6f)
     }
 }

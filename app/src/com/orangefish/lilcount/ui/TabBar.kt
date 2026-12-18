@@ -1,11 +1,18 @@
 package com.orangefish.lilcount.ui
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 底部弹层计数：弹层打开时收起 tab 栏（nav §1.3 层级：主界面 < 全屏页 < 侧边栏 / 弹层）。
@@ -80,10 +87,42 @@ object TabChrome {
 }
 
 /**
- * S3 W5 · 底部两 tab（nav §1.1）：两项等分、无中间凸起；选中态是 0.39 的滑动胶囊（`Q8`）。
- *
- * 只画壳并维护 [TabState]；点按后由外壳决定页面显隐。侧边栏展开 / 全屏页打开时
- * 由外壳把本栏设为 GONE（`Sidebar.onOverlayChanged`），关闭后恢复。
+ * 0.40 底部导航量值（事实源 `app/assets/index.html` .tabbar/.wheel/.wheel-blob/.tab，
+ * `app/assets/app.js` place()）。纯逻辑，单测可直接验证胶囊几何。
+ */
+object TabBarGeom {
+    const val TABS = 2
+    const val BAR_HEIGHT_DP = 62f
+    const val BLOB_WIDTH_RATIO = 0.62f
+    const val BLOB_HEIGHT_DP = 38f
+    const val BLOB_TOP_DP = 12f
+    const val BLOB_RADIUS_DP = 19f
+    const val ICON_DP = 22f
+    const val LABEL_SP = 11f
+    const val LABEL_TRACKING_EM = 0.08f
+    const val GAP_DP = 3f
+    const val BOTTOM_PAD_DP = 4f
+    const val STROKE_WIDTH = 1.8f
+    const val VIEWBOX = 24f
+
+    fun cellWidth(totalWidth: Float): Float = totalWidth / TABS
+
+    /** 0.40 `w = cell * 0.62`。 */
+    fun blobWidth(totalWidth: Float): Float = cellWidth(totalWidth) * BLOB_WIDTH_RATIO
+
+    /** 胶囊左缘：水平居中于 index 格（`cx - w / 2`）。 */
+    fun blobLeft(totalWidth: Float, index: Int): Float {
+        val cell = cellWidth(totalWidth)
+        val w = cell * BLOB_WIDTH_RATIO
+        val i = index.coerceIn(0, TABS - 1)
+        return cell * (i + 0.5f) - w / 2f
+    }
+}
+
+/**
+ * 底部两 tab：只保留账本 / agent 两项（各 50%），视觉复刻 0.40 旧版底部导航。
+ * 纸色底 + 顶部 hairline，22dp 线稿图标 + 11sp 标签，选中态为 38dp 墨色胶囊左右滑动。
+ * 只画壳并维护 [TabState]；点按后由外壳决定页面显隐（弹层 / 侧边栏显隐由外壳管）。
  */
 class TabBar @JvmOverloads constructor(
     context: Context,
@@ -91,32 +130,73 @@ class TabBar @JvmOverloads constructor(
     private val onSelect: (TabId) -> Unit = {}
 ) : FrameLayout(context) {
 
-    private lateinit var pill: View
+    private lateinit var blob: View
     private val labels = LinkedHashMap<TabId, TextView>()
+    private val icons = LinkedHashMap<TabId, TabIconView>()
+    private val cells = LinkedHashMap<TabId, View>()
     private var safeBottom = 0
+    private var laidOutWidth = 0
 
     init {
-        setBackgroundColor(context.color(T.color.surface))
-        pill = View(context).apply {
-            background = rounded(context.color(T.color.surface2), context.dp(T.radius.pill).toFloat())
+        val p = LedgerPaper.of(context)
+        setBackgroundColor(p.bg)
+        blob = View(context).apply {
+            background = rounded(p.label, context.dp(TabBarGeom.BLOB_RADIUS_DP).toFloat())
         }
-        addView(pill, LayoutParams(
-            0, context.dp(T.size.row - T.space.s * 2), Gravity.START or Gravity.TOP
-        ).apply { topMargin = context.dp(T.space.s) })
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        addView(blob, LayoutParams(0, context.dp(TabBarGeom.BLOB_HEIGHT_DP), Gravity.START or Gravity.TOP).apply {
+            topMargin = context.dp(TabBarGeom.BLOB_TOP_DP)
+        })
+
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         for (id in TabId.values()) {
+            val icon = TabIconView(context, id)
+            icons[id] = icon
             val label = TextView(context).apply {
                 text = id.label
                 gravity = Gravity.CENTER
-                applyFont(T.font.caption)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, TabBarGeom.LABEL_SP)
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                includeFontPadding = false
+                letterSpacing = TabBarGeom.LABEL_TRACKING_EM
+                maxLines = 1
+                isSingleLine = true
+            }
+            labels[id] = label
+            val cell = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, context.dp(TabBarGeom.BOTTOM_PAD_DP))
                 isClickable = true
+                isFocusable = true
                 contentDescription = id.label
                 setOnClickListener { choose(id) }
             }
-            labels[id] = label
-            row.addView(label, LinearLayout.LayoutParams(0, context.dp(T.size.row), 1f))
+            cell.addView(icon, LinearLayout.LayoutParams(
+                context.dp(TabBarGeom.ICON_DP), context.dp(TabBarGeom.ICON_DP)
+            ))
+            cell.addView(label, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(TabBarGeom.GAP_DP) })
+            cells[id] = cell
+            row.addView(cell, LinearLayout.LayoutParams(
+                0, context.dp(TabBarGeom.BAR_HEIGHT_DP), 1f
+            ))
         }
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        addView(row, LayoutParams(
+            LayoutParams.MATCH_PARENT, context.dp(TabBarGeom.BAR_HEIGHT_DP), Gravity.START or Gravity.TOP
+        ))
+        val divider = View(context).apply {
+            setBackgroundColor(p.sep)
+            isClickable = false
+            isFocusable = false
+        }
+        addView(divider, LayoutParams(
+            LayoutParams.MATCH_PARENT, context.hairline(), Gravity.START or Gravity.TOP
+        ))
+
         setOnApplyWindowInsetsListener { _, insets ->
             val bottom = insets.bottomPx()
             if (bottom != safeBottom) {
@@ -125,63 +205,156 @@ class TabBar @JvmOverloads constructor(
             }
             insets
         }
-        renderLabels()
+        render()
     }
 
-    /** 点 tab：状态机先走；没换就不回调（重复点不重建页面）。 */
+    /** 点 tab：状态机先走；没换就不回调（重复点不重建页面），真切换时给触感 + 按键音。 */
     fun choose(id: TabId) {
         if (!state.select(id)) return
-        positionPill(animate = true)
+        positionBlob(animate = true)
+        LedgerFx.haptic(this, 6)
+        LedgerFx.key()
         onSelect(id)
     }
 
-    /** 外壳同步（返回键 / 深链）：只动状态与胶囊，不回调页面。 */
+    /** 外壳同步（返回键 / 深链）：只动状态与胶囊，不回调页面、不发声不震动。 */
     fun selectSilently(id: TabId) {
         if (!state.select(id)) return
-        positionPill(animate = true)
+        positionBlob(animate = true)
     }
 
     /** tab 层的返回（B4）：agent 可见就保持；否则选中态回账本。
      *  返回 true 时调用方必须同时显示账本页（只改选中态会整屏空白）。 */
     fun handleBack(agentVisible: Boolean): Boolean {
         if (TabChrome.afterBack(state.selected, agentVisible) == TabId.AGENT) return false
-        state.onBack()
-        positionPill(animate = true)
+        val changed = state.onBack()
+        positionBlob(animate = true)
+        if (changed) LedgerFx.haptic(this, 6)
         return true
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        positionPill(animate = oldw > 0)
+        if (w > 0 && w != laidOutWidth) {
+            laidOutWidth = w
+            positionBlob(animate = false)
+        }
     }
 
-    /** 胶囊等宽两项：宽度 = 半屏减边距，位移 = 序号 × 半屏（滑动用 `T.motion.base`）。 */
-    private fun positionPill(animate: Boolean) {
+    /** 胶囊宽 = 0.62 × 格宽，水平中心对齐选中格中心；切换用 200ms spring 滑动。 */
+    private fun positionBlob(animate: Boolean) {
+        render()
         if (width <= 0) return
-        val half = width / 2
-        val margin = context.dp(T.space.s)
-        (pill.layoutParams as LayoutParams).let {
-            it.width = (half - margin * 2).coerceAtLeast(0)
-            it.leftMargin = margin
-            pill.layoutParams = it
+        val barW = width.toFloat()
+        val blobW = TabBarGeom.blobWidth(barW)
+        val blobWpx = blobW.roundToInt().coerceAtLeast(0)
+        val lp = blob.layoutParams as LayoutParams
+        if (lp.width != blobWpx) {
+            lp.width = blobWpx
+            blob.layoutParams = lp
         }
-        val target = state.selected.ordinal * half.toFloat()
-        pill.animate().cancel()
-        if (animate) {
-            pill.animate().translationX(target)
-                .setDuration(context.motionDuration(T.motion.base))
+        val target = TabBarGeom.blobLeft(barW, state.selected.ordinal) +
+            (blobW - blobWpx) / 2f
+        blob.animate().cancel()
+        val duration = context.motionDuration(T.motion.base)
+        if (animate && duration > 0L) {
+            blob.animate().translationX(target)
+                .setDuration(duration)
                 .setInterpolator(context.spring()).start()
         } else {
-            pill.translationX = target
+            blob.translationX = target
         }
-        renderLabels()
     }
 
-    private fun renderLabels() {
-        for ((id, label) in labels) {
+    private fun render() {
+        val p = LedgerPaper.of(context)
+        for (id in TabId.values()) {
             val on = id == state.selected
-            label.setTextColor(context.color(if (on) T.color.ink else T.color.ink3))
-            label.isSelected = on
+            labels[id]?.setTextColor(if (on) p.bg else p.label3)
+            icons[id]?.tint = if (on) p.bg else p.label3
+            cells[id]?.isSelected = on
+        }
+    }
+
+    /** 0.40 原 SVG 路径（viewBox 24、stroke 1.8、round cap/join、不填充）。 */
+    private class TabIconView(context: Context, private val tab: TabId) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val paths: List<Path> = when (tab) {
+            TabId.LEDGER -> ledgerPaths()
+            TabId.AGENT -> agentPaths()
+        }
+
+        var tint: Int = 0
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val side = min(width, height).toFloat()
+            if (side <= 0f) return
+            val scale = side / TabBarGeom.VIEWBOX
+            paint.strokeWidth = TabBarGeom.STROKE_WIDTH * scale
+            paint.color = tint
+            canvas.save()
+            canvas.translate((width - side) / 2f, (height - side) / 2f)
+            canvas.scale(scale, scale)
+            for (path in paths) canvas.drawPath(path, paint)
+            canvas.restore()
+        }
+
+        private companion object {
+            fun ledgerPaths(): List<Path> {
+                val body = Path().apply {
+                    moveTo(5f, 4.5f)
+                    lineTo(18f, 4.5f)
+                    quadTo(19.5f, 4.5f, 19.5f, 6f)
+                    lineTo(19.5f, 19.5f)
+                    lineTo(17f, 18f)
+                    lineTo(14.5f, 19.5f)
+                    lineTo(12f, 18f)
+                    lineTo(9.5f, 19.5f)
+                    lineTo(7f, 18f)
+                    lineTo(4.5f, 19.5f)
+                    lineTo(4.5f, 6f)
+                    quadTo(4.5f, 4.5f, 5f, 4.5f)
+                    close()
+                }
+                val lines = Path().apply {
+                    moveTo(8.5f, 9f)
+                    lineTo(15.5f, 9f)
+                    moveTo(8.5f, 12.5f)
+                    lineTo(12.5f, 12.5f)
+                }
+                return listOf(body, lines)
+            }
+
+            fun agentPaths(): List<Path> {
+                val bubble = Path().apply {
+                    moveTo(4.5f, 6.5f)
+                    lineTo(19.5f, 6.5f)
+                    lineTo(19.5f, 16f)
+                    lineTo(11f, 16f)
+                    lineTo(7f, 20f)
+                    lineTo(7f, 16f)
+                    lineTo(4.5f, 16f)
+                    close()
+                }
+                val lines = Path().apply {
+                    moveTo(8.5f, 10f)
+                    lineTo(15.5f, 10f)
+                    moveTo(8.5f, 12.8f)
+                    lineTo(12.5f, 12.8f)
+                }
+                return listOf(bubble, lines)
+            }
         }
     }
 }
