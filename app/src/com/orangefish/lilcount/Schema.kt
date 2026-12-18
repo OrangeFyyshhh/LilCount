@@ -9,8 +9,9 @@ package com.orangefish.lilcount
  */
 object Schema {
     /** S2：1 → 2 追加 agent / 记忆 / 知识库 / 方案 / 角标表（spec-s2-runtime.md §5.4 / §7.1 / §8.1 / §9 / §12）。
-     *  S3：2 → 3 追加阅读进度表 book_progress（spec-s3-ui-sidebar.md §10，C4）。 */
-    const val USER_VERSION = 3
+     *  S3：2 → 3 追加阅读进度表 book_progress（spec-s3-ui-sidebar.md §10，C4）。
+     *  S4：3 → 4 记忆表补 updated_at（design/agent/spec-memory-updated-at.md）。 */
+    const val USER_VERSION = 4
 
     /** 白名单（spec-s1 §8.1 + spec-s2 §6）：裸标识符小写后必须命中这里。meta / sqlite_master /
      *  pragma_* / 表值函数 / load_extension / fts3_tokenizer 永不在白名单。
@@ -92,7 +93,8 @@ object Schema {
         """CREATE TABLE IF NOT EXISTS memory (id TEXT PRIMARY KEY, text TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('active','pending','archived')),
   source_run TEXT NOT NULL, source_turn INTEGER NOT NULL,
-  created_at INTEGER NOT NULL, last_hit INTEGER, hit_count INTEGER NOT NULL DEFAULT 0, archived_at INTEGER)""",
+  created_at INTEGER NOT NULL, last_hit INTEGER, hit_count INTEGER NOT NULL DEFAULT 0, archived_at INTEGER,
+  updated_at INTEGER NOT NULL DEFAULT 0)""",
         "CREATE INDEX IF NOT EXISTS idx_memory_state ON memory(state, created_at)",
         """CREATE TABLE IF NOT EXISTS proposal (id TEXT PRIMARY KEY, body TEXT NOT NULL,
   version INTEGER NOT NULL, updated_at INTEGER NOT NULL)""",

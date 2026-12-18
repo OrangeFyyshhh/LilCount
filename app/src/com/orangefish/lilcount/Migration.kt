@@ -193,10 +193,27 @@ object Migration {
         Schema.DDL_V3.forEach { db.execSQL(it) }
     }
 
+    /**
+     * S4 追加迁移（`user_version` 3 → 4，spec-memory-updated-at §1）：记忆表补 updated_at 并回填旧行。
+     * 只加一列且幂等（列已存在不重复 ALTER）；`updated_at=0` 的行回填为 created_at，非 0 不改写。
+     * 调用方已 BEGIN。
+     */
+    fun migrateV4InTx(db: SQLiteDatabase) {
+        var hasCol = false
+        db.rawQuery("PRAGMA table_info(memory)", null).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == "updated_at") { hasCol = true; break }
+            }
+        }
+        if (!hasCol) db.execSQL("ALTER TABLE memory ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE memory SET updated_at = created_at WHERE updated_at = 0")
+    }
+
     /** 从 from 版本一路升到 [Schema.USER_VERSION]（只加不改；调用方已 BEGIN 并负责写 user_version）。 */
     fun migrateTo(db: SQLiteDatabase, from: Int) {
         if (from < 2) migrateV2InTx(db)
         if (from < 3) migrateV3InTx(db)
+        if (from < 4) migrateV4InTx(db)
     }
 
     /**
