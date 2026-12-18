@@ -96,6 +96,8 @@ class SidebarDeps @JvmOverloads constructor(
     val onOpenReader: (String, Int) -> Unit = { _, _ -> },
     /** 分享卡：设置页「生成分享卡」→ 壳里的全屏 ShareCardScreen。 */
     val onOpenShare: () -> Unit = {},
+    /** 更新页忽略 / 恢复提醒 → 壳写回 WebView localStorage（null = 清除）。 */
+    val onUpdateIgnored: (String?) -> Unit = {},
     /** 方案页内联 diff：读 agent 待处理确认卡快照（默认读 CardRegistry 内存卡）。 */
     val pendingCards: () -> String = { com.orangefish.lilcount.agent.CardRegistry.pendingJson() },
     /** 记忆详情来源跳转：→ 壳里的 agent tab 定位到该轮（返回 false = 当前壳不支持）。 */
@@ -126,6 +128,8 @@ abstract class SidebarPage(
     var onOpenPage: ((SidebarPageId) -> Unit)? = null
     /** 页面自己开的底部弹层先关（nav §1.4 第 1 层），由 Sidebar 的返回层转发。 */
     open fun onBackFromSheet(): Boolean = false
+    /** 导出权限等页面级运行时权限回执；返回 true 表示已消费。 */
+    open fun onPermissionResult(requestCode: Int, grantResults: IntArray): Boolean = false
     init {
         setBackgroundColor(c.color(T.color.bg))
         val column = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }

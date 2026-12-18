@@ -98,6 +98,8 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         private set
     var configured: Boolean = false
         private set
+    var model: String = ""
+        private set
     var ctxWindow: Int = 128_000
         private set
     var libraryEmpty: Boolean = false
@@ -128,9 +130,11 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         keyInvalid: Boolean,
         ctxWindow: Int,
         libraryEmpty: Boolean,
-        consent: Boolean
+        consent: Boolean,
+        model: String = ""
     ) {
         this.configured = configured
+        this.model = model.trim()
         this.ctxWindow = if (ctxWindow > 0) ctxWindow else 128_000
         this.libraryEmpty = libraryEmpty
         this.consentNeeded = !consent
@@ -465,6 +469,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         error = null
         keyState = AgentKeyState.MISSING
         configured = false
+        model = ""
         ctxWindow = 128_000
         libraryEmpty = false
         consentNeeded = false
