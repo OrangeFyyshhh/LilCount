@@ -644,6 +644,7 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - **性能边界**：账本仍为原生 Android View + SQLite，不退回 WebView、不用 Compose；保留后台取数、单一 `LedgerUiState` 等既有原生性能设计。其它页面本轮不变。
 - **流程**：Codex 设计复刻 spec + 对照截图 → Codex 派 pi worker 实现 → 合并后 Codex 新会话只读评审（含 §10.6 G 项与设备截图对照）→ 直至 approve；worker 禁止 git 写操作。
 - **导航差异（2026-12-18 用户确认）**：对照最后一次发布的 0.40 UI 复刻账本，但主界面底部只能看见「账本」和「agent」两个 tab，其它界面（统计 / 查询 / 书架 / 分享卡 / 方案 / 记忆 / 知识库 / 外观 / 设置等）全部收进侧边栏，不复制 0.40 的多个底部 tab。
+- **底部 tab 风格排版（2026-12-18 用户追加）**：虽然只保留「账本」「agent」两个 tab，但底部导航的风格与排版必须与 0.40 旧版一致（对照 `app/assets/index.html` 的 `.tabbar/.wheel/.wheel-blob/.tab/.tab-ico/.tab-txt` 与 `app.js mountTabWheel`、`design/tab-wheel/`）：纸色底 `#F7F4EE/#15140F`、顶部 1px 分隔线、栏高 62dp + 安全区、图标 22dp + 标签 11sp（字距 .08em）、纵向居中排列 gap 3dp、墨色胶囊高 38dp/顶距 12dp/圆角 19dp、选中项反色、两项各占 50% 等分；点按切换 + 胶囊滑动，保持旧版手感（跟手拖动/Gooey 形变如成本低可一并复刻，不为它扩范围或新增依赖）。
 
 ### 12.23 Agent 模型配置与功能完善（2026-12-18 用户拍板）
 
@@ -681,3 +682,14 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 4. 原生确认卡接受写库后未回写 WebView 镜像 `lilcount.v1`（混合开关数据不一致）。
 5. 声音/震动开关在原生页无消费点（m4，可随账本 UI 复刻一起接或保持记录）。
 6. 书架/统计等其它 minor（m1/m2/m10/m11/m9 等）视工程量顺带处理，不阻塞本轮。
+
+### 12.24 2026-12-18 完成记录：Agent 模型配置（Phase 1）+ 账本 0.40 复刻（Phase 2）
+
+- **Phase 1（Agent 模型配置 + P1 修复）**：实现 `80ce0ee` → 合并 `79fd992`；只读评审 `design/agent/review-agent-model-config-20261218.md` **approve**（0 阻塞，12 条 minor 记录）。
+  - 内容：`AgentPrefs` 多 profile（旧三协议槽位迁移不丢、幂等）、key 只存 `SharedPreferences("agent")` 且对外仅 `sk-****后4位`、`AgentModels`（拉取模型 / 测试模型 / 测试 embedding / 错误分类 / 取消 / 超时 / Anthropic 分页 / ctxWindow 自动填）、`SettingsPage` agent 分组 + 模型配置弹层、`AgentScreen` 保存后刷新、`agentSettings*` 兼容；P1：m6 导出权限（API 24–28 申请 + 拒绝路径）、m12 外观 scheme 冷启动（`attachBaseContext` + `Scheme.schemeNightMode`）、m5 更新页忽略/恢复提醒/取消、B4 确认卡镜像回写 `lilcount.v1`、embedding 测试按钮。m4 声音/震动在 Phase 2 账本已接 `LedgerFx`。
+  - 协调者补 1 处根因修复：`AgentHttp` 去掉 `setFixedLengthStreamingMode`（JDK 流式 POST 收到 401 时 `errorStream` 为 null → 401 被分类成 `network`）。
+- **Phase 2（账本页 0.40 完整复刻）**：实现 `61d2a44` → 合并 `4a79670`；R1 `changes-required`（`design/agent/review-ledger-parity-20261218.md`：B1 seg 下划线 MATCH_PARENT 撑满、M1 hero-top 未避让 ≡、M2 day 模式缺 space-between）→ 整改 `99a4e50` → 合并 `9638375` → R2 **approve**（`design/agent/review-ledger-parity-r2-20261218.md`）。
+  - 内容：`LedgerScreen` 重写（`LedgerPaper` 账本私有 token、5 天固定柱窗、分类构成条、按日分组列表、自有 `LedgerSheet` 编辑器/详情/月份选择、删除确认、`LedgerFx` 音效震动）、`LedgerUiState` 纯逻辑增补、`S3LedgerParityTest` 14 例；`flag.ledger` 默认 false 不变；其它页零 diff。
+  - 设备对照（emulator-5554，浅/深、360×800 / 390×844 / 411×914；0.40 基线经 `flag.ledger=false` WebView 抓图）：hero-top / heroBig / 三栏 / 5 天柱窗 / 分类条 / 列表 / 记一笔 / 详情 / 删除确认 / 月份选择 / 月份模式 / 编辑器 kind 段均对齐；底部只保留「账本 / agent」两 tab。
+- **当前状态**：`testDebugUnitTest` 220 例 0 失败；`node --check app/assets/app.js` exit 0；签名包 `out/LilCount-0.41.0.apk`（1,375,223 字节，SHA-256 `5e276ee23db30f26352146baad2c20e7133569a42033c729f9a4f17b421a4969`；versionCode 42 / versionName 0.40.0 未改）；**未 push**。
+- **遗留**：Phase 1 的 12 条 minor（`review-agent-model-config-20261218.md §13`，最值得顺手修的是「清除 key 后输入新 key 时 editClear 未复位」）；Phase 2 的 11 条 minor（`review-ledger-parity-20261218.md §5`）；真机冒烟与真实厂商 key 验证留给用户。

@@ -98,3 +98,16 @@ adb shell am start -n com.orangefish.lilcount/.MainActivity
 - 局域网端点：可用但本机未实测。
 - 免费路由实现的波次：S3 W3 / W4 / W5 / W6（`subq-savant-1.4-free` 等），评审 approve、设备手测正常，未重做。
 - 0.40.0 的发布包与本轮 0.41 开发包同版本号（未改 versionCode），发版前需用户同意升版本号。
+
+## 5. 2026-12-18 追加：Phase 1 / Phase 2（Agent 模型配置 + 账本 0.40 复刻）
+
+| 阶段 | 结论 | 评审文件 | 合并 commit |
+|---|---|---|---|
+| Phase 1 Agent 模型配置 + P1 修复 | approve（0 阻塞；12 条 minor 记录） | `design/agent/review-agent-model-config-20261218.md` | `79fd992`（实现 `80ce0ee`） |
+| Phase 2 账本 0.40 复刻 | R1 changes-required（B1/M1/M2）→ 整改 → R2 approve | `design/agent/review-ledger-parity-20261218.md`、`design/agent/review-ledger-parity-r2-20261218.md` | `4a79670`（实现 `61d2a44`）、`9638375`（整改 `99a4e50`） |
+
+- 单测：220 例 0 失败（+`S4AgentConfigTest` 10、`S3LedgerParityTest` 14）。
+- 签名包：`out/LilCount-0.41.0.apk`，1,375,223 字节，SHA-256 `5e276ee23db30f26352146baad2c20e7133569a42033c729f9a4f17b421a4969`。
+- 设备实测（emulator-5554，mock HTTP `10.0.2.2:18080`，`agent.allowLan=true`）：设置 → agent → 模型配置 → 填 baseUrl/key → 拉取模型（GET /v1/models，Bearer）→ 选 mock-chat（ctxWindow 自动 64000）→ 测试模型（POST /v1/chat/completions，pong）→ 401 分类（鉴权失败(401)）→ 保存 → 占位符 `sk-****1234` → agent 页「当前模型：mock-chat」；账本 0.40 对照（浅/深、360×800 / 390×844 / 411×914）：hero-top 今日/本月/日期、5 天窗、分类条、列表、记一笔/详情/删除确认/月份选择、编辑器三段、月份模式。
+- 未验（留给用户）：真实厂商 key 的三协议连通、API 24–28 导出权限真机路径、真机音效/震动、大于 411dp 屏宽的观感。
+- 遗留 minor：Phase 1 12 条（含「清除 key 后输入新 key 时 editClear 未复位」）；Phase 2 11 条（见 R1 §5）。
