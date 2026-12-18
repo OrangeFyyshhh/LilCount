@@ -1,8 +1,12 @@
 package com.orangefish.lilcount.ui.pages
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
+import com.orangefish.lilcount.agent.AgentModels
+import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.T
 import com.orangefish.lilcount.ui.applyFont
@@ -19,7 +23,9 @@ import java.util.Locale
 import kotlin.math.max
 /** 知识库（sidebar §7）：索引体积 / 向量开关 / 端点配置 / 每本书索引状态。 */
 class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, deps, "知识库") {
+    private val main = Handler(Looper.getMainLooper())
     private var sheet: BottomSheet? = null
+    private var embedTestGen = 0
     override fun load() {
         val snap = snapshot()
         if (snap == null) {
@@ -177,6 +183,7 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
         return map
     }
     private fun openEndpointConfig(url: String, model: String) {
+        val gen = ++embedTestGen
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         val urlInput = EditText(c).apply {
             applyFont(T.font.body, T.color.ink)
@@ -201,19 +208,50 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
         box.addView(urlInput, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         box.addView(modelInput, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             .apply { topMargin = c.dp(T.space.s) })
-        box.addView(secondaryButton("保存") {
+        val status = tv("", T.font.caption, T.color.ink3).apply { contentDescription = "测试 embedding 状态" }
+        val actions = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(secondaryButton("保存") {
             val nextUrl = urlInput.text.toString().trim()
             val nextModel = modelInput.text.toString().trim()
             if (writePrefs(JSONObject().put("agent.embedUrl", nextUrl).put("agent.embedModel", nextModel))) {
                 toast("已保存")
+                embedTestGen++
                 sheet?.dismiss()
             } else {
                 toast("没写进去，再试一次")
             }
-        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = c.dp(T.space.s) })
+        actions.addView(secondaryButton("测试 embedding") {
+            val urlNow = urlInput.text.toString().trim()
+            val modelNow = modelInput.text.toString().trim()
+            status.text = "测试中…"
+            val ap = AgentPrefs(c.applicationContext, deps.store)
+            val key = ap.key(ap.provider())
+            val allow = ap.allowLan()
+            Thread({
+                val raw = AgentModels.testEmbedding(urlNow, key, modelNow, allow, 15_000)
+                main.post {
+                    if (gen != embedTestGen) return@post
+                    try {
+                        val o = JSONObject(raw)
+                        status.text = if (o.optBoolean("ok", false)) {
+                            "成功 · ${o.optInt("ms", 0)}ms · 维度 ${o.optInt("dim", 0)}"
+                        } else {
+                            "失败 · " + AgentModels.kindLabel(o.optString("kind", ""), o.optInt("status", 0)) +
+                                " · " + o.optString("message", "").take(200)
+                        }
+                    } catch (_: Throwable) {
+                        status.text = "失败 · 解析失败"
+                    }
+                }
+            }, "lilcount-embed-test").apply { isDaemon = true }.start()
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(actions, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             .apply { topMargin = c.dp(T.space.m) })
+        box.addView(status, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = c.dp(T.space.s) })
         sheet?.dismiss(immediate = true)
-        sheet = BottomSheet(this, "embedding 端点", box) { sheet = null; load() }
+        sheet = BottomSheet(this, "embedding 端点", box) { sheet = null; embedTestGen++; load() }
         sheet?.show()
     }
     private fun hostOf(url: String): String = try {
@@ -241,6 +279,7 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
     override fun onBackFromSheet(): Boolean {
         val s = sheet
         if (s != null && s.isOpen) {
+            embedTestGen++
             s.dismiss()
             return true
         }

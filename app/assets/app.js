@@ -2907,6 +2907,7 @@
       dataDirty = false;
     } catch (e) {}
   }
+  window.__agentMirror = function (m) { agMirror(m); renderLedger(); renderStats(); paintSwitches(); };
 
   /* 确认卡（spec §10）：一次一卡；无超时；进程死亡即丢 */
   function agShowCard(card) {
@@ -4065,6 +4066,7 @@
       return o && typeof o.code === "number" ? o : null;
     } catch (e) { return null; }
   }
+  window.__updateIgnored = function (raw) { try { if (raw) localStorage.setItem(UPDATE_IGNORE_KEY, String(raw)); else localStorage.removeItem(UPDATE_IGNORE_KEY); upd.ignored = updateIgnoredRecord(); } catch (e) {} };
 
   function fmtSize(n) {
     var v = Number(n) || 0;

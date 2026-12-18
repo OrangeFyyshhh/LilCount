@@ -40,6 +40,7 @@ import com.orangefish.lilcount.ui.ConfirmCenter;
 import com.orangefish.lilcount.ui.LedgerScreen;
 import com.orangefish.lilcount.ui.ReaderProgress;
 import com.orangefish.lilcount.ui.ReaderScreen;
+import com.orangefish.lilcount.ui.SchemeKt;
 import com.orangefish.lilcount.ui.ShareCardScreen;
 import com.orangefish.lilcount.ui.Sidebar;
 import com.orangefish.lilcount.ui.TabBar;
@@ -119,6 +120,32 @@ public class MainActivity extends Activity {
     private final BookParser.Progress progress = new BookParser.Progress() {
         public void onProgress(String phase, int pct) { postProgress(phase, pct); }
     };
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        String scheme;
+        try {
+            scheme = newBase.getSharedPreferences("lilcount.ui", Context.MODE_PRIVATE).getString("scheme", "auto");
+        } catch (Throwable t) {
+            scheme = "auto";
+        }
+        if (!"light".equals(scheme) && !"dark".equals(scheme)) {
+            super.attachBaseContext(newBase);
+            return;
+        }
+        Configuration cfg = new Configuration(newBase.getResources().getConfiguration());
+        cfg.uiMode = SchemeKt.schemeNightMode(scheme, cfg.uiMode);
+        super.attachBaseContext(newBase.createConfigurationContext(cfg));
+    }
+
+    /** m12：外观切换后按已存 scheme 重建（<31 或配置未变化时由 AppearancePage 调用）。 */
+    public static void recreateForScheme() {
+        MainActivity m = active;
+        if (m == null) return;
+        if (m.agentScreen != null) m.agentScreen.retainForRecreate();
+        m.keepRuntimeOnDestroy = true;
+        m.recreate();
+    }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -209,6 +236,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (sidebar != null) sidebar.onPermissionResult(requestCode, grantResults);
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         /* 安装器回执：装完清待安装记录，用户取消则保留（spec §3.4.1） */
@@ -295,8 +328,30 @@ public class MainActivity extends Activity {
     }
 
     private void onDataReady(String json) {
+        mirrorLegacyScheme(json);
         postJs("__dataReady", json);
         mainHandler.post(() -> { if (ledgerScreen != null) ledgerScreen.reload(); });
+    }
+
+    /** m12 兼容旧数据：lilcount.ui 还没有 scheme 时从账本 prefs.scheme 镜像一次。 */
+    private void mirrorLegacyScheme(String json) {
+        try {
+            SharedPreferences sp = getSharedPreferences("lilcount.ui", Context.MODE_PRIVATE);
+            if (sp.contains("scheme")) return;
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            org.json.JSONObject p = o.optJSONObject("prefs");
+            if (p == null) return;
+            Object v = p.opt("scheme");
+            if (!(v instanceof String)) return;
+            String s = (String) v;
+            if (!"light".equals(s) && !"dark".equals(s) && !"auto".equals(s)) return;
+            sp.edit().putString("scheme", s).apply();
+            if ("auto".equals(s)) return;
+            int want = SchemeKt.schemeNightMode(s, 0) & Configuration.UI_MODE_NIGHT_MASK;
+            int cur = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            if (want != cur) recreateForScheme();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** C2：应用级 sink，不持有 Activity，重建后旧 run 的增量也能路由到新实例。 */
@@ -567,6 +622,10 @@ public class MainActivity extends Activity {
                         updateTabVisibility();
                     }
                     return Unit.INSTANCE;
+                },
+                raw -> {
+                    postJs("__updateIgnored", raw == null ? "" : raw);
+                    return Unit.INSTANCE;
                 }
         );
         /* C1：清空成功后切回账本空态，并清 agent / 确认卡 / 侧边栏 / 全屏页内存态。 */
@@ -678,6 +737,8 @@ public class MainActivity extends Activity {
     private void onConfirmResult(ConfirmCardData card, String button, String raw) {
         org.json.JSONObject o = null;
         try { o = new org.json.JSONObject(raw); } catch (Throwable ignored) {}
+        Object mirror = o == null ? null : o.opt("mirror");
+        if (mirror instanceof String && !((String) mirror).isEmpty()) postJs("__agentMirror", (String) mirror);
         if ("cancel".equals(button)) {
             String msg = "";
             switch (card.getKind()) {

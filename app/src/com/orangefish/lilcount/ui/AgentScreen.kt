@@ -204,6 +204,7 @@ class AgentScreen @JvmOverloads constructor(
      */
     fun onShown() {
         Thread { runCatching { wiring.onTabOpen() } }.apply { isDaemon = true }.start()
+        loadSettings()
         if (activeConfirm == null) showNextConfirm()
     }
     /** M6：确认卡由壳的全局承载处理，处理完把结果提示写回对话流。 */
@@ -471,7 +472,8 @@ class AgentScreen @JvmOverloads constructor(
             keyInvalid = o.optBoolean("keyInvalid", false),
             ctxWindow = o.optInt("ctxWindow", 128_000),
             libraryEmpty = libraryEmpty,
-            consent = o.optBoolean("consent", false)
+            consent = o.optBoolean("consent", false),
+            model = o.optString("model", "")
         )
     }
     /** M1：设置页在侧边栏；壳回调返回 false（sidebar 未挂载）时退回 toast。 */
@@ -721,6 +723,18 @@ class AgentScreen @JvmOverloads constructor(
                     topMargin = c.dp(T.space.xs)
                 }
             )
+            if (state.model.isNotBlank()) {
+                box.addView(
+                    TextView(c).apply {
+                        applyFont(T.font.caption, T.color.ink3)
+                        text = "当前模型：${state.model}"
+                        gravity = Gravity.CENTER
+                    },
+                    LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = c.dp(T.space.xs)
+                    }
+                )
+            }
             for (chip in listOf(
                 "这个月花了多少？",
                 "帮我看看最近的存钱比例",

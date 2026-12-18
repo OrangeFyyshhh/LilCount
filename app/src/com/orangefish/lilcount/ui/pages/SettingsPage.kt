@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -18,7 +19,13 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import com.orangefish.lilcount.DataStore
+import com.orangefish.lilcount.agent.AgentModels
+import com.orangefish.lilcount.agent.AgentPrefs
+import com.orangefish.lilcount.agent.AgentProfile
+import com.orangefish.lilcount.agent.Cancel
+import com.orangefish.lilcount.agent.ModelInfo
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.LedgerScreen
 import com.orangefish.lilcount.ui.T
@@ -133,6 +140,32 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
     private var clearRunnable: Runnable? = null
     private var ledgerExportStatus: android.widget.TextView? = null
     private var memoryExportStatus: android.widget.TextView? = null
+    private var pendingExport: (() -> Unit)? = null
+    private var modelSheet: BottomSheet? = null
+    private var modelGen = 0
+    private var modelCancel: Cancel? = null
+    private var modelOpBusy = false
+    private var modelOpLabel = ""
+    private var modelStatus = ""
+    private var editId = ""
+    private var editName = ""
+    private var editProto = "chat"
+    private var editBaseUrl = ""
+    private var editKey = ""
+    private var editClear = false
+    private var editModel = ""
+    private var editCtx = ""
+    private var editTimeout = ""
+    private var editMaxTokens = ""
+    private var editProactive = true
+    private var editConsent = false
+    private var cachedModels: List<ModelInfo> = emptyList()
+    private var cachedTruncated = false
+    private var modelSearch = ""
+    private var deleteArmId = ""
+    private var modelRowsHost: LinearLayout? = null
+    private var modelCountHint: android.widget.TextView? = null
+    private val agentPrefs get() = AgentPrefs(c.applicationContext, deps.store)
     override fun load() {
         val snap = snapshot()
         if (snap == null) {
@@ -142,7 +175,29 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         val prefs = snap.optJSONObject("prefs") ?: JSONObject()
         content.removeAllViews()
         showContent()
-        sectionLabel("反馈", 0f)
+        val ap = agentPrefs
+        val act = ap.activeProfile()
+        val summary = "${act.name} · ${if (act.model.isBlank()) "未配置" else act.model}"
+        sectionLabel("agent", 0f)
+        addCard {
+            val row = keyValueRow("模型配置", summary)
+            row.isClickable = true
+            row.contentDescription = "agent 模型配置"
+            row.setOnClickListener { openModelSheet() }
+            addView(row)
+            if (!ap.configured() || ap.keyInvalid()) {
+                val bad = !ap.configured()
+                addView(tv(if (bad) "未配置 · 去设置" else "key 失效 · 去设置", T.font.caption,
+                    if (bad) T.color.ink3 else T.color.danger).apply {
+                    minimumHeight = c.dp(T.size.touch)
+                    gravity = Gravity.CENTER_VERTICAL
+                    contentDescription = "agent 配置状态"
+                    isClickable = true
+                    setOnClickListener { openModelSheet() }
+                })
+            }
+        }
+        sectionLabel("反馈")
         addCard {
             addView(toggleRow("声音", "按键、记账的提示音", bool(prefs, "sound", true)) { on ->
                 savePref("sound", on)
@@ -247,7 +302,34 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
     private fun savePref(key: String, value: Any): Boolean =
         writePrefs(JSONObject().put(key, value))
     /* ---------------- 导出 ---------------- */
-    private fun exportLedger() {
+    private fun needsStoragePermission(): Boolean =
+        Build.VERSION.SDK_INT < 29 && c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+    private fun ensureExportPermission(action: () -> Unit) {
+        if (!needsStoragePermission()) { action(); return }
+        pendingExport = action
+        val act = ClearDataOps.activityOf(c)
+        if (act == null) {
+            pendingExport = null
+            toast("没有存储权限，无法导出到下载目录")
+            return
+        }
+        act.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_EXPORT)
+    }
+    override fun onPermissionResult(requestCode: Int, grantResults: IntArray): Boolean {
+        if (requestCode != REQ_EXPORT) return false
+        val action = pendingExport
+        pendingExport = null
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            action?.invoke()
+        } else {
+            ledgerExportStatus?.text = ""
+            memoryExportStatus?.text = ""
+            toast("没有存储权限，无法导出到下载目录")
+        }
+        return true
+    }
+    private fun exportLedger() { ensureExportPermission { startLedgerExport() } }
+    private fun startLedgerExport() {
         val status = ledgerExportStatus
         status?.text = "导出中…"
         val name = "lilcount-ledger-" + fileStamp() + ".json"
@@ -260,7 +342,8 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
             }
         }, "lilcount-export-ledger").apply { isDaemon = true }.start()
     }
-    private fun exportMemory() {
+    private fun exportMemory() { ensureExportPermission { startMemoryExport() } }
+    private fun startMemoryExport() {
         val status = memoryExportStatus
         status?.text = "导出中…"
         val name = "lilcount-memory-" + fileStamp() + ".json"
@@ -530,7 +613,338 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         is Number -> v.toInt() != 0
         else -> def
     }
+    /* ---------------- 模型配置弹层 ---------------- */
+    private fun loadDraft(ap: AgentPrefs, p: AgentProfile) {
+        editId = p.id; editName = p.name; editProto = p.proto; editBaseUrl = p.baseUrl
+        editKey = ""; editClear = false; editModel = p.model; editCtx = p.ctxWindow.toString()
+        editTimeout = (ap.timeoutMs() / 1000).toString(); editMaxTokens = ap.maxTokens().toString()
+        editProactive = ap.proactive(); editConsent = ap.consent()
+        deleteArmId = ""; modelSearch = ""; cachedTruncated = false
+        cachedModels = emptyList()
+        try {
+            val o = JSONObject(ap.modelsCache(p.id))
+            val arr = o.optJSONArray("models")
+            if (arr != null) {
+                val list = ArrayList<ModelInfo>()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val id = m.optString("id", "")
+                    if (id.isNotEmpty()) list.add(ModelInfo(id, m.optInt("ctx", 0)))
+                }
+                cachedModels = list
+                cachedTruncated = o.optBoolean("truncated", false)
+            }
+        } catch (_: Throwable) {}
+    }
+    private fun openModelSheet() {
+        modelSheet?.dismiss(immediate = true)
+        val ap = agentPrefs
+        loadDraft(ap, ap.activeProfile())
+        modelGen++; cancelModelOpSilently(); modelStatus = ""
+        val s = BottomSheet(this, "模型配置", buildModelContent()) { onModelSheetClosed() }
+        modelSheet = s
+        s.show()
+    }
+    private fun onModelSheetClosed() {
+        modelGen++; cancelModelOpSilently()
+        modelSheet = null
+        load()
+    }
+    private fun refreshModelSheet() {
+        val s = modelSheet ?: return
+        modelRowsHost = null; modelCountHint = null
+        s.setContent("模型配置", buildModelContent())
+    }
+    private fun cancelModelOpSilently() {
+        modelCancel?.cancelled = true
+        modelCancel = null
+        modelOpBusy = false
+    }
+    private fun cancelModelOp() {
+        cancelModelOpSilently(); modelGen++; modelStatus = ""
+        refreshModelSheet()
+    }
+    private fun editField(label: String, hint: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT, onChange: (String) -> Unit): EditText =
+        EditText(c).apply {
+            applyFont(T.font.body, T.color.ink)
+            this.hint = hint
+            setHintTextColor(c.color(T.color.ink3))
+            setText(value)
+            isSingleLine = true
+            inputType = type
+            contentDescription = label
+            setBackground(rounded(c.color(T.color.surface2), c.dp(T.radius.chip).toFloat()))
+            val p = c.dp(T.space.m)
+            setPadding(p, c.dp(T.space.s), p, c.dp(T.space.s))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) { onChange(s?.toString() ?: "") }
+            })
+        }
+    private fun draftBase(): String =
+        editBaseUrl.trim().trimEnd('/').ifEmpty { AgentPrefs.preset(editProto) }
+    private fun draftKey(ap: AgentPrefs): String {
+        if (editKey.isNotBlank()) return editKey.trim()
+        if (editClear) return ""
+        return ap.profiles().firstOrNull { it.id == editId }?.key ?: ""
+    }
+    private fun ctxLabel(ctx: Int): String = if (ctx >= 1000) "${ctx / 1000}K" else "$ctx"
+
+    private fun buildModelContent(): View {
+        val ap = agentPrefs
+        val list = ap.profiles()
+        val activeId = ap.activeProfile().id
+        val cur = list.firstOrNull { it.id == editId } ?: ap.activeProfile()
+        val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        for (p in list) {
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = c.dp(T.size.touch)
+                contentDescription = "选择配置 ${p.name}"
+                isClickable = true
+                setOnClickListener {
+                    if (p.id != editId) {
+                        cancelModelOpSilently(); modelGen++; modelStatus = ""
+                        loadDraft(ap, p)
+                        refreshModelSheet()
+                    }
+                }
+            }
+            row.addView(tv(p.name, T.font.body, T.color.ink), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(tv(AgentPrefs.protoName(p.proto), T.font.caption, T.color.ink3))
+            if (p.id == activeId) row.addView(chip("当前", T.color.accent, T.color.onAccent),
+                LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = c.dp(T.space.s) })
+            root.addView(row)
+        }
+        root.addView(tv("新增配置", T.font.body, T.color.accent).apply {
+            minimumHeight = c.dp(T.size.touch); gravity = Gravity.CENTER_VERTICAL; isClickable = true
+            contentDescription = "新增配置"
+            setOnClickListener {
+                cancelModelOpSilently(); modelGen++; modelStatus = ""
+                loadDraft(ap, ap.addProfile())
+                refreshModelSheet()
+            }
+        })
+        root.addView(editField("配置名称", "名称", editName) { editName = it },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        val protos = listOf("chat", "responses", "anthropic")
+        root.addView(segmented(listOf("Chat", "Responses", "Anthropic"), protos.indexOf(editProto).coerceAtLeast(0)) { i ->
+            val np = protos[i]
+            if (np != editProto) {
+                val oldPreset = AgentPrefs.preset(editProto)
+                val curBase = editBaseUrl.trim().trimEnd('/')
+                if (curBase.isEmpty() || curBase == oldPreset) editBaseUrl = AgentPrefs.preset(np)
+                editProto = np
+                refreshModelSheet()
+            }
+        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        val baseRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        baseRow.addView(editField("baseUrl", AgentPrefs.preset(editProto), editBaseUrl) { editBaseUrl = it },
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        baseRow.addView(secondaryButton("恢复默认") { editBaseUrl = AgentPrefs.preset(editProto); refreshModelSheet() },
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = c.dp(T.space.s) })
+        root.addView(baseRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        val keyHint = when {
+            editClear -> "已清除，保存后生效"
+            cur.key.isNotBlank() -> ap.maskKey(cur.key) + "（留空不改）"
+            else -> "key"
+        }
+        val keyRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        keyRow.addView(editField("key", keyHint, editKey,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) { editKey = it },
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        keyRow.addView(secondaryButton("清除 key") { editClear = true; editKey = ""; refreshModelSheet() },
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = c.dp(T.space.s) })
+        root.addView(keyRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        root.addView(editField("模型", "模型", editModel) { editModel = it },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        val opRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        opRow.addView(secondaryButton("拉取模型") { startFetch() },
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = c.dp(T.space.s) })
+        opRow.addView(secondaryButton("测试模型") { startTest() }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(opRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        val statRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = c.dp(T.space.xl) }
+        if (modelOpBusy) {
+            statRow.addView(tv(if (modelOpLabel == "fetch") "拉取中…" else "测试中…", T.font.caption, T.color.ink3),
+                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            statRow.addView(tv("取消", T.font.caption, T.color.accent).apply {
+                setPadding(c.dp(T.space.m), c.dp(T.space.xs), c.dp(T.space.xs), c.dp(T.space.xs))
+                isClickable = true; contentDescription = "取消模型操作"
+                setOnClickListener { cancelModelOp() }
+            })
+        } else if (modelStatus.isNotEmpty()) {
+            statRow.addView(tv(modelStatus, T.font.caption, T.color.ink3), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        root.addView(statRow)
+        root.addView(editField("搜索模型", "搜索模型", modelSearch) { modelSearch = it; updateModelResults() },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.xs) })
+        val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false }
+        val rows = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, c.dp(240f)).apply { topMargin = c.dp(T.space.xs) })
+        modelRowsHost = rows
+        modelCountHint = tv("", T.font.micro, T.color.ink3)
+        root.addView(modelCountHint, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        updateModelResults()
+        root.addView(editField("ctxWindow", "ctxWindow", editCtx, InputType.TYPE_CLASS_NUMBER) { editCtx = it },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        root.addView(tv("高级", T.font.micro, T.color.ink3), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.l) })
+        root.addView(editField("超时（秒）", "超时（秒）10–300", editTimeout, InputType.TYPE_CLASS_NUMBER) { editTimeout = it },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.xs) })
+        root.addView(editField("maxTokens", "maxTokens 64–32000", editMaxTokens, InputType.TYPE_CLASS_NUMBER) { editMaxTokens = it },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.xs) })
+        root.addView(toggleRow("主动指正", "", editProactive) { editProactive = it }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        root.addView(toggleRow("数据外发告知", "回答与账本数据会发送给你配置的模型服务商", editConsent) { editConsent = it },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val actions = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, c.dp(T.space.l), 0, 0) }
+        actions.addView(primaryButton("保存") { saveModelForm(true) },
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = c.dp(T.space.s) })
+        actions.addView(secondaryButton("设为当前") { makeActive() },
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = c.dp(T.space.s) })
+        val del = secondaryButton(if (deleteArmId == editId) "确认删除" else "删除", danger = true) { onDeleteClick() }
+        if (list.size <= 1) { del.isEnabled = false; del.isClickable = false; del.alpha = 0.45f }
+        actions.addView(del, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(actions)
+        return root
+    }
+    private fun updateModelResults() {
+        val host = modelRowsHost ?: return
+        host.removeAllViews()
+        val q = modelSearch.trim().lowercase()
+        val filtered = if (q.isEmpty()) cachedModels else cachedModels.filter { it.id.lowercase().contains(q) }
+        for (m in filtered.take(100)) {
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL; minimumHeight = c.dp(T.size.touch)
+                gravity = Gravity.CENTER_VERTICAL; isClickable = true
+                contentDescription = "模型 ${m.id}"
+                setOnClickListener {
+                    editModel = m.id
+                    editCtx = AgentModels.ctxWindowForSelection(m.ctx, editCtx.toIntOrNull() ?: 128000).toString()
+                    refreshModelSheet()
+                }
+            }
+            val label = m.id + (if (m.ctx > 0) " · " + ctxLabel(m.ctx) else "")
+            row.addView(tv(label, T.font.caption, T.color.ink2).apply {
+                setPadding(c.dp(T.space.xs), c.dp(T.space.xs), c.dp(T.space.xs), c.dp(T.space.xs))
+            })
+            host.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        modelCountHint?.text = if (filtered.size > 100) "共 ${filtered.size} 个，继续输入筛选" else ""
+    }
+    private fun startFetch() {
+        val ap = agentPrefs
+        if (ap.profiles().none { it.id == editId }) return
+        cancelModelOpSilently()
+        val cancel = Cancel()
+        modelCancel = cancel; modelOpBusy = true; modelOpLabel = "fetch"; modelStatus = ""
+        val gen = ++modelGen
+        val id = editId; val proto = editProto; val base = draftBase(); val key = draftKey(ap); val allow = ap.allowLan()
+        refreshModelSheet()
+        Thread({
+            val raw = AgentModels.fetchModels(proto, base, key, allow, cancel)
+            main.post {
+                if (gen != modelGen || modelSheet == null) return@post
+                modelCancel = null; modelOpBusy = false
+                try {
+                    val o = JSONObject(raw)
+                    if (o.optBoolean("ok", false)) {
+                        val arr = o.optJSONArray("models") ?: JSONArray()
+                        val models = ArrayList<ModelInfo>(); val cache = JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val m = arr.optJSONObject(i) ?: continue
+                            val mid = m.optString("id", "")
+                            if (mid.isEmpty()) continue
+                            val ctx = m.optInt("ctx", 0)
+                            models.add(ModelInfo(mid, ctx)); cache.put(JSONObject().put("id", mid).put("ctx", ctx))
+                        }
+                        cachedModels = models; cachedTruncated = o.optBoolean("truncated", false)
+                        ap.putModelsCache(id, JSONObject().put("at", System.currentTimeMillis())
+                            .put("models", cache).put("truncated", cachedTruncated).toString())
+                        modelStatus = "共 ${models.size} 个模型" + if (cachedTruncated) "（已截断）" else ""
+                    } else {
+                        modelStatus = "拉取失败 · " + AgentModels.kindLabel(o.optString("kind", ""), o.optInt("status", 0)) +
+                            " · " + o.optString("message", "")
+                    }
+                } catch (_: Throwable) { modelStatus = "拉取失败 · 解析失败" }
+                refreshModelSheet()
+            }
+        }, "lilcount-model-fetch").apply { isDaemon = true }.start()
+    }
+    private fun startTest() {
+        val ap = agentPrefs
+        if (ap.profiles().none { it.id == editId }) return
+        cancelModelOpSilently()
+        val cancel = Cancel()
+        modelCancel = cancel; modelOpBusy = true; modelOpLabel = "test"; modelStatus = ""
+        val gen = ++modelGen
+        val proto = editProto; val base = draftBase(); val key = draftKey(ap); val model = editModel.trim(); val allow = ap.allowLan()
+        refreshModelSheet()
+        Thread({
+            val raw = AgentModels.testModel(proto, base, key, model, allow, 20_000, cancel)
+            main.post {
+                if (gen != modelGen || modelSheet == null) return@post
+                modelCancel = null; modelOpBusy = false
+                try {
+                    val o = JSONObject(raw)
+                    if (o.optBoolean("ok", false)) {
+                        modelStatus = "测试成功 · ${o.optInt("ms", 0)}ms · " + o.optString("text", "").take(60)
+                        ap.flag("agent.keyInvalid", false)
+                    } else {
+                        val st = o.optInt("status", 0); val kind = o.optString("kind", "")
+                        modelStatus = "测试失败 · " + AgentModels.kindLabel(kind, st) + " · " + o.optString("message", "").take(200)
+                        if (st == 401 || st == 403 || kind == "auth" || kind == "forbidden") ap.flag("agent.keyInvalid", true)
+                    }
+                } catch (_: Throwable) { modelStatus = "测试失败 · 解析失败" }
+                refreshModelSheet()
+            }
+        }, "lilcount-model-test").apply { isDaemon = true }.start()
+    }
+    private fun saveModelForm(close: Boolean): Boolean {
+        val ap = agentPrefs
+        val cur = ap.profiles().firstOrNull { it.id == editId } ?: return false
+        val proto = if (AgentPrefs.isId(editProto)) editProto else cur.proto
+        val base = editBaseUrl.trim().trimEnd('/').ifEmpty { AgentPrefs.preset(proto) }
+        val timeoutMs = (editTimeout.toIntOrNull() ?: 60).coerceIn(10, 300) * 1000
+        val maxTok = (editMaxTokens.toIntOrNull() ?: 2048).coerceIn(64, 32000)
+        val ctx = (editCtx.toIntOrNull() ?: 128000).coerceIn(2000, 2000000)
+        val keyIn = editKey.trim()
+        val p = AgentProfile(editId, editName.trim().ifEmpty { cur.name }, proto, base, keyIn, editModel.trim(), ctx)
+        if (!ap.saveProfile(p)) { toast("保存失败"); return false }
+        if (editClear) ap.clearProfileKey(editId)
+        writePrefs(JSONObject().put("agent.timeoutMs", timeoutMs).put("agent.maxTokens", maxTok)
+            .put("agent.proactive", editProactive).put("agent.consent", editConsent))
+        if (ap.activeProfile().id == editId) ap.setActive(editId)
+        if (editClear || keyIn.isNotEmpty()) ap.flag("agent.keyInvalid", false)
+        if (close) { toast("已保存"); modelSheet?.dismiss() }
+        return true
+    }
+    private fun makeActive() {
+        if (!saveModelForm(false)) return
+        val ap = agentPrefs
+        if (!ap.setActive(editId)) { toast("切换失败"); return }
+        editClear = false; editKey = ""
+        toast("已切换")
+        refreshModelSheet()
+        load()
+    }
+    private fun onDeleteClick() {
+        if (deleteArmId != editId) { deleteArmId = editId; refreshModelSheet(); return }
+        val ap = agentPrefs
+        if (!ap.deleteProfile(editId)) { toast("至少保留 1 个配置"); return }
+        cancelModelOpSilently(); modelGen++; modelStatus = ""
+        val rest = ap.profiles()
+        if (rest.isNotEmpty()) loadDraft(ap, rest.first())
+        refreshModelSheet()
+        load()
+    }
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        modelGen++; cancelModelOpSilently()
+    }
     override fun onBackFromSheet(): Boolean {
+        val ms = modelSheet
+        if (ms != null && ms.isOpen) { ms.dismiss(); return true }
         val s = sheet
         if (s != null && s.isOpen) {
             clearRunnable?.let { main.removeCallbacks(it) }
@@ -540,4 +954,5 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         }
         return false
     }
+    companion object { const val REQ_EXPORT = 4401 }
 }

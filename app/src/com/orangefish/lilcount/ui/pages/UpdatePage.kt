@@ -21,6 +21,8 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
     private var checkedAt = 0L
     private var done = 0L
     private var total = 0L
+    private var ignoredHit = false
+    private var checkGen = 0
     private var polling: Runnable? = null
     override fun load() {
         render()
@@ -52,18 +54,28 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
                 ), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = c.dp(T.space.s) })
                 if (phase == "available") {
-                    addView(tv("忽略这个版本", T.font.caption, T.color.ink3).apply {
+                    addView(tv(if (ignoredHit) "恢复提醒" else "忽略这个版本", T.font.caption, T.color.ink3).apply {
                         setPadding(0, c.dp(T.space.m), 0, 0)
-                        contentDescription = "忽略这个版本"
+                        contentDescription = if (ignoredHit) "恢复提醒" else "忽略这个版本"
                         setOnClickListener {
-                            if (writePrefs(JSONObject().put("updateIgnored", JSONObject()
-                                    .put("code", inf.optInt("versionCode", 0))
-                                    .put("name", inf.optString("versionName", ""))))) {
-                                toast("已忽略")
-                                phase = "latest"
-                                render()
+                            if (ignoredHit) {
+                                if (writePrefs(JSONObject().put("updateIgnored", JSONObject.NULL))) {
+                                    deps.onUpdateIgnored(null)
+                                    toast("已恢复提醒")
+                                    ignoredHit = false
+                                    render()
+                                } else toast("写不进去")
                             } else {
-                                toast("写不进去")
+                                val rec = JSONObject().put("code", inf.optInt("versionCode", 0))
+                                    .put("name", inf.optString("versionName", ""))
+                                if (writePrefs(JSONObject().put("updateIgnored", rec))) {
+                                    deps.onUpdateIgnored(rec.toString())
+                                    toast("已忽略")
+                                    phase = "latest"
+                                    render()
+                                } else {
+                                    toast("写不进去")
+                                }
                             }
                         }
                     })
@@ -94,7 +106,7 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
                 .apply { bottomMargin = c.dp(T.space.m) })
         }
         val label = when (phase) {
-            "checking" -> "检查中…"
+            "checking" -> "取消"
             "available" -> "下载"
             "downloading" -> "取消下载"
             "verifying" -> "正在校验"
@@ -103,7 +115,7 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             "failed" -> "重试"
             else -> "检查更新"
         }
-        val enabled = phase != "checking" && phase != "verifying"
+        val enabled = phase != "verifying"
         val btn = primaryButton(label) { onClickMain() }
         btn.isEnabled = enabled
         btn.alpha = if (enabled) 1f else 0.5f
@@ -111,6 +123,11 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
     }
     private fun onClickMain() {
         when (phase) {
+            "checking" -> {
+                checkGen++
+                phase = "idle"
+                render()
+            }
             "available" -> download()
             "downloading" -> {
                 deps.updateCancel()
@@ -133,10 +150,12 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
     private fun check() {
         phase = "checking"
         error = ""
+        val gen = ++checkGen
         render()
         Thread({
             val raw = deps.updateCheck()
             main.post {
+                if (gen != checkGen) return@post
                 checkedAt = System.currentTimeMillis()
                 if (raw.startsWith("__ERR__")) {
                     error = "连不上更新服务器"
@@ -162,6 +181,8 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
                 }
                 o.put("url", if (oss.isNotBlank()) oss else git)
                 info = o
+                val ig = snapshot()?.optJSONObject("prefs")?.optJSONObject("updateIgnored")
+                ignoredHit = ig != null && ig.optInt("code", 0) == code && code > deps.versionCode
                 phase = if (code > deps.versionCode) "available" else "latest"
                 render()
             }
@@ -274,6 +295,7 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
         SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(ts))
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        checkGen++
         stopPoll()
     }
 }

@@ -151,7 +151,6 @@ internal class AgentHttp(private val userAgent: String) {
             if (body != null) {
                 val bytes = body.toByteArray(Charsets.UTF_8)
                 conn.doOutput = true
-                conn.setFixedLengthStreamingMode(bytes.size)
                 conn.setRequestProperty("Content-Type", "application/json")
                 val out: OutputStream = conn.outputStream
                 out.write(bytes)

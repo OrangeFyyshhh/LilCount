@@ -347,6 +347,14 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
         refreshHighlight()
         notifyOverlay()
     }
+    /** 运行时权限回执转发给栈顶页面（从后往前第一个消费的）。 */
+    fun onPermissionResult(requestCode: Int, grantResults: IntArray): Boolean {
+        for (i in pageHost.childCount - 1 downTo 0) {
+            val p = pageHost.getChildAt(i) as? SidebarPage ?: continue
+            if (p.onPermissionResult(requestCode, grantResults)) return true
+        }
+        return false
+    }
     /** 导入 / 数据变化后刷新当前页（不重开抽屉）。 */
     fun onContentChanged() {
         val current = pageHost.getChildAt(pageHost.childCount - 1) as? SidebarPage ?: return

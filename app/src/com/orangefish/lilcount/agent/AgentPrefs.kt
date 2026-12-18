@@ -5,19 +5,40 @@ import android.database.sqlite.SQLiteDatabase
 import com.orangefish.lilcount.DataStore
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
+
+/** 一个模型配置（key 只在 SharedPreferences("agent")；toString 不含明文）。 */
+data class AgentProfile(
+    val id: String,
+    val name: String,
+    val proto: String,
+    val baseUrl: String,
+    val key: String,
+    val model: String,
+    val ctxWindow: Int
+) {
+    override fun toString(): String {
+        val tail = if (key.isEmpty()) "" else if (key.length <= 4) "sk-****" else "sk-****" + key.takeLast(4)
+        return "AgentProfile(id=$id, name=$name, proto=$proto, baseUrl=$baseUrl, hasKey=${key.isNotBlank()}, tail=$tail, model=$model, ctxWindow=$ctxWindow)"
+    }
+}
 
 /**
- * BYOK 与 `pref.agent.*` 读写（spec-s2 §13 / §14）。
+ * BYOK 与 `pref.agent.*` 读写（spec-s2 §13 / §14；Phase 1 多 profile）。
  *
- * - key / baseUrl / proto 只在 `getSharedPreferences("agent")`（spec §14.1：`pref` 表会进账本导出）。
- * - 其它 `agent.*` 偏好落 `pref` 表，写入走 S1 既有 `prefs.set` 通道（[DataStore.dataApply]），不新开写路径。
- * - 读一律经 [prefText] / [prefBool] / [prefInt]（W2 提供，同包 internal），不复制一份。
+ * - profile / key / baseUrl / 模型缓存只在 `getSharedPreferences("agent")`（不进账本导出）。
+ * - 其它 `agent.*` 偏好落 `pref` 表，写入走 S1 既有 `prefs.set` 通道，不新开写路径。
+ * - 旧键 `key.<id>` / `baseUrl.<id>` / `proto.<id>` 迁移后保留，不再作为读源。
  */
 class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
 
     companion object {
-        /** 三个协议（spec §3）：id 就是协议名，`proto.<id>` 再存一份便于以后挂厂商别名。 */
         val IDS = listOf("chat", "responses", "anthropic")
+        private val NAMES = mapOf(
+            "chat" to "OpenAI Chat",
+            "responses" to "OpenAI Responses",
+            "anthropic" to "Anthropic"
+        )
         private val PRESET = mapOf(
             "chat" to "https://api.openai.com/v1",
             "responses" to "https://api.openai.com/v1",
@@ -26,8 +47,16 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         const val TIMEOUT_DEF = 60_000
         const val TIMEOUT_MIN = 10_000
         const val TIMEOUT_MAX = 300_000
+        const val CTX_DEF = 128_000
+        const val CTX_MIN = 2_000
+        const val CTX_MAX = 2_000_000
         fun isId(id: String): Boolean = PRESET.containsKey(id)
         fun preset(id: String): String = PRESET[id] ?: PRESET["chat"]!!
+        internal fun protoName(id: String): String = when (id) {
+            "responses" -> "Responses"
+            "anthropic" -> "Anthropic"
+            else -> "Chat"
+        }
     }
 
     private val sp get() = ctx.getSharedPreferences("agent", Context.MODE_PRIVATE)
@@ -47,19 +76,209 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         return ds?.dataApply(op.toString()) ?: "error"
     }
 
-    fun provider(): String {
+    private fun legacyProvider(): String {
         val id = text("agent.provider", "chat")
         return if (isId(id)) id else "chat"
     }
 
-    fun model(): String = text("agent.model", "")
+    /* ---------------- 多 profile 存储 / 迁移 ---------------- */
+
+    private fun normUrl(proto: String, url: String): String {
+        val v = url.trim().trimEnd('/')
+        return if (v.isEmpty()) preset(proto) else v
+    }
+
+    private fun parseProfiles(raw: String?): ArrayList<AgentProfile>? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<AgentProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "")
+                val proto = o.optString("proto", "")
+                if (id.isEmpty() || !isId(proto)) continue
+                out.add(
+                    AgentProfile(
+                        id, o.optString("name", id), proto,
+                        normUrl(proto, o.optString("baseUrl", "")),
+                        o.optString("key", ""), o.optString("model", ""),
+                        o.optInt("ctxWindow", CTX_DEF).coerceIn(CTX_MIN, CTX_MAX)
+                    )
+                )
+            }
+            if (out.isEmpty()) null else out
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** 惰性、一次、幂等：profiles 缺失或损坏时从旧键重建 3 个基础 profile（旧值全保留）。 */
+    fun ensureMigrated() {
+        val sp = sp
+        if (parseProfiles(sp.getString("profiles", null)) != null) return
+        val oldProto = legacyProvider()
+        val oldModel = text("agent.model", "").trim()
+        val oldCtx = num("agent.ctxWindow", CTX_DEF).coerceIn(CTX_MIN, CTX_MAX)
+        val arr = JSONArray()
+        for (id in IDS) {
+            arr.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("name", NAMES[id] ?: id)
+                    .put("proto", id)
+                    .put("baseUrl", normUrl(id, sp.getString("baseUrl.$id", "") ?: ""))
+                    .put("key", sp.getString("key.$id", "") ?: "")
+                    .put("model", if (id == oldProto) oldModel else "")
+                    .put("ctxWindow", if (id == oldProto) oldCtx else CTX_DEF)
+            )
+        }
+        sp.edit().putString("profiles", arr.toString()).putString("active", oldProto).apply()
+    }
+
+    private fun readProfiles(): ArrayList<AgentProfile> {
+        ensureMigrated()
+        return parseProfiles(sp.getString("profiles", null)) ?: ArrayList()
+    }
+
+    private fun writeProfiles(list: List<AgentProfile>, activeId: String? = null) {
+        val arr = JSONArray()
+        for (p in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", p.id).put("name", p.name).put("proto", p.proto)
+                    .put("baseUrl", normUrl(p.proto, p.baseUrl)).put("key", p.key)
+                    .put("model", p.model).put("ctxWindow", p.ctxWindow.coerceIn(CTX_MIN, CTX_MAX))
+            )
+        }
+        val e = sp.edit().putString("profiles", arr.toString())
+        if (activeId != null) e.putString("active", activeId)
+        e.apply()
+    }
+
+    private fun newId(existing: Collection<AgentProfile>): String {
+        val ids = existing.map { it.id }.toSet()
+        var id: String
+        do { id = "p_" + UUID.randomUUID().toString().replace("-", "").take(8) } while (id in ids)
+        return id
+    }
+
+    private fun findForProto(list: List<AgentProfile>, proto: String): AgentProfile? {
+        val active = sp.getString("active", "") ?: ""
+        val matches = list.filter { it.proto == proto }
+        return matches.firstOrNull { it.id == active } ?: matches.firstOrNull()
+    }
+
+    private fun syncPrefs(p: AgentProfile) {
+        if (ds != null) put(
+            JSONObject()
+                .put("agent.provider", p.proto)
+                .put("agent.model", p.model)
+                .put("agent.ctxWindow", p.ctxWindow)
+        )
+    }
+
+    fun profiles(): List<AgentProfile> = readProfiles()
+
+    fun activeProfile(): AgentProfile {
+        val list = readProfiles()
+        val active = sp.getString("active", "") ?: ""
+        return list.firstOrNull { it.id == active }
+            ?: list.firstOrNull()
+            ?: AgentProfile("chat", NAMES["chat"]!!, "chat", preset("chat"), "", "", CTX_DEF)
+    }
+
+    fun setActive(id: String): Boolean {
+        val list = readProfiles()
+        val p = list.firstOrNull { it.id == id } ?: return false
+        sp.edit().putString("active", id).apply()
+        syncPrefs(p)
+        return true
+    }
+
+    fun addProfile(name: String? = null, proto: String = "chat"): AgentProfile {
+        val list = readProfiles()
+        val pr = if (isId(proto)) proto else "chat"
+        var n = 1
+        while (list.any { it.name == "新配置 $n" }) n++
+        val nm = name?.trim()?.takeIf { it.isNotEmpty() } ?: "新配置 $n"
+        val p = AgentProfile(newId(list), nm, pr, preset(pr), "", "", CTX_DEF)
+        list.add(p)
+        writeProfiles(list)
+        return p
+    }
+
+    /** 按 id 更新；key 空白字符串 = 保留原 key（清除用 [clearProfileKey]）。 */
+    fun saveProfile(p: AgentProfile): Boolean {
+        val list = readProfiles()
+        val i = list.indexOfFirst { it.id == p.id }
+        if (i < 0) return false
+        val old = list[i]
+        val proto = if (isId(p.proto)) p.proto else old.proto
+        val key = if (p.key.isBlank()) old.key else p.key.trim()
+        list[i] = AgentProfile(
+            p.id, p.name.trim().ifEmpty { old.name }, proto,
+            normUrl(proto, p.baseUrl), key, p.model.trim(),
+            p.ctxWindow.coerceIn(CTX_MIN, CTX_MAX)
+        )
+        writeProfiles(list)
+        return true
+    }
+
+    fun clearProfileKey(id: String) {
+        val list = readProfiles()
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return
+        list[i] = list[i].copy(key = "")
+        writeProfiles(list)
+    }
+
+    fun deleteProfile(id: String): Boolean {
+        val list = readProfiles()
+        if (list.size <= 1) return false
+        if (!list.removeAll { it.id == id }) return false
+        val active = sp.getString("active", "") ?: ""
+        val next = if (active == id) list.first() else null
+        writeProfiles(list, next?.id)
+        sp.edit().remove("models.$id").apply()
+        if (next != null) syncPrefs(next)
+        return true
+    }
+
+    fun renameProfile(id: String, name: String) {
+        val list = readProfiles()
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val nm = name.trim()
+        if (nm.isEmpty()) return
+        list[i] = list[i].copy(name = nm)
+        writeProfiles(list)
+    }
+
+    fun maskKey(key: String): String = when {
+        key.isEmpty() -> ""
+        key.length <= 4 -> "sk-****"
+        else -> "sk-****" + key.takeLast(4)
+    }
+
+    fun modelsCache(profileId: String): String = sp.getString("models.$profileId", "") ?: ""
+
+    fun putModelsCache(profileId: String, json: String) {
+        sp.edit().putString("models.$profileId", json).apply()
+    }
+
+    /* ---------------- 全局偏好 ---------------- */
+
+    fun provider(): String = activeProfile().proto
+
+    fun model(): String = activeProfile().model
 
     /** spec §13：用户可设 10–300s，越界夹到区间。 */
     fun timeoutMs(): Int = num("agent.timeoutMs", TIMEOUT_DEF).coerceIn(TIMEOUT_MIN, TIMEOUT_MAX)
 
     fun maxTokens(): Int = num("agent.maxTokens", 2048).coerceIn(64, 32_000)
 
-    fun ctxWindow(): Int = num("agent.ctxWindow", 128_000).coerceIn(2_000, 2_000_000)
+    fun ctxWindow(): Int = activeProfile().ctxWindow
 
     fun vector(): Boolean = bool("agent.vector", false)
 
@@ -83,11 +302,11 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
 
     /* ---------------- BYOK（SharedPreferences，不进导出） ---------------- */
 
-    fun key(id: String): String = sp.getString("key.$id", "") ?: ""
+    fun key(id: String): String = findForProto(readProfiles(), id)?.key ?: ""
 
     fun baseUrl(id: String): String {
-        val v = sp.getString("baseUrl.$id", "") ?: ""
-        return if (v.isBlank()) preset(id) else v
+        val p = findForProto(readProfiles(), id)
+        return normUrl(id, p?.baseUrl ?: "")
     }
 
     fun proto(id: String): String {
@@ -96,7 +315,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         return id
     }
 
-    /** 当前协议是否允许发请求：开启局域网 HTTP 时只放行 RFC1918 / 127.0.0.1 / localhost（spec §3）。 */
+    /** 当前协议是否允许发请求：开启局域网 HTTP 时只放行 RFC1918 / 127.0.0.1 / localhost。 */
     fun urlAllowed(url: String): Boolean {
         if (!url.lowercase().startsWith("http://")) return true
         if (!allowLan()) return false
@@ -104,7 +323,6 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         return AgentHttp.isLanHost(host)
     }
 
-    /** 只露后 4 位（spec §14.1）：`sk-****abcd`；空 key 返回空串。 */
     fun keyTail(id: String): String {
         val k = key(id)
         return if (k.length <= 4) "" else k.substring(k.length - 4)
@@ -112,28 +330,47 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
 
     fun hasKey(id: String): Boolean = key(id).isNotBlank()
 
-    /** 当前协议配齐了（key + 模型名）才允许发；spec §15「未配 key 输入框禁用」。 */
-    fun configured(): Boolean = hasKey(provider()) && model().isNotBlank()
+    fun configured(): Boolean = activeProfile().let { it.key.isNotBlank() && it.model.isNotBlank() }
 
     fun saveProvider(id: String, key: String?, baseUrl: String?, clear: Boolean) {
         if (!isId(id)) return
+        val list = readProfiles()
+        var idx = findForProto(list, id)?.let { p -> list.indexOfFirst { it.id == p.id } } ?: -1
+        val old: AgentProfile
+        if (idx < 0) {
+            var n = 1
+            while (list.any { it.name == "新配置 $n" }) n++
+            old = AgentProfile(newId(list), "新配置 $n", id, preset(id), "", "", CTX_DEF)
+            list.add(old)
+            idx = list.size - 1
+        } else old = list[idx]
+        val newKey = when {
+            clear -> ""
+            !key.isNullOrBlank() -> key.trim()
+            else -> old.key
+        }
+        val newBase = if (baseUrl != null) normUrl(id, baseUrl) else normUrl(id, old.baseUrl)
+        list[idx] = old.copy(proto = id, baseUrl = newBase, key = newKey)
+        writeProfiles(list)
         val e = sp.edit()
         if (clear) e.remove("key.$id")
         else if (key != null && key.isNotBlank()) e.putString("key.$id", key.trim())
         if (baseUrl != null) {
-            val b = baseUrl.trim()
+            val b = baseUrl.trim().trimEnd('/')
             if (b.isEmpty()) e.remove("baseUrl.$id") else e.putString("baseUrl.$id", b)
         }
-        e.putString("proto.$id", id)
-        e.apply()
+        e.putString("proto.$id", id).apply()
+        if (sp.getString("active", "") == old.id) syncPrefs(list[idx])
     }
 
     /* ---------------- 设置面（桥：agentSettings） ---------------- */
 
     fun settingsJson(): String {
-        val arr = JSONArray()
+        val list = readProfiles()
+        val act = activeProfile()
+        val providers = JSONArray()
         for (id in IDS) {
-            arr.put(
+            providers.put(
                 JSONObject()
                     .put("id", id)
                     .put("baseUrl", baseUrl(id))
@@ -141,14 +378,25 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
                     .put("tail", keyTail(id))
             )
         }
+        val profs = JSONArray()
+        for (p in list) {
+            profs.put(
+                JSONObject()
+                    .put("id", p.id).put("name", p.name).put("proto", p.proto)
+                    .put("baseUrl", normUrl(p.proto, p.baseUrl))
+                    .put("hasKey", p.key.isNotBlank())
+                    .put("tail", if (p.key.length <= 4) "" else p.key.takeLast(4))
+                    .put("model", p.model).put("ctxWindow", p.ctxWindow)
+            )
+        }
         return JSONObject()
-            .put("providers", arr)
-            .put("active", provider())
-            .put("model", model())
-            .put("configured", configured())
+            .put("providers", providers)
+            .put("active", act.proto)
+            .put("model", act.model)
+            .put("configured", act.key.isNotBlank() && act.model.isNotBlank())
             .put("timeoutMs", timeoutMs())
             .put("maxTokens", maxTokens())
-            .put("ctxWindow", ctxWindow())
+            .put("ctxWindow", act.ctxWindow)
             .put("vector", vector())
             .put("embedUrl", embedUrl())
             .put("embedModel", embedModel())
@@ -157,12 +405,14 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
             .put("allowLan", allowLan())
             .put("keyInvalid", keyInvalid())
             .put("callName", callName())
+            .put("profiles", profs)
+            .put("activeProfileId", act.id)
             .toString()
     }
 
     /**
-     * 桥：`agentSettingsSave(json)`。字段全部可选；`key` 留空 = 不改，`clearKey=true` 才删。
-     * 返回 `{"ok":true,"mirror":"<lilcount.v1 原文>"}`（镜像同步与 S1 §3.3 一致）。
+     * 桥：`agentSettingsSave(json)`。语义兼容旧 WebView：`provider` 指定 proto，
+     * 找该 proto 的 profile（优先 active）并设为 active；key 留空不改，clearKey=true 才清。
      */
     fun saveSettingsJson(json: String): String {
         val o = try { JSONObject(json) } catch (_: Exception) {
@@ -170,17 +420,35 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         }
         val pid = o.optString("provider", provider()).ifEmpty { provider() }
         if (!isId(pid)) return agentError("E_SYNTAX", "未知协议 $pid")
-        saveProvider(
-            pid,
-            o.optString("key", "").ifEmpty { null },
-            if (o.has("baseUrl")) o.optString("baseUrl", "") else null,
-            o.optBoolean("clearKey", false)
-        )
+        val list = readProfiles()
+        var idx = findForProto(list, pid)?.let { p -> list.indexOfFirst { it.id == p.id } } ?: -1
+        if (idx < 0) {
+            var n = 1
+            while (list.any { it.name == "新配置 $n" }) n++
+            list.add(AgentProfile(newId(list), "新配置 $n", pid, preset(pid), "", "", CTX_DEF))
+            idx = list.size - 1
+        }
+        val old = list[idx]
+        val clear = o.optBoolean("clearKey", false)
+        val newKey = if (clear) "" else o.optString("key", "").trim().ifEmpty { old.key }
+        val newBase = if (o.has("baseUrl")) normUrl(pid, o.optString("baseUrl", "")) else normUrl(pid, old.baseUrl)
+        val newModel = if (o.has("model")) o.optString("model", "").trim() else old.model
+        val newCtx = if (o.has("ctxWindow")) o.optInt("ctxWindow", CTX_DEF).coerceIn(CTX_MIN, CTX_MAX) else old.ctxWindow
+        val updated = old.copy(proto = pid, baseUrl = newBase, key = newKey, model = newModel, ctxWindow = newCtx)
+        list[idx] = updated
+        writeProfiles(list, updated.id)
+        val e = sp.edit()
+        if (clear) e.remove("key.$pid") else if (o.has("key") && newKey.isNotBlank()) e.putString("key.$pid", newKey)
+        if (o.has("baseUrl")) {
+            val b = o.optString("baseUrl", "").trim().trimEnd('/')
+            if (b.isEmpty()) e.remove("baseUrl.$pid") else e.putString("baseUrl.$pid", b)
+        }
+        e.putString("proto.$pid", pid).apply()
         val p = JSONObject()
-        if (o.has("provider")) p.put("agent.provider", pid)
-        if (o.has("model")) p.put("agent.model", o.optString("model", "").trim())
+            .put("agent.provider", updated.proto)
+            .put("agent.model", updated.model)
+            .put("agent.ctxWindow", updated.ctxWindow)
         if (o.has("timeoutMs")) p.put("agent.timeoutMs", o.optInt("timeoutMs", TIMEOUT_DEF).coerceIn(TIMEOUT_MIN, TIMEOUT_MAX))
-        if (o.has("ctxWindow")) p.put("agent.ctxWindow", o.optInt("ctxWindow", 128_000).coerceIn(2_000, 2_000_000))
         if (o.has("maxTokens")) p.put("agent.maxTokens", o.optInt("maxTokens", 2048).coerceIn(64, 32_000))
         if (o.has("vector")) p.put("agent.vector", o.optBoolean("vector", false))
         if (o.has("proactive")) p.put("agent.proactive", o.optBoolean("proactive", true))
@@ -190,8 +458,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         if (o.has("embedUrl")) p.put("agent.embedUrl", o.optString("embedUrl", "").trim())
         if (o.has("embedModel")) p.put("agent.embedModel", o.optString("embedModel", "").trim())
         if (o.has("embedBatch")) p.put("agent.embedBatch", o.optInt("embedBatch", 32).coerceIn(1, 128))
-        /* 换 key / 换协议即清掉失效标记（spec §13：只有 401/403 才置位） */
-        if (o.optBoolean("clearKey", false) || o.has("key")) p.put("agent.keyInvalid", false)
+        if (clear || (o.has("key") && o.optString("key", "").isNotBlank())) p.put("agent.keyInvalid", false)
         val r = put(p)
         if (r == "error") return agentError("E_DENY", "设置写不进去（数据层未就绪）")
         val mirror = ds?.snapshot() ?: "{}"
