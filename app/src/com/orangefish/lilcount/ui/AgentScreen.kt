@@ -917,7 +917,7 @@ class AgentScreen @JvmOverloads constructor(
             box.addView(
                 TextView(c).apply {
                     applyFont(T.font.title, T.color.ink)
-                    text = "你好，我是 agent"
+                    text = "你好，我是智能体"
                     gravity = Gravity.CENTER
                 }
             )
@@ -1112,7 +1112,9 @@ class AgentScreen @JvmOverloads constructor(
             return
         }
         prefs.newSession()
+        prefs.clearQueue()
         state.applySession(prefs.session(), prefs.effectiveModel(), prefs.effectiveEffort())
+        state.setQueue(emptyList())
         if (!state.newConversation()) return
         expandedRuns.clear()
         collapsedRuns.clear()

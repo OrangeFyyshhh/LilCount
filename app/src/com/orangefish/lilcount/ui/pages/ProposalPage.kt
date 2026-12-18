@@ -134,7 +134,7 @@ class ProposalPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
             version = 0
             updatedAt = 0L
             if (pending != null) renderEmptyWithPending()
-            else showEmpty("还没有方案", "agent 或你都可以先写一版", "手动新建") { createEmpty() }
+            else showEmpty("还没有方案", "智能体或你都可以先写一版", "手动新建") { createEmpty() }
             return
         }
         rawBody = row[0]
@@ -156,7 +156,7 @@ class ProposalPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         pending?.let { addPendingCard(it) }
         addCard {
             addView(tv("还没有方案", T.font.title, T.color.ink))
-            addView(tv("agent 或你都可以先写一版", T.font.caption, T.color.ink3),
+            addView(tv("智能体或你都可以先写一版", T.font.caption, T.color.ink3),
                 LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
                     .apply { topMargin = c.dp(T.space.xs) })
             addView(primaryButton("手动新建") { createEmpty() },
@@ -263,7 +263,7 @@ class ProposalPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
     }
     private fun addPendingCard(card: JSONObject) {
         val box = card()
-        box.addView(tv("agent 提了一版改动", T.font.body, T.color.accent))
+        box.addView(tv("智能体提了一版改动", T.font.body, T.color.accent))
         val diffBox = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             setBackground(rounded(c.color(T.color.surface2), c.dp(T.radius.chip).toFloat()))

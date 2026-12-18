@@ -193,8 +193,12 @@ class PromptBarView(context: Context) : LinearLayout(context) {
         toolRow.addView(toolEffort, lp(LayoutParams.WRAP_CONTENT, 0f, c.dp(5f)))
         toolRow.addView(toolChip("@", false) { onSymbolClick(TriggerKind.AT) }, lp(LayoutParams.WRAP_CONTENT, 0f, c.dp(5f)))
         toolRow.addView(toolChip("/", false) { onSymbolClick(TriggerKind.SLASH) }, lp(LayoutParams.WRAP_CONTENT, 0f, c.dp(5f)))
-        toolRow.addView(toolChip("MIC", false) { showComingSoon() }.apply { width = c.dp(22f); gravity = Gravity.CENTER }, lp(c.dp(22f), 0f, c.dp(5f)))
-        toolRow.addView(toolChip("⎘", false) { showComingSoon() }.apply { width = c.dp(22f); gravity = Gravity.CENTER }, lp(c.dp(22f), 0f, c.dp(5f)))
+        toolRow.addView(toolChip("MIC", false) { showComingSoon() }.apply {
+            contentDescription = "语音输入"; setPadding(c.dp(3f), c.dp(4f), c.dp(3f), c.dp(4f)); setTextSize(9f); gravity = Gravity.CENTER
+        }, lp(LayoutParams.WRAP_CONTENT, 0f, c.dp(5f)))
+        toolRow.addView(toolChip("ATT", false) { showComingSoon() }.apply {
+            contentDescription = "附件"; setPadding(c.dp(3f), c.dp(4f), c.dp(3f), c.dp(4f)); setTextSize(9f); gravity = Gravity.CENTER
+        }, lp(LayoutParams.WRAP_CONTENT, 0f, c.dp(5f)))
         sendButton.apply {
             isClickable = true; contentDescription = "发送"
             background = pressable(c, Color.TRANSPARENT, c.color(T.color.highlight), c.dp(22f).toFloat())
@@ -551,21 +555,34 @@ class PromptBarView(context: Context) : LinearLayout(context) {
             true
         }
     }
+    private fun sheetContainer(host: FrameLayout): ViewGroup {
+        val content = host.rootView?.findViewById<View>(android.R.id.content) as? ViewGroup
+        return content ?: host
+    }
     private fun openSheetOverlay(sheet: PromptSheet, s: PromptUiState) {
         val host = sheetHost ?: return
         ensureSheetOverlay()
         val ov = sheetOverlay ?: return; val panel = sheetPanel ?: return; val backdrop = sheetBackdrop ?: return
         currentSheet = sheet
         buildSheetContent(sheet, s); renderSheetContent(sheet, s)
-        if (ov.parent == null) host.addView(ov, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        ov.visibility = View.VISIBLE; ov.bringToFront(); sheetOpen = true
+        val container = sheetContainer(host)
+        if (ov.parent !== container) {
+            (ov.parent as? ViewGroup)?.removeView(ov)
+            container.addView(ov, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        val bottomInset = container.rootWindowInsets?.systemWindowInsetBottom ?: 0
+        panel.setPadding(panel.paddingLeft, panel.paddingTop, panel.paddingRight, c.dp(14f) + bottomInset)
+        ov.visibility = View.VISIBLE; ov.bringToFront()
+        val wasOpen = sheetOpen
+        sheetOpen = true
+        if (!wasOpen) TabBarOverlay.sheetShown()
         input.clearFocus()
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken, 0)
         panel.animate().cancel(); backdrop.animate().cancel()
         val dur = c.motionDuration(T.motion.sheet)
         if (dur == 0L) { backdrop.alpha = 1f; panel.translationY = 0f }
         else {
-            backdrop.alpha = 0f; panel.translationY = host.height.coerceAtLeast(1).toFloat() * 0.4f
+            backdrop.alpha = 0f; panel.translationY = container.height.coerceAtLeast(1).toFloat() * 0.4f
             panel.post {
                 if (currentSheet != sheet) return@post
                 panel.translationY = panel.height.coerceAtLeast(1).toFloat()
@@ -576,7 +593,9 @@ class PromptBarView(context: Context) : LinearLayout(context) {
     }
     private fun closeSheetOverlay(animate: Boolean) {
         if (currentSheet == PromptSheet.NONE && !sheetOpen) return
+        val wasOpen = sheetOpen
         currentSheet = PromptSheet.NONE; sheetOpen = false
+        if (wasOpen) TabBarOverlay.sheetDismissed()
         val ov = sheetOverlay ?: return; val panel = sheetPanel ?: return; val backdrop = sheetBackdrop ?: return
         panel.animate().cancel(); backdrop.animate().cancel()
         val dur = if (animate) c.motionDuration(T.motion.sheet) else 0L
@@ -704,6 +723,7 @@ class PromptBarView(context: Context) : LinearLayout(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         backReg.cancel()
+        if (sheetOpen) { sheetOpen = false; TabBarOverlay.sheetDismissed() }
         sheetOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
     }
 }

@@ -21,14 +21,3 @@ fun migrateTheme(raw: String?, write: (String) -> Unit): String {
     if (raw != theme) write(theme)
     return theme
 }
-
-/** D2 迁移完 mirrorLegacyScheme 前的过渡兼容壳；新代码只用 themeNightMode。 */
-@Deprecated("D2 移除 mirrorLegacyScheme 后删除", ReplaceWith("themeNightMode(theme, baseUiMode)"))
-fun schemeNightMode(scheme: String, baseUiMode: Int): Int {
-    val cleared = baseUiMode and Configuration.UI_MODE_NIGHT_MASK.inv()
-    return when (scheme) {
-        "light" -> cleared or Configuration.UI_MODE_NIGHT_NO
-        "dark" -> cleared or Configuration.UI_MODE_NIGHT_YES
-        else -> baseUiMode
-    }
-}

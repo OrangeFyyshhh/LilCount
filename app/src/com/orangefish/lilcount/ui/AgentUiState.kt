@@ -19,7 +19,7 @@ data class PromptUiState(
     var effortDraft: EffortLevel? = null,
     var pulling: Boolean = false,
     var modelLabel: String = "",
-    var effortLabel: String = "高",
+    var effortLabel: String = "中",
     var busy: Boolean = false,
     var configured: Boolean = true,
     var configName: String = "",
@@ -94,7 +94,7 @@ sealed class AgentRow {
 }
 fun thoughtTime(ms: Long): String {
     val t = ((if (ms < 0) 0 else ms) + 50) / 100
-    return if (t < 600) "${t / 10}.${t % 10}s" else "${t / 600}分 ${(t % 600) / 10}.${t % 10}秒"
+    return if (t <= 600) "${t / 10}.${t % 10}s" else "${t / 600}分 ${(t % 600) / 10}.${t % 10}秒"
 }
 private fun firstLineOf(s: String): String {
     val i = s.indexOf('\n')

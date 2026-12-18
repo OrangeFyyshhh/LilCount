@@ -106,4 +106,5 @@ internal class SessionStore(private val ds: DataStore?) {
         val num = id.removePrefix("q").toLongOrNull() ?: return false
         return ds?.withDb { db -> db.delete("agent_queue", "id=?", arrayOf(num.toString())) > 0 } ?: false
     }
+    fun queueClear(): Boolean = ds?.withDb { db -> db.delete("agent_queue", null, null); true } ?: false
 }

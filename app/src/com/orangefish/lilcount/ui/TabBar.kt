@@ -185,6 +185,8 @@ class TabBar @JvmOverloads constructor(
         addView(row, LayoutParams(
             LayoutParams.MATCH_PARENT, context.dp(TabBarGeom.BAR_HEIGHT_DP), Gravity.START or Gravity.TOP
         ))
+        /* B1：blob 的 elevation 会把它抬到 row 之上盖住选中项；让 row 的 Z 高于 blob。 */
+        row.translationZ = context.dp(T.space.xs).toFloat() + 2f
         val divider = View(context).apply {
             setBackgroundColor(context.color(T.color.line))
             isClickable = false

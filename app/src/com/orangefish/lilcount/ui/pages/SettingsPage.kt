@@ -180,11 +180,11 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         val ap = agentPrefs
         val act = ap.activeProfile()
         val summary = "${act.name} · ${if (act.model.isBlank()) "未配置" else act.model} · 思考 ${EffortLevel.labelOf(act.defaultEffort)}"
-        sectionLabel("agent", 0f)
+        sectionLabel("智能体", 0f)
         addCard {
             val row = keyValueRow("模型配置", summary)
             row.isClickable = true
-            row.contentDescription = "agent 模型配置"
+            row.contentDescription = "智能体模型配置"
             row.setOnClickListener { openModelSheet() }
             addView(row)
             if (!ap.configured() || ap.keyInvalid()) {
@@ -193,7 +193,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
                     if (bad) T.color.ink3 else T.color.danger).apply {
                     minimumHeight = c.dp(T.size.touch)
                     gravity = Gravity.CENTER_VERTICAL
-                    contentDescription = "agent 配置状态"
+                    contentDescription = "智能体配置状态"
                     isClickable = true
                     setOnClickListener { openModelSheet() }
                 })

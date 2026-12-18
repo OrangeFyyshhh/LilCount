@@ -43,6 +43,7 @@ class SessionQueueStoreTest : S2TestBase() {
         assertEquals(listOf("first", "second", "third"), restarted.queue().map { it.text })
         assertTrue(restarted.removeQueued(q2.id)); assertFalse(restarted.removeQueued("q9999"))
         assertEquals(listOf("first", "third"), AgentPrefs(appCtx, ds).queue().map { it.text })
+        assertTrue(restarted.clearQueue()); assertTrue(AgentPrefs(appCtx, ds).queue().isEmpty())
     }
     @Test fun nullDataStoreDoesNotCrash() {
         val ap = AgentPrefs(appCtx, null)
@@ -50,6 +51,6 @@ class SessionQueueStoreTest : S2TestBase() {
         assertTrue(s.sessionId.startsWith("s")); assertNull(ap.sessionModel(s.sessionId)); assertNull(ap.sessionEffort(s.sessionId))
         assertEquals("", ap.defaultModel()); assertEquals("medium", ap.defaultEffort())
         assertTrue(ap.queue().isEmpty()); assertEquals("", ap.enqueue("x").id); assertTrue(ap.queue().isEmpty())
-        assertFalse(ap.removeQueued("q1")); assertEquals("m", ap.setSessionModel("m").modelOverride)
+        assertFalse(ap.removeQueued("q1")); assertFalse(ap.clearQueue()); assertEquals("m", ap.setSessionModel("m").modelOverride)
     }
 }

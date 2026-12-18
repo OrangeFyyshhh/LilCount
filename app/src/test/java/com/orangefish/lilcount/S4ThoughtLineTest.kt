@@ -58,8 +58,9 @@ class S4ThoughtLineTest {
         assertEquals("1.4s", thoughtTime(1_400))
         assertEquals("1.5s", thoughtTime(1_450))
         assertEquals("59.9s", thoughtTime(59_940))
-        assertEquals("1分 0.0秒", thoughtTime(59_950))
-        assertEquals("1分 0.0秒", thoughtTime(60_000))
+        assertEquals("60.0s", thoughtTime(59_950))
+        assertEquals("60.0s", thoughtTime(60_000))
+        assertEquals("1分 0.1秒", thoughtTime(60_050))
         assertEquals("1分 12.4秒", thoughtTime(72_400))
     }
 

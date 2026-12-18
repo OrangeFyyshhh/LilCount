@@ -363,6 +363,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         return if (t.isEmpty()) QueuedMessage("", t, now) else store.queueAdd(t, now)
     }
     fun removeQueued(id: String): Boolean = store.queueRemove(id)
+    fun clearQueue(): Boolean = store.queueClear()
 
     /* ---------------- 全局偏好 ---------------- */
 

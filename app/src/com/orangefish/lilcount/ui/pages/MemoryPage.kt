@@ -95,8 +95,8 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             .apply { bottomMargin = c.dp(T.space.m) })
         if (rows.isEmpty()) {
             val (title, desc) = when (state) {
-                "active" -> "还没有记住的事" to "和 agent 聊天时它会把值得记的提给你"
-                "pending" -> "没有待处理的" to "agent 提议的记忆会先到这里"
+                "active" -> "还没有记住的事" to "和智能体聊天时它会把值得记的提给你"
+                "pending" -> "没有待处理的" to "智能体提议的记忆会先到这里"
                 else -> "归档是空的" to "归档后 30 天内可取出"
             }
             content.addView(tv(title, T.font.body, T.color.ink), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -181,9 +181,9 @@ class MemoryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
             box.addView(tv("来源 " + sourceLabel(run) + " · 查看对话", T.font.caption, T.color.accent).apply {
                 minimumHeight = c.dp(T.size.touch)
                 gravity = Gravity.CENTER_VERTICAL
-                contentDescription = "跳到 agent 对话"
+                contentDescription = "跳到智能体对话"
                 setOnClickListener {
-                    if (!deps.onOpenAgentTurn(run, turn)) toast("在 agent 对话里看这条来源")
+                    if (!deps.onOpenAgentTurn(run, turn)) toast("在智能体对话里看这条来源")
                 }
             })
         } else {
