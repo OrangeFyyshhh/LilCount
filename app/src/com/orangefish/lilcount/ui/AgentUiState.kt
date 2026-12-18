@@ -1,4 +1,5 @@
 package com.orangefish.lilcount.ui
+import com.orangefish.lilcount.agent.EffortLevel
 import com.orangefish.lilcount.agent.QueuedMessage
 import com.orangefish.lilcount.agent.SessionState
 import org.json.JSONArray
@@ -8,6 +9,38 @@ import org.json.JSONObject
  * 只由 `__agentDelta` / `__agentDone` / `__agentConfirm` / `__agentDegraded` 驱动；本地输入不改写消息列表。
  * 纯 Kotlin（无 Android 依赖），便于 JVM 单测。
  */
+enum class PromptSheet { NONE, MODEL, EFFORT, AT, SLASH, QUICK }
+enum class SendMode { DISABLED, SEND, STOP, QUEUE }
+enum class QuickKind { AT, SLASH, ATTACH }
+data class PromptUiState(
+    var input: String = "",
+    var sheet: PromptSheet = PromptSheet.NONE,
+    var selectedIndex: Int = 0,
+    var effortDraft: EffortLevel? = null,
+    var pulling: Boolean = false,
+    var modelLabel: String = "",
+    var effortLabel: String = "高",
+    var busy: Boolean = false,
+    var configured: Boolean = true,
+    var configName: String = "",
+    var defaultModel: String = "",
+    var modelZero: Boolean = false
+) {
+    fun openSheet(sheet: PromptSheet) {
+        this.sheet = sheet
+        selectedIndex = 0
+        if (sheet == PromptSheet.MODEL) modelZero = false
+    }
+    fun closeSheet() {
+        sheet = PromptSheet.NONE
+        selectedIndex = 0
+    }
+    fun select(index: Int, count: Int) {
+        selectedIndex = if (count <= 0) 0 else index.coerceIn(0, count - 1)
+    }
+    fun moveSelection(delta: Int, count: Int) { select(selectedIndex + delta, count) }
+    fun changePulling(value: Boolean) { pulling = value }
+}
 enum class AgentRole { USER, ASSISTANT, TOOL_CALL, TOOL_RESULT, SYSTEM }
 enum class AgentKeyState { MISSING, INVALID, OK }
 enum class DegradeReason { OFFLINE, TIMEOUT, KEY_INVALID, RATE_LIMITED }
@@ -208,11 +241,14 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
     var rowsGen: Int = 0
     var sessionModel: String = ""
     var sessionEffort: String = ""
+    val prompt = PromptUiState()
     @set:JvmName("setQueueItems")
     var queue: List<QueuedMessage> = emptyList()
     fun applySession(s: SessionState, effectiveModel: String, effectiveEffort: String) {
         sessionModel = effectiveModel
         sessionEffort = effectiveEffort
+        prompt.modelLabel = effectiveModel
+        prompt.effortLabel = EffortLevel.parse(effectiveEffort)?.label ?: "中"
     }
     fun setQueue(items: List<QueuedMessage>) { queue = items }
     var ctxWindow: Int = 128_000
