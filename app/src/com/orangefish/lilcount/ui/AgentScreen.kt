@@ -30,10 +30,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.orangefish.lilcount.DataStore
 import com.orangefish.lilcount.R
+import com.orangefish.lilcount.agent.AgentModels
 import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.agent.AgentWiring
 import com.orangefish.lilcount.agent.BookCatalog
+import com.orangefish.lilcount.agent.CachedModel
 import com.orangefish.lilcount.agent.Cancel
+import com.orangefish.lilcount.agent.EffortLevel
 import com.orangefish.lilcount.agent.QueuedMessage
 import com.orangefish.lilcount.agent.QueueAction
 import com.orangefish.lilcount.agent.QueueEngine
@@ -72,9 +75,15 @@ class AgentScreen @JvmOverloads constructor(
     private lateinit var consentRow: LinearLayout
     private lateinit var composer: LinearLayout
     private lateinit var hint: TextView
-    private lateinit var input: EditText
-    private lateinit var sendBtn: TextView
+    private lateinit var promptBar: PromptBarView
+    private lateinit var queueCards: QueueCardsView
     private lateinit var backToBottom: TextView
+    private var promptBooksCache: List<BookCatalog.Ref> = emptyList()
+    private var promptModelsCache: List<CachedModel> = emptyList()
+    private var promptConfigName: String = ""
+    private var promptDefaultModel: String = ""
+    private var promptDataLoaded = false
+    private var promptDataKey = ""
     private val adapter = MsgAdapter()
     private var followBottom = true
     private var historyPage = 1
@@ -132,15 +141,15 @@ class AgentScreen @JvmOverloads constructor(
     }
     /** 点输入区/可点击控件以外的空白区域时收起键盘；点输入框、发送、建议 chip 等不收。 */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::input.isInitialized && input.hasFocus()) {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::promptBar.isInitialized && promptBar.input.hasFocus()) {
             val x = ev.rawX.toInt()
             val y = ev.rawY.toInt()
             val cr = Rect()
             val inComposer = ::composer.isInitialized && composer.getGlobalVisibleRect(cr) && cr.contains(x, y)
             if (!inComposer && !tapHitsClickable(this, x, y)) {
-                input.clearFocus()
+                promptBar.input.clearFocus()
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.hideSoftInputFromWindow(input.windowToken, 0)
+                imm?.hideSoftInputFromWindow(promptBar.input.windowToken, 0)
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -189,7 +198,8 @@ class AgentScreen @JvmOverloads constructor(
         expandedSteps.clear()
         followBottom = true
         historyPage = 1
-        input.setText("")
+        promptBar.setInput("")
+        promptBar.closeSheet()
         backToBottom.visibility = View.GONE
         adapter.notifyDataSetChanged()
         renderAll()
@@ -388,7 +398,8 @@ class AgentScreen @JvmOverloads constructor(
         root.addView(consentRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         composer = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            val p = c.dp(T.space.l)
+            // D5 spec §6：左右内边距 12（卡片 / 队列 / 弹层不超出屏幕）
+            val p = c.dp(T.space.m)
             setPadding(p, c.dp(T.space.s), p, c.dp(T.space.s))
         }
         hint = TextView(c).apply {
@@ -397,46 +408,48 @@ class AgentScreen @JvmOverloads constructor(
             setPadding(c.dp(T.space.xs), 0, c.dp(T.space.xs), c.dp(T.space.xs))
         }
         composer.addView(hint, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        val row = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
+        queueCards = QueueCardsView(c)
+        queueCards.listener = object : QueueCardsView.Listener {
+            override fun onEdit(id: String) {
+                val t = promptQueueEdit(id)
+                if (t != null) { promptBar.setInput(editIntoInput(promptBar.text(), t)); promptBar.focusInput() }
+                renderComposer()
+            }
+            override fun onWithdraw(id: String) { promptQueueWithdraw(id); renderComposer() }
+            override fun onInterruptSend(id: String) { promptQueueInterrupt(id); renderComposer() }
         }
-        input = EditText(c).apply {
-            applyFont(T.font.body, T.color.ink)
-            hint = "问账本、问书里的说法"
-            setHintTextColor(c.color(T.color.ink3))
-            background = rounded(c.color(T.color.surface2), c.dp(T.radius.card).toFloat())
-            val p = c.dp(T.space.m)
-            setPadding(p, c.dp(T.space.s), p, c.dp(T.space.s))
-            minHeight = c.dp(T.size.touch)
-            maxLines = 5
-            isSingleLine = false
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
-                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            contentDescription = "输入消息"
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEND) {
-                    sendCurrent()
-                    true
-                } else false
+        composer.addView(queueCards, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = c.dp(6f) // spec §5.2 排队区距卡片 6
+        })
+        promptBar = PromptBarView(c)
+        promptBar.attachHost(this)
+        promptBar.listener = object : PromptBarView.Listener {
+            override fun onInputChanged(text: String) { state.prompt.input = text }
+            override fun onSend(text: String) { promptSubmit(text); renderComposer() }
+            override fun onStop() { stopGeneration(); renderComposer() }
+            override fun onModelClick() { state.prompt.openSheet(PromptSheet.MODEL); refreshPromptData(); renderComposer() }
+            override fun onEffortClick() {
+                state.prompt.effortDraft = EffortLevel.parse(state.sessionEffort) ?: EffortLevel.parse(prefs.effectiveEffort()) ?: EffortLevel.MEDIUM
+                state.prompt.sheet = PromptSheet.EFFORT; renderComposer()
+            }
+            override fun onPickModel(model: String?) {
+                state.prompt.sheet = PromptSheet.NONE
+                if (model != null && model == state.sessionModel) renderComposer() else promptSetModel(model)
+            }
+            override fun onPickEffort(effortKey: String?) { state.prompt.effortDraft = EffortLevel.parse(effortKey); promptSetEffort(effortKey) }
+            override fun onPullModels() { if (!state.prompt.pulling) startPullModels() }
+            override fun onAtClick() { state.prompt.sheet = PromptSheet.AT; state.prompt.selectedIndex = 0; refreshPromptData(); renderComposer() }
+            override fun onSlashClick() { state.prompt.sheet = PromptSheet.SLASH; state.prompt.selectedIndex = 0; renderComposer() }
+            override fun onQuickPick(kind: QuickKind) {
+                when (kind) {
+                    QuickKind.AT -> { state.prompt.sheet = PromptSheet.AT; state.prompt.selectedIndex = 0; refreshPromptData() }
+                    QuickKind.SLASH -> { state.prompt.sheet = PromptSheet.SLASH; state.prompt.selectedIndex = 0 }
+                    QuickKind.ATTACH -> { state.prompt.sheet = PromptSheet.NONE; toast("即将支持") }
+                }
+                renderComposer()
             }
         }
-        row.addView(input, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        sendBtn = TextView(c).apply {
-            gravity = Gravity.CENTER
-            minimumHeight = c.dp(T.size.touch)
-            minimumWidth = c.dp(T.size.touch + T.space.xxl)
-            applyFont(T.font.body, T.color.onAccent)
-            isClickable = true
-            contentDescription = "发送"
-            setOnClickListener { if (state.busy) stopGeneration() else sendCurrent() }
-        }
-        row.addView(sendBtn, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            marginStart = c.dp(T.space.s)
-        })
-        composer.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        composer.addView(promptBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         root.addView(composer, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         backToBottom = TextView(c).apply {
             text = "回到底部"
@@ -468,8 +481,8 @@ class AgentScreen @JvmOverloads constructor(
             c.dp(T.space.l), c.dp(T.space.s)
         )
         composer.setPadding(
-            c.dp(T.space.l), c.dp(T.space.s),
-            c.dp(T.space.l), safeBottom + c.dp(T.space.s)
+            c.dp(T.space.m), c.dp(T.space.s),
+            c.dp(T.space.m), safeBottom + c.dp(T.space.s)
         )
         emptyHost.setPadding(
             c.dp(T.space.l), c.dp(T.space.l),
@@ -571,8 +584,11 @@ class AgentScreen @JvmOverloads constructor(
         }.apply { isDaemon = true }.start()
     }
     /* ---------------- 发送 / 停止 ---------------- */
-    private fun composerText(): String = input.text?.toString() ?: ""
-    private fun clearComposer() { input.setText("") }
+    private fun composerText(): String = promptBar.text()
+    private fun clearComposer() {
+        promptBar.setInput("")
+        promptBar.closeSheet()
+    }
     private fun sendCurrent() { submitText(composerText().trim(), stopOnEmpty = false) }
     fun promptSubmit(text: String) { submitText(text.trim(), stopOnEmpty = true) }
     private fun submitText(text: String, stopOnEmpty: Boolean) {
@@ -776,10 +792,10 @@ class AgentScreen @JvmOverloads constructor(
             onRetry = {
                 state.retryDegraded()
                 renderDegrade()
-                if (input.text.isEmpty() && state.lastUserInput.isNotEmpty()) {
-                    input.setText(state.lastUserInput)
+                if (promptBar.text().isEmpty() && state.lastUserInput.isNotEmpty()) {
+                    promptBar.setInput(state.lastUserInput)
                 }
-                if (input.text.isNotEmpty()) sendCurrent()
+                if (promptBar.text().isNotEmpty()) sendCurrent()
             },
             onSettings = { openSettings() },
             onDismiss = {
@@ -789,18 +805,12 @@ class AgentScreen @JvmOverloads constructor(
         )
     }
     private fun renderComposer() {
-        sendBtn.text = if (state.busy) "停止" else "发送"
-        sendBtn.contentDescription = sendBtn.text
-        sendBtn.setBackground(
-            rounded(
-                c.color(if (state.busy) T.color.danger else T.color.accent),
-                c.dp(T.radius.pill).toFloat()
-            )
-        )
-        val canSend = state.configured && !state.busy
-        sendBtn.isEnabled = state.busy || canSend
-        sendBtn.alpha = if (sendBtn.isEnabled) 1f else 0.4f
-        input.isEnabled = state.configured
+        val key = "${state.model}|${state.ctxWindow}|${state.libraryEmpty}|${state.configured}"
+        if (!promptDataLoaded || key != promptDataKey || state.prompt.sheet != PromptSheet.NONE) { refreshPromptData(); promptDataKey = key }
+        state.prompt.busy = state.busy; state.prompt.configured = state.configured
+        if (state.prompt.input != promptBar.text()) state.prompt.input = promptBar.text()
+        promptBar.render(state.prompt, promptBooksCache, promptCommands(), promptModelsCache)
+        queueCards.render(state.queue, state.busy)
         val h = when {
             !state.configured -> "先在设置里填模型 key"
             state.busy -> "正在回答 · 可点停止"
@@ -808,9 +818,31 @@ class AgentScreen @JvmOverloads constructor(
             state.libraryEmpty -> "还没有导入书，问答只用账本数据"
             else -> ""
         }
-        hint.text = h
-        hint.visibility = if (h.isEmpty()) View.GONE else View.VISIBLE
+        hint.text = h; hint.visibility = if (h.isEmpty()) View.GONE else View.VISIBLE
         consentRow.visibility = if (state.consentNeeded) View.VISIBLE else View.GONE
+    }
+    private fun refreshPromptData() {
+        promptBooksCache = runCatching { promptBooks() }.getOrElse { emptyList() }
+        val p = runCatching { prefs.activeProfile() }.getOrNull()
+        promptConfigName = p?.name ?: ""; promptDefaultModel = p?.model ?: ""
+        promptModelsCache = if (p != null) runCatching { prefs.cachedModels(p.id) }.getOrElse { emptyList() } else emptyList()
+        state.prompt.configName = promptConfigName; state.prompt.defaultModel = promptDefaultModel; promptDataLoaded = true
+    }
+    private fun startPullModels() {
+        state.prompt.pulling = true; state.prompt.modelZero = false; renderComposer()
+        promptPullModels(null) { json ->
+            state.prompt.pulling = false
+            val o = try { JSONObject(json) } catch (_: Exception) { null }
+            if (o != null && o.optBoolean("ok", false)) {
+                refreshPromptData()
+                val n = o.optJSONArray("models")?.length() ?: promptModelsCache.size
+                state.prompt.modelZero = n == 0; toast("已拉取 $n 个模型")
+            } else {
+                val kind = o?.optString("kind", "") ?: "network"; val status = o?.optInt("status", 0) ?: 0
+                toast(AgentModels.kindLabel(kind, status) + (o?.optString("message", "") ?: ""))
+            }
+            renderComposer()
+        }
     }
     private fun renderEmpty() {
         emptyHost.removeAllViews()
@@ -928,9 +960,8 @@ class AgentScreen @JvmOverloads constructor(
                         isClickable = true
                         contentDescription = chip
                         setOnClickListener {
-                            input.setText(chip)
-                            input.setSelection(input.text.length)
-                            input.requestFocus()
+                            promptBar.setInput(chip)
+                            promptBar.focusInput()
                         }
                     },
                     LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -1264,8 +1295,7 @@ class AgentScreen @JvmOverloads constructor(
                     setPadding(c.dp(T.space.m), c.dp(T.space.xs), c.dp(T.space.xs), c.dp(T.space.xs))
                     isClickable = true
                     setOnClickListener {
-                        input.setText("继续上面的回答")
-                        input.setSelection(input.text.length)
+                        promptBar.setInput("继续上面的回答")
                         followBottom = true
                         sendCurrent()
                     }
