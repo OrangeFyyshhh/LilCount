@@ -265,13 +265,13 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
 - **S3 之后（2026-12-18 收尾记录，完整清单见 `design/agent/acceptance-20261218.md`）**：
   - **R8 暂不开**（用户未拍板）：`isMinifyEnabled = false` 不变，留作独立可回退的小任务再评估。
   - **真机复验**：模拟器（`Orca_API_36`）已覆盖的写在验收清单里；未知来源安装、真实行情网络、帧率 / GPU、权限弹窗时序仍需真机。
-  - **API 24–28**：FTS4 ICU 未验证（运行时已自动切 bigram，未补验前不得宣布 minSdk 24 已验证）；导出在 API 24–28 需运行时权限申请。
+  - **API 24–28**：FTS4 ICU **2026-12-18 用户定案：不再列为问题、不修复**（新系统可用即可；运行时自动切 bigram 兜底保留，旧系统不专门补验）；导出权限 m6 已在 Phase 1 修复。
   - **桌面小组件占格**：Pixel Launcher 模拟器上 2×2，spec 写 4×1，provider 元数据 target 3×1，待定改 spec 还是 provider。
   - **局域网端点**：agent 模型与 embedding 端点可用局域网地址，本机未实测；用户自有 baseUrl 由用户在设置里填。
   - **免费路由实现的波次**：S3 W3 / W4 / W5 / W6 在 deepseek 无额度时用了免费路由（`subq-savant-1.4-free` 等），
     评审已 approve、设备手测正常，未重做；之后的修复波次改用 `deepseek-v4.1-flash`。
   - **S3 剩余 minor / nit 与观察项**：见 `design/agent/review-s3-r4-20261218.md`（含 WebView 镜像不回写、遮罩触摸穿透等）。
-  - **记忆表无 `updated_at`**：冲突检测用打开详情时的正文 / 状态快照（已接受），后续 schema v3 可补。
+  - **记忆表无 `updated_at`**：2026-12-18 用户要求本轮补齐（schema v4 迁移 + 写入/状态更新刷新 + 冲突检测改用 `updated_at`；见 §12.25）。
   - **主题切换用 `recreate()`**：偏离 spec「不重启 Activity」，已保留运行时与可见状态、评审判可接受，待用户复核。
 - 浅色主题的观感还没经用户肉眼验收（对比度、灰阶层次可能要调）
 - 柱形图目前只覆盖当前查看月份；跨月浏览要用月份选择器
@@ -695,3 +695,17 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
   - 设备对照（emulator-5554，浅/深 + 0.40 WebView 6 项版截取对比）：两项等分、图标+标签纵向居中、胶囊在选中格且文字反色、点 agent 胶囊滑动且页面切换、返回键回账本；只读评审 `design/agent/review-tabbar-parity-20261218.md` **approve**（0 阻塞，3 条 minor 记录）。
 - **当前状态**：`testDebugUnitTest` 222 例 0 失败；`node --check app/assets/app.js` exit 0；签名包 `out/LilCount-0.41.0.apk`（1,377,001 字节，SHA-256 `66bfb245242673dfdd9bcdbc89b824c27492ecb9ac15f6f6871d84c2e27db1ac`；versionCode 42 / versionName 0.40.0 未改）；**未 push**。
 - **遗留**：Phase 1 的 12 条 minor（`review-agent-model-config-20261218.md §13`，最值得顺手修的是「清除 key 后输入新 key 时 editClear 未复位」）；Phase 2 的 11 条 minor（`review-ledger-parity-20261218.md §5`）；真机冒烟与真实厂商 key 验证留给用户。
+
+### 12.25 2026-12-18 追加需求：刷新修复 / 书架补齐 / 记忆 updated_at / 知识库默认混合
+
+> 执行约束延续 §12.23：最少代码、最好性能、最完整实现、控制额度与时间；每个需求各开一个 Codex 设计者派活，并行推进（pi worker 并发仍按 `AGENTS.md §4` 上限 2，分两波）。用户同时确认：`API 24–28 FTS4 ICU` 不再列为问题、不修复（见 §11）。
+
+| 编号 | 需求 | 验收标准（可判定） | 主要文件（所有权见 split） |
+|---|---|---|---|
+| R1 | Agent 页返回后自动刷新（含此前「导入书后提示不刷新」） | ① agent tab → 侧边栏设置 → 模型配置保存 → 返回 agent 页，不切 tab 即显示新配置（configured/keyInvalid/模型/hint）；② agent tab → 侧边栏书架导入书 → 返回 agent 页（或导入完成时）底部提示不再误报「还没有导入书」，库状态更新；③ 不重载会话历史、不跳滚动位置 | `ui/AgentScreen.kt`、`MainActivity.java` |
+| R2 | 书架补齐 0.40 功能 + 修已知问题 | ① 列表按最近阅读时间（`book_progress.at`）倒序，未读按原顺序排后；② `book.json.cover` 存在时显示真实封面（`books/<id>/res/cover`），缺失/解码失败回退书名首字，异步解码不卡主线程；③ 章节预览按可读文本/富文本渲染，不再显示 `<p>` 等 HTML 原文；④ 对照 0.40 `app.js` 书架/阅读行为，老版本已有功能（导入、进度、继续阅读/打开、删除等）都在，不重做视觉；⑤ 修书架已知问题含多选删书超过 3 本时确认卡队列丢失（m11） | `ui/pages/BookshelfPage.kt`、必要时 `ui/Sidebar.kt`、测试 |
+| R3 | 记忆表补 `updated_at` | ① schema v4 迁移（旧库 `ALTER TABLE memory ADD COLUMN updated_at`，新库 DDL 同步，旧行回填 `created_at`，幂等）；② insert / 编辑 / 状态切换 / 回收更新 `updated_at`；③ 记忆详情冲突检测改用 `updated_at`（打开时快照 vs 当前值），冲突提示不变；④ 旧库升级不丢数据，单测覆盖迁移与冲突 | `Schema.kt`、`Migration.kt`、`agent/MemoryStore.kt`、`ui/pages/MemoryPage.kt`、测试 |
+| R4 | 知识库：关键词 + 向量/语义混合且默认开 | ① `agent.vector` 缺省为 true（显式 false 仍尊重）；知识库页开关默认开；② 配了 embedding 端点：导入/重建默认建向量，`book search` 默认走关键词+语义混合（`--semantic` 兼容），结果可同时含两类命中；③ 未配端点或 embedding 失败：自动降级只做关键词，不报错、不把整本书标 `failed`，开关仍默认开；④ 保留用户关闭向量的能力；测试覆盖默认开、混合、降级、显式关闭 | `agent/AgentPrefs.kt`、`agent/LibraryStore.kt`、`agent/ToolRunner.kt`、`agent/CmdParser.kt`（如需）、`ui/pages/LibraryPage.kt`、测试 |
+
+- **Embedding 咨询（非本轮实现）**：DeepSeek 官方 API 目前不提供 embeddings；国内常见可用 OpenAI 兼容 `/embeddings` 的服务如硅基流动 SiliconFlow、智谱 BigModel、阿里云百炼 DashScope、火山方舟等（按厂商实际开通为准，key 由用户在知识库页自填）。端侧 embedding 当前版本未实现，属另立项：推理不常驻、可要用再加载，冷启动有体感延时。
+- **流程**：4 个需求各由一个 Codex 设计者出 spec 并派 pi worker（并发 2 波次）；worker 分支交回后统一整合到 main、跑全量单测/`node --check`、新 Codex 会话只读评审（含 §10.6 G 项），直至 approve；不 push。
