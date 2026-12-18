@@ -116,7 +116,7 @@ adb shell am start -n com.orangefish.lilcount/.MainActivity
 
 | 阶段 | 结论 | 评审文件 | 合并 / 修复 commit |
 |---|---|---|---|
-| 底部 tab 风格排版（仅 `ui/TabBar.kt`） | 待评审 → 见评审文件 | `design/agent/review-tabbar-parity-20261218.md` | 实现 `ab84d72` → 合并 `45bb5af`；协调者修复 `1883eb1`、`c90017c` |
+| 底部 tab 风格排版（仅 `ui/TabBar.kt`） | approve（0 阻塞；3 条 minor 记录，不阻塞） | `design/agent/review-tabbar-parity-20261218.md` | 实现 `ab84d72` → 合并 `45bb5af`；协调者修复 `1883eb1`、`c90017c` |
 
 - 内容：只保留「账本 / agent」两项（各 50%），视觉按 0.40（`.tabbar/.wheel/.wheel-blob/.tab`）：纸色底 `#F7F4EE/#15140F` + 顶 hairline `sep`、内容 62dp + 底部安全区、22dp 0.40 原路径图标 + 11sp/0.08em 标签、gap 3dp、底 padding 4dp、38dp 墨色胶囊（0.62 格宽、top 12dp、圆角 19dp）、200ms spring 滑动、选中反色；`choose` 触感 6 + key、`handleBack` 触感 6、`selectSilently` 静默；`TabState/TabChrome/TabBarOverlay` 与 `choose/selectSilently/handleBack` 签名语义不变。
 - 偏差（spec §3.5 已定）：不做跟手拖动 / 甩动 / Gooey 拉长形变 / 文字 90ms 颜色过渡；图标圆角用 `quadTo` 近似（误差 < 0.1 viewBox 单位）；标签文案沿用 `agent`（非 0.40 的「对话」）。
