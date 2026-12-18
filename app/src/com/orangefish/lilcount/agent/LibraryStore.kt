@@ -16,7 +16,7 @@ import org.json.JSONObject
  * - 分块输入是 `BookStore` 已产出的章文件（`books/<id>/cN.html`），**不重写解析器**；
  *   去标签函数 [plainText] 同时给 `book read` 用，保证字符偏移与索引一致（§7.1）。
  * - `book_fts` 的 tokenize 由 S1 的 `FtsTokenizer` 探测结果决定（建表在 `Migration.ensureBookFts`）。
- * - 向量：int8 量化 + 暴力点积，不引第三方库；`pref.agent.vector` 关闭 → `E_NOVEC`。
+ * - 向量：int8 量化 + 暴力点积，不引第三方库；`pref.agent.vector` 缺省开，关闭时只做关键词。
  */
 internal class LibraryStore(
     private val ctx: Context,
@@ -256,10 +256,10 @@ internal class LibraryStore(
         markState(bookId, "done", 100, null)
     }
 
-    /** 向量（spec §7.3）：`pref.agent.embedBatch`（默认 32）一批，成功即提交，失败整本 failed 并保留已写块。 */
+    /** 向量（spec §7.3）：`pref.agent.embedBatch`（默认 32）一批，成功即提交；embedder 失败即降级停止并保留已写批次。 */
     private fun buildVectors(bookId: String) {
         val db0 = ds?.withDb { it } ?: return
-        if (!prefBool(db0, "agent.vector", false)) return
+        if (!prefBool(db0, "agent.vector", true)) return
         val batchSize = prefInt(db0, "agent.embedBatch", 32).coerceIn(1, 128)
         val rows = ArrayList<Pair<Long, String>>()
         db0.rawQuery(
@@ -271,8 +271,8 @@ internal class LibraryStore(
         var i = 0
         while (i < rows.size) {
             val batch = rows.subList(i, minOf(i + batchSize, rows.size))
-            val vecs = embedder(batch.map { it.second }) ?: throw IllegalStateException("embedding 端点未配置或调用失败")
-            if (vecs.size != batch.size) throw IllegalStateException("embedding 返回条数不符")
+            val vecs = try { embedder(batch.map { it.second }) } catch (_: Exception) { null }
+            if (vecs == null || vecs.size != batch.size) return
             val written = ds.withDb { db ->
                 db.beginTransactionNonExclusive()
                 try {
@@ -356,11 +356,11 @@ internal class LibraryStore(
 
     /* ---------------- 检索 ---------------- */
 
-    /** spec §6 `book search "<词>" [--semantic]`：≤ 8 条，关键词优先占位、向量补足。 */
+    /** spec §6 `book search "<词>" [--semantic|--keyword]`：≤ 8 条，默认混合，关键词优先占位、向量补足，向量不可用降级。 */
     fun search(query: String, semantic: Boolean): String {
         val db = ds?.withDb { it } ?: return agentError("E_DENY", "数据层未就绪（local 模式或迁移未完成）")
         val q = query.trim()
-        if (q.isEmpty()) return JSONObject().put("hits", JSONArray()).put("n", 0).toString()
+        if (q.isEmpty()) return JSONObject().put("hits", JSONArray()).put("n", 0).put("vec", "off").toString()
 
         val tokenizer = FtsTokenizer.current(db)
         val match = if (tokenizer == "icu") q else FtsTokenizer.bigramQuery(q)
@@ -384,51 +384,50 @@ internal class LibraryStore(
         }
 
         var vecState = "off"
-        if (semantic) {
-            if (!prefBool(db, "agent.vector", false)) {
-                return agentError("E_NOVEC", "向量检索未开启")
-            }
-            val queryVec = embedder(listOf(q))?.firstOrNull()
-                ?: return agentError("E_NOVEC", "embedding 端点未配置")
-            val qq = Quant.q(queryVec)
-            val hasVec = db.rawQuery(
-                "SELECT 1 FROM book_vec v JOIN book_chunk c ON c.id = v.chunk_id " +
-                    "WHERE v.dim = ? " +
-                    "AND c.book_id IN (SELECT book_id FROM book_index WHERE state='done') LIMIT 1",
-                arrayOf(qq.dim.toString())
-            ).use { it.moveToFirst() }
-            vecState = if (hasVec) "on" else "off"
-            if (hasVec && hits.size < MAX_HITS) {
-                val scored = ArrayList<Triple<Long, Double, Long>>()   // chunkId, score, bookIdHash
-                db.rawQuery(
-                    "SELECT v.chunk_id, v.q, v.scale, c.book_id, c.chapter, c.text FROM book_vec v " +
-                        "JOIN book_chunk c ON c.id = v.chunk_id " +
+        if (semantic && prefBool(db, "agent.vector", true)) {
+            val queryVec = try { embedder(listOf(q))?.firstOrNull() } catch (_: Exception) { null }
+            if (queryVec != null) {
+                val qq = Quant.q(queryVec)
+                val hasVec = db.rawQuery(
+                    "SELECT 1 FROM book_vec v JOIN book_chunk c ON c.id = v.chunk_id " +
                         "WHERE v.dim = ? " +
-                        "AND c.book_id IN (SELECT book_id FROM book_index WHERE state='done')",
+                        "AND c.book_id IN (SELECT book_id FROM book_index WHERE state='done') LIMIT 1",
                     arrayOf(qq.dim.toString())
-                ).use { c ->
-                    while (c.moveToNext()) {
-                        val score = Quant.dot(qq, c.getBlob(1), c.getDouble(2))
-                        scored.add(Triple(c.getLong(0), score, c.getLong(0)))
+                ).use { it.moveToFirst() }
+                if (hasVec) {
+                    vecState = "on"
+                    if (hits.size < MAX_HITS) {
+                        val scored = ArrayList<Triple<Long, Double, Long>>()   // chunkId, score, bookIdHash
+                        db.rawQuery(
+                            "SELECT v.chunk_id, v.q, v.scale, c.book_id, c.chapter, c.text FROM book_vec v " +
+                                "JOIN book_chunk c ON c.id = v.chunk_id " +
+                                "WHERE v.dim = ? " +
+                                "AND c.book_id IN (SELECT book_id FROM book_index WHERE state='done')",
+                            arrayOf(qq.dim.toString())
+                        ).use { c ->
+                            while (c.moveToNext()) {
+                                val score = Quant.dot(qq, c.getBlob(1), c.getDouble(2))
+                                scored.add(Triple(c.getLong(0), score, c.getLong(0)))
+                            }
+                        }
+                        scored.sortByDescending { it.second }
+                        for (s in scored) {
+                            if (hits.size >= MAX_HITS) break
+                            if (hits.containsKey(s.first)) continue
+                            val row = db.rawQuery(
+                                "SELECT book_id, chapter, text FROM book_chunk WHERE id=?", arrayOf(s.first.toString())
+                            ).use { c -> if (c.moveToFirst()) Triple(c.getString(0), c.getInt(1), c.getString(2)) else null }
+                                ?: continue
+                            hits[s.first] = hitJson(row.first, row.second, s.first, snippet(row.third, terms), s.second)
+                        }
                     }
-                }
-                scored.sortByDescending { it.second }
-                for (s in scored) {
-                    if (hits.size >= MAX_HITS) break
-                    if (hits.containsKey(s.first)) continue
-                    val row = db.rawQuery(
-                        "SELECT book_id, chapter, text FROM book_chunk WHERE id=?", arrayOf(s.first.toString())
-                    ).use { c -> if (c.moveToFirst()) Triple(c.getString(0), c.getInt(1), c.getString(2)) else null }
-                        ?: continue
-                    hits[s.first] = hitJson(row.first, row.second, s.first, snippet(row.third, terms), s.second)
                 }
             }
         }
 
         val arr = JSONArray()
         for (v in hits.values) arr.put(v)
-        val out = JSONObject().put("hits", arr).put("n", arr.length())
-        if (semantic) out.put("vec", vecState)
+        val out = JSONObject().put("hits", arr).put("n", arr.length()).put("vec", vecState)
         val indexing = countIndexing(db)
         if (indexing > 0) out.put("indexing", indexing)
         return out.toString()

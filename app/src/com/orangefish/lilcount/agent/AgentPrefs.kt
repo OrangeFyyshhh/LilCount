@@ -280,7 +280,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
 
     fun ctxWindow(): Int = activeProfile().ctxWindow
 
-    fun vector(): Boolean = bool("agent.vector", false)
+    fun vector(): Boolean = bool("agent.vector", true)
 
     fun proactive(): Boolean = bool("agent.proactive", true)
 
@@ -450,7 +450,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
             .put("agent.ctxWindow", updated.ctxWindow)
         if (o.has("timeoutMs")) p.put("agent.timeoutMs", o.optInt("timeoutMs", TIMEOUT_DEF).coerceIn(TIMEOUT_MIN, TIMEOUT_MAX))
         if (o.has("maxTokens")) p.put("agent.maxTokens", o.optInt("maxTokens", 2048).coerceIn(64, 32_000))
-        if (o.has("vector")) p.put("agent.vector", o.optBoolean("vector", false))
+        if (o.has("vector")) p.put("agent.vector", o.optBoolean("vector", true))
         if (o.has("proactive")) p.put("agent.proactive", o.optBoolean("proactive", true))
         if (o.has("consent")) p.put("agent.consent", o.optBoolean("consent", false))
         if (o.has("allowLan")) p.put("agent.allowLan", o.optBoolean("allowLan", false))

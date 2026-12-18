@@ -9,14 +9,14 @@ internal object CmdParser {
     const val MAX_LEN = 4096
 
     /** 可用子命令一行（`E_SYNTAX` 的 hint）。 */
-    const val USAGE = "sql \"<SELECT …>\" | ledger propose \"<JSON>\" | book search \"<词>\" [--semantic] | " +
+    const val USAGE = "sql \"<SELECT …>\" | ledger propose \"<JSON>\" | book search \"<词>\" [--semantic|--keyword] | " +
         "book read <书id> <章> <起-止> | http get <url> | memory recall <id> | memory propose \"<内容>\" | " +
         "proposal show | proposal propose \"<JSON>\""
 
     sealed interface Cmd {
         data class Sql(val query: String) : Cmd
         data class LedgerPropose(val json: String) : Cmd
-        data class BookSearch(val query: String, val semantic: Boolean) : Cmd
+        data class BookSearch(val query: String, val semantic: Boolean, val keywordOnly: Boolean = false) : Cmd
         data class BookRead(val bookId: String, val chapter: Int, val start: Int, val end: Int) : Cmd
         data class HttpGet(val url: String) : Cmd
         data class MemoryRecall(val id: String) : Cmd
@@ -76,9 +76,10 @@ internal object CmdParser {
                     "search" -> {
                         val args = rest.drop(1)
                         val semantic = args.any { it == "--semantic" }
+                        val keywordOnly = args.any { it == "--keyword" }
                         val q = args.filter { !it.startsWith("--") }.joinToString(" ")
-                        if (q.isBlank()) throw Syntax("book search 缺关键词", "book search \"<词>\" [--semantic]")
-                        Cmd.BookSearch(q, semantic)
+                        if (q.isBlank()) throw Syntax("book search 缺关键词", "book search \"<词>\" [--semantic|--keyword]")
+                        Cmd.BookSearch(q, semantic, keywordOnly)
                     }
                     "read" -> {
                         val a = rest.drop(1)
