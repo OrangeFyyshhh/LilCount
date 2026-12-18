@@ -33,13 +33,19 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
             return
         }
         val prefs = snap.optJSONObject("prefs") ?: JSONObject()
-        val vectorOn = boolPref(prefs, "agent.vector", false)
+        val vectorOn = boolPref(prefs, "agent.vector", true)
         val embedUrl = strPref(prefs, "agent.embedUrl", "")
         val embedModel = strPref(prefs, "agent.embedModel", "")
+        val endpointReady = embedUrl.isNotBlank() && embedModel.isNotBlank()
+        val vecActive = vectorOn && endpointReady
         val chunkBytes = longSql("SELECT COALESCE(SUM(LENGTH(text)),0) FROM book_chunk") ?: 0L
         val vecBytes = longSql("SELECT COALESCE(SUM(LENGTH(q)),0) FROM book_vec") ?: 0L
         val chunks = longSql("SELECT COUNT(*) FROM book_chunk") ?: 0L
         val vecs = longSql("SELECT COUNT(*) FROM book_vec") ?: 0L
+        val needRebuild = longSql(
+            "SELECT COUNT(*) FROM book_index WHERE state='done' AND NOT EXISTS (" +
+                "SELECT 1 FROM book_vec v JOIN book_chunk c ON c.id=v.chunk_id WHERE c.book_id=book_index.book_id)"
+        ) ?: 0L
         val usedBytes = chunkBytes + vecBytes
         val indexRows = query("SELECT book_id, state, pct, err, updated_at FROM book_index ORDER BY updated_at DESC")
         if (indexRows == null) {
@@ -74,21 +80,30 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
             addView(tv(
                 when {
                     ratio >= 1f -> "索引已满，关掉向量或删几本书"
+                    vectorOn && !endpointReady -> "向量已开，未配 embedding 端点，当前仅关键词检索"
                     vectorOn -> "向量检索已开，导入后自动建索引"
                     else -> "当前只用关键词检索"
                 }, T.font.caption, if (ratio >= 1f) T.color.danger else T.color.ink3
             ), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = c.dp(T.space.xs) })
+            if (vecActive && needRebuild > 0) {
+                addView(tv("配置端点后，已有书点「重建索引」生成向量", T.font.caption, T.color.ink3),
+                    LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                        .apply { topMargin = c.dp(T.space.xs) })
+            }
         }
         addCard {
-            addView(toggleRow("向量检索", if (vectorOn) "用 embedding 找相似内容" else "关闭时只用关键词", vectorOn) { on ->
-                if (on && (embedUrl.isBlank() || embedModel.isBlank())) {
-                    toast("先配端点")
-                    load()
-                    return@toggleRow
-                }
+            addView(toggleRow("向量检索", when {
+                !vectorOn -> "关闭时只用关键词"
+                !endpointReady -> "未配端点，当前仅关键词"
+                else -> "用 embedding 找相似内容"
+            }, vectorOn) { on ->
                 if (writePrefs(JSONObject().put("agent.vector", on))) {
-                    if (!on) toast("需要重建向量")
+                    toast(when {
+                        !on -> "已关闭，仅关键词"
+                        !endpointReady -> "已开启；未配端点时仅关键词"
+                        else -> "已开启"
+                    })
                     load()
                 } else {
                     toast("设置写不进去")
@@ -123,6 +138,7 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
             val updated = rows.firstOrNull()?.getOrNull(4)?.toLongOrNull() ?: 0L
             val blocks = longSql("SELECT COUNT(*) FROM book_chunk WHERE book_id='${id.replace("'", "''")}'") ?: 0L
             val bytes = longSql("SELECT COALESCE(SUM(LENGTH(text)),0) FROM book_chunk WHERE book_id='${id.replace("'", "''")}'") ?: 0L
+            val vecCount = longSql("SELECT COUNT(*) FROM book_vec WHERE chunk_id IN (SELECT id FROM book_chunk WHERE book_id='${id.replace("'", "''")}')") ?: 0L
             addCard {
                 val head = LinearLayout(c).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -131,19 +147,21 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
                 head.addView(tv(known[id] ?: id, T.font.body, T.color.ink),
                     LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 val capsule = when {
-                    !vectorOn -> "仅关键词"
-                    state == "done" -> "已就绪"
                     state == "failed" -> "失败"
                     state == "running" -> "建索引 $pct%"
-                    else -> "排队中"
+                    state != "done" -> "排队中"
+                    !vecActive -> "仅关键词"
+                    blocks > 0 && vecCount >= blocks -> "已就绪"
+                    vecCount > 0 -> "部分向量"
+                    else -> "仅关键词"
                 }
-                head.addView(chip(capsule, when {
-                    state == "failed" -> T.color.surface3
-                    state == "done" && vectorOn -> T.color.accent
+                head.addView(chip(capsule, when (capsule) {
+                    "已就绪" -> T.color.accent
+                    "失败" -> T.color.surface3
                     else -> T.color.surface2
-                }, when {
-                    state == "failed" -> T.color.danger
-                    state == "done" && vectorOn -> T.color.onAccent
+                }, when (capsule) {
+                    "已就绪" -> T.color.onAccent
+                    "失败" -> T.color.danger
                     else -> T.color.ink2
                 }))
                 addView(head)
@@ -214,7 +232,7 @@ class LibraryPage(context: Context, deps: SidebarDeps) : SidebarPage(context, de
             val nextUrl = urlInput.text.toString().trim()
             val nextModel = modelInput.text.toString().trim()
             if (writePrefs(JSONObject().put("agent.embedUrl", nextUrl).put("agent.embedModel", nextModel))) {
-                toast("已保存")
+                toast(if (nextUrl != url || nextModel != model) "已保存，已有书需重建索引" else "已保存")
                 embedTestGen++
                 sheet?.dismiss()
             } else {

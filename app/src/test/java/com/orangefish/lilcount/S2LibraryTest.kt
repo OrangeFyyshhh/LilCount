@@ -105,13 +105,16 @@ class S2LibraryTest : S2ServicesTestBase() {
         assertEquals("0 命中不是错误", 0, JSONObject(svc.bookSearch("量子力学", false)).getInt("n"))
     }
 
-    /* 第 5 条续：--semantic 在向量关闭时 E_NOVEC */
+    /* 第 5 条续：--semantic 在向量显式关闭时降级为关键词、vec:"off" */
     @Test
     fun semanticWithoutVectorIsNoVec() {
         writeBook(listOf("<p>基金持仓成本。</p>"))
+        putPref("agent.vector", "false")
         svc.enqueueBookIndex(BOOK_ID)
         assertEquals("done", waitIndexed())
-        assertError("ERROR E_NOVEC", svc.bookSearch("持仓", true))
+        val o = JSONObject(svc.bookSearch("持仓", true))
+        assertEquals("向量显式关闭时 vec 必须为 off", "off", o.getString("vec"))
+        assertTrue("降级后关键词命中仍在", o.getJSONArray("hits").length() >= 1)
     }
 
     /* 第 23 条：向量开启 → vec:"on"、按 chunk_id 去重、关键词优先占位 */
@@ -173,6 +176,7 @@ class S2LibraryTest : S2ServicesTestBase() {
         writeBook(listOf("<p>基金持仓成本。</p>"))
         svc.enqueueBookIndex(BOOK_ID)
         assertEquals("done", waitIndexed())
+        rawDb().use { db -> db.execSQL("DELETE FROM book_vec") }
         putPref("agent.vector", "true")
         assertEquals("前置：book_vec 必须为空", 0, count("book_vec"))
         val o = JSONObject(svc.bookSearch("持仓", true))
