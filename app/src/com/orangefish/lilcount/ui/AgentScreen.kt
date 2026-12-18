@@ -1,5 +1,6 @@
 package com.orangefish.lilcount.ui
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,7 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -111,6 +113,33 @@ class AgentScreen @JvmOverloads constructor(
             if (!state.historyLoaded()) loadHistory(1, older = false)
             if (state.streaming != null) ensureTicker()
         }
+    }
+    /** 点输入区/可点击控件以外的空白区域时收起键盘；点输入框、发送、建议 chip 等不收。 */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::input.isInitialized && input.hasFocus()) {
+            val x = ev.rawX.toInt()
+            val y = ev.rawY.toInt()
+            val cr = Rect()
+            val inComposer = ::composer.isInitialized && composer.getGlobalVisibleRect(cr) && cr.contains(x, y)
+            if (!inComposer && !tapHitsClickable(this, x, y)) {
+                input.clearFocus()
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(input.windowToken, 0)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+    private fun tapHitsClickable(v: View, x: Int, y: Int): Boolean {
+        if (v.visibility != View.VISIBLE) return false
+        val r = Rect()
+        if (!v.getGlobalVisibleRect(r) || !r.contains(x, y)) return false
+        if (v is ViewGroup) {
+            for (i in v.childCount - 1 downTo 0) {
+                if (tapHitsClickable(v.getChildAt(i), x, y)) return true
+            }
+            if (v is AbsListView || v is ScrollView) return false
+        }
+        return v.isClickable
     }
     /**
      * C2：主题重建前保留可见状态（消息 / 流式 / 仪表 / 降级 / 错误），新页构造时接回。
