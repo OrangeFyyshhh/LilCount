@@ -35,9 +35,112 @@ data class AgentMessage(
     var unsaved: Boolean = false,
     var copyable: Boolean = false,
     val sources: List<AgentSource> = emptyList(),
-    val ts: Long = 0L
+    val ts: Long = 0L,
+    var runMs: Long = -1L
 ) {
     val isTool: Boolean get() = role == AgentRole.TOOL_CALL || role == AgentRole.TOOL_RESULT
+    val isError: Boolean get() = role == AgentRole.TOOL_RESULT && toolResult.startsWith("ERROR")
+}
+enum class ThoughtStepKind { CALL, RESULT, ERROR, THINK }
+enum class ThoughtStepStatus { RUNNING, DONE, ERROR }
+data class ThoughtStep(
+    val key: Long, val kind: ThoughtStepKind, val text: String,
+    val sub: String = "", val status: ThoughtStepStatus = ThoughtStepStatus.DONE, val detail: String = ""
+)
+data class ThoughtLineData(val steps: List<ThoughtStep>, val running: Boolean, val elapsedMs: Long) {
+    val canExpand: Boolean get() = steps.isNotEmpty()
+}
+sealed class AgentRow {
+    abstract val key: Long
+    data class Run(val anchor: AgentMessage, val items: List<AgentMessage>) : AgentRow() {
+        override val key: Long get() = anchor.id
+    }
+    data class System(val msg: AgentMessage) : AgentRow() {
+        override val key: Long get() = msg.id
+    }
+}
+fun thoughtTime(ms: Long): String {
+    val t = ((if (ms < 0) 0 else ms) + 50) / 100
+    return if (t < 600) "${t / 10}.${t % 10}s" else "${t / 600}分 ${(t % 600) / 10}.${t % 10}秒"
+}
+private fun firstLineOf(s: String): String {
+    val i = s.indexOf('\n')
+    val line = if (i < 0) s else s.substring(0, i)
+    return if (line.length > 120) line.substring(0, 120) else line
+}
+private fun errorCodeOf(s: String): String {
+    val rest = s.removePrefix("ERROR").trimStart()
+    val end = rest.indexOfFirst { it == ':' || it.isWhitespace() }
+    return (if (end < 0) rest else rest.substring(0, end)).ifEmpty { "工具" }
+}
+fun thoughtSteps(items: List<AgentMessage>, running: Boolean): List<ThoughtStep> {
+    val out = ArrayList<ThoughtStep>()
+    val consumed = HashSet<Int>()
+    for ((i, m) in items.withIndex()) {
+        when (m.role) {
+            AgentRole.TOOL_CALL -> {
+                var paired = false
+                for (j in i + 1 until items.size) {
+                    val r = items[j]
+                    if (r.role == AgentRole.TOOL_RESULT && !consumed.contains(j) &&
+                        (m.toolName.isEmpty() || r.toolName.isEmpty() || r.toolName == m.toolName)
+                    ) {
+                        consumed.add(j)
+                        paired = true
+                        break
+                    }
+                }
+                val name = m.toolName.ifEmpty { "run" }
+                val sub = name + if (m.toolArgs.isNotEmpty()) " · " + firstLineOf(m.toolArgs) else ""
+                val status = if (paired) ThoughtStepStatus.DONE else ThoughtStepStatus.RUNNING
+                out.add(ThoughtStep(m.id, ThoughtStepKind.CALL, "调用工具", sub, status, ""))
+            }
+            AgentRole.TOOL_RESULT -> if (m.isError) {
+                out.add(ThoughtStep(m.id, ThoughtStepKind.ERROR, "出错", errorCodeOf(m.toolResult), ThoughtStepStatus.ERROR, m.toolResult))
+            } else {
+                val text = "返回" + if (m.toolRows >= 0) " ${m.toolRows} 条" else ""
+                val sub = when {
+                    m.toolMs >= 0 -> thoughtTime(m.toolMs)
+                    m.cancelledAfter -> "已取消"
+                    else -> ""
+                }
+                out.add(ThoughtStep(m.id, ThoughtStepKind.RESULT, text, sub, ThoughtStepStatus.DONE, m.toolResult))
+            }
+            else -> {}
+        }
+    }
+    if (running) out.add(ThoughtStep(0L, ThoughtStepKind.THINK, "生成回答", status = ThoughtStepStatus.RUNNING))
+    return out
+}
+fun finalAnswerOf(items: List<AgentMessage>): AgentMessage? {
+    val lastTool = items.indexOfLast { it.role == AgentRole.TOOL_CALL || it.role == AgentRole.TOOL_RESULT }
+    if (lastTool < 0) return items.lastOrNull { it.role == AgentRole.ASSISTANT }
+    for (i in items.indices.reversed()) {
+        if (i > lastTool && items[i].role == AgentRole.ASSISTANT) return items[i]
+    }
+    return null
+}
+fun agentRows(messages: List<AgentMessage>): List<AgentRow> {
+    val out = ArrayList<AgentRow>()
+    var anchor: AgentMessage? = null
+    var items = ArrayList<AgentMessage>()
+    fun flush() {
+        val a = anchor ?: return
+        out.add(AgentRow.Run(a, items))
+        anchor = null
+        items = ArrayList()
+    }
+    for (m in messages) {
+        if (m.role == AgentRole.USER) {
+            flush(); anchor = m
+        } else if (anchor != null) {
+            items.add(m)
+        } else if (m.role == AgentRole.SYSTEM) {
+            out.add(AgentRow.System(m))
+        }
+    }
+    flush()
+    return out
 }
 data class StreamingState(
     val runId: String,
@@ -102,6 +205,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         private set
     var model: String = ""
         private set
+    var rowsGen: Int = 0
     var sessionModel: String = ""
     var sessionEffort: String = ""
     @set:JvmName("setQueueItems")
@@ -206,6 +310,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         } else {
             messages.addAll(fresh)
         }
+        rowsGen++
         historyLoaded = true
         historyEmpty = messages.isEmpty()
         return fresh.size
@@ -227,6 +332,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         stopRequested = false
         lastUserInput = text
         messages.add(AgentMessage(nextId(), AgentRole.USER, text, ts = clock()))
+        rowsGen++
         streaming = StreamingState(runId, clock())
         return null
     }
@@ -263,11 +369,15 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
                         cancelledAfter = stopRequested, ts = clock()
                     )
                 )
+                rowsGen++
             }
             "usage" -> {
                 flushPendingToLive()
                 val note = o.optString("note", "")
-                if (note.isNotEmpty()) messages.add(AgentMessage(nextId(), AgentRole.SYSTEM, note, ts = clock()))
+                if (note.isNotEmpty()) {
+                    messages.add(AgentMessage(nextId(), AgentRole.SYSTEM, note, ts = clock()))
+                    rowsGen++
+                }
             }
         }
     }
@@ -284,6 +394,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         if (live == null) {
             live = AgentMessage(nextId(), AgentRole.ASSISTANT, "", streaming = true, ts = clock())
             messages.add(live)
+            rowsGen++
         }
         live.text += text
         cur.chars += text.length
@@ -308,6 +419,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         val tools = ArrayList<String>()
         o.optJSONArray("tools")?.let { a -> for (i in 0 until a.length()) tools.add(a.optString(i, "")) }
         val elapsed = if (cur != null) maxOf(0L, clock() - cur.startedAt) else 0L
+        if (cur != null) messages.lastOrNull { it.role == AgentRole.USER }?.runMs = elapsed
         if (usage != null && stop != "degraded" && stop != "timeout") {
             meter = MeterState(
                 ctx = usage.optInt("ctx", 0),
@@ -350,6 +462,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         runId = null
         streaming = null
         stopRequested = false
+        rowsGen++
     }
     private fun degradeFor(stop: String, err: String?): DegradedState {
         val e = err.orEmpty()
@@ -460,6 +573,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
     fun newConversation(): Boolean {
         if (busy) return false
         messages.clear()
+        rowsGen++
         meter = null
         degraded = null
         error = null
@@ -472,6 +586,7 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
     /** 清空所有数据（C1）：把内存里的会话 / 仪表 / 降级 / 错误 / 流式 / 待确认队列一起归零。 */
     fun resetAll() {
         messages.clear()
+        rowsGen++
         streaming = null
         busy = false
         runId = null
@@ -498,15 +613,34 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
     fun addSystem(text: String) {
         if (text.isBlank()) return
         messages.add(AgentMessage(nextId(), AgentRole.SYSTEM, text, ts = clock()))
+        rowsGen++
     }
+    /* ---------------- ThoughtLine ---------------- */
+    fun rows(): List<AgentRow> = agentRows(messages)
+    fun thoughtLineFor(row: AgentRow.Run): ThoughtLineData {
+        val s = streaming
+        val running = s != null && row.anchor.id == lastUserAnchorId()
+        val elapsedMs = if (s != null && running) maxOf(0L, now() - s.startedAt) else row.anchor.runMs
+        return ThoughtLineData(thoughtSteps(row.items, running), running, elapsedMs)
+    }
+    private fun lastUserAnchorId(): Long = messages.lastOrNull { it.role == AgentRole.USER }?.id ?: -1L
     /* ---------------- 解析小工具 ---------------- */
     private fun parse(json: String?): JSONObject? = try {
         if (json.isNullOrBlank()) null else JSONObject(json)
     } catch (_: Exception) {
         null
     }
-    /** 工具结果首行里带回的行数（没有就 -1）。 */
+    /** 工具结果首行里带回的行数（没有就 -1）：先看 JSON 字段，再回退正则。 */
     private fun parseRows(firstLine: String): Int {
+        try {
+            val o = JSONObject(firstLine)
+            if (o.has("rows_returned") && !o.isNull("rows_returned")) {
+                return o.optInt("rows_returned", -1)
+            }
+            if (o.has("n") && !o.isNull("n")) return o.optInt("n", -1)
+            o.optJSONArray("hits")?.let { return it.length() }
+        } catch (_: Exception) {
+        }
         val m = Regex("(\\d+)\\s*行").find(firstLine) ?: return -1
         return m.groupValues[1].toIntOrNull() ?: -1
     }

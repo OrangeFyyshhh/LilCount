@@ -92,6 +92,11 @@ class AgentScreen @JvmOverloads constructor(
     private var alive = true
     private var tickerScheduled = false
     private val expandedMessages = HashSet<Long>()
+    private val expandedRuns = HashSet<Long>()
+    private val collapsedRuns = HashSet<Long>()
+    private val expandedSteps = HashSet<Long>()
+    private var rows: List<AgentRow> = emptyList()
+    private var builtGen = -1
     private val historyPageSize = T.size.historyPage
     private val ticker = object : Runnable {
         override fun run() {
@@ -99,11 +104,12 @@ class AgentScreen @JvmOverloads constructor(
             val before = state.messages.size
             val changed = state.flushPendingToLive()
             if (state.messages.size != before) {
-                adapter.notifyDataSetChanged()
+                refreshRows()
                 if (followBottom) scrollToBottom()
             } else if (changed) {
                 updateLiveBubble()
             }
+            refreshThoughtElapsed()
             renderMeter()
             if (state.streaming != null) ensureTicker()
         }
@@ -178,6 +184,9 @@ class AgentScreen @JvmOverloads constructor(
         meterSheet = null
         state.resetAll()
         expandedMessages.clear()
+        expandedRuns.clear()
+        collapsedRuns.clear()
+        expandedSteps.clear()
         followBottom = true
         historyPage = 1
         input.setText("")
@@ -732,7 +741,7 @@ class AgentScreen @JvmOverloads constructor(
     }
     private fun renderAll() {
         renderStatus()
-        adapter.notifyDataSetChanged()
+        refreshRows()
     }
     private fun renderTop() {
         val color = when {
@@ -1074,8 +1083,10 @@ class AgentScreen @JvmOverloads constructor(
         prefs.newSession()
         state.applySession(prefs.session(), prefs.effectiveModel(), prefs.effectiveEffort())
         if (!state.newConversation()) return
+        expandedRuns.clear()
+        collapsedRuns.clear()
+        expandedSteps.clear()
         followBottom = true
-        adapter.notifyDataSetChanged()
         renderAll()
         clearComposer()
         scrollToBottom()
@@ -1086,32 +1097,43 @@ class AgentScreen @JvmOverloads constructor(
         listView.post { listView.setSelection(adapter.count - 1) }
     }
     private fun onStructureChanged() {
-        adapter.notifyDataSetChanged()
+        refreshRows()
         renderEmpty()
         if (followBottom) scrollToBottom()
     }
-    /** 只把增量追加到当前气泡尾部，不每帧全文重排（core §2.4）。 */
+    private fun ensureRows() {
+        if (state.rowsGen != builtGen) { rows = state.rows(); builtGen = state.rowsGen }
+    }
+    private fun refreshRows() { ensureRows(); adapter.notifyDataSetChanged() }
+    private fun refreshThoughtElapsed() {
+        val s = state.streaming ?: return
+        val idx = rows.indexOfLast { it is AgentRow.Run }
+        if (idx < 0) return
+        val child = listView.getChildAt(idx - listView.firstVisiblePosition) ?: return
+        val tl = child.findViewWithTag<ThoughtLineView>(TAG_THOUGHT) ?: return
+        tl.setElapsed(max(0L, state.now() - s.startedAt))
+    }
+    /** 只把增量追加到当前 live 正文尾部，不每帧全文重排（core §2.4）。 */
     private fun updateLiveBubble() {
-        val pos = state.messages.indexOfLast { it.role == AgentRole.ASSISTANT && it.streaming }
-        if (pos < 0) return
-        val child = listView.getChildAt(pos - listView.firstVisiblePosition) ?: return
-        val body = (child as? LinearLayout)?.getChildAt(0) as? TextView ?: return
-        val msg = state.messages[pos]
-        val old = (body.tag as? Int) ?: 0
-        if (msg.text.length > old) {
-            body.append(msg.text.substring(old))
-            body.tag = msg.text.length
-        }
+        val msg = state.messages.lastOrNull { it.role == AgentRole.ASSISTANT && it.streaming } ?: return
+        ensureRows()
+        val idx = rows.indexOfLast { it is AgentRow.Run }
+        if (idx < 0) return
+        val child = listView.getChildAt(idx - listView.firstVisiblePosition) ?: return
+        val body = child.findViewWithTag<TextView>(TAG_LIVE) ?: return
+        val old = body.length()
+        if (msg.text.length > old) body.append(msg.text.substring(old))
         if (followBottom) scrollToBottom()
     }
     private inner class MsgAdapter : BaseAdapter() {
-        override fun getCount(): Int = state.messages.size
-        override fun getItem(position: Int): Any = state.messages[position]
-        override fun getItemId(position: Int): Long = state.messages[position].id
+        override fun getCount(): Int { ensureRows(); return rows.size }
+        override fun getItem(position: Int): Any { ensureRows(); return rows[position] }
+        override fun getItemId(position: Int): Long { ensureRows(); return rows[position].key }
         override fun hasStableIds(): Boolean = true
-        override fun getViewTypeCount(): Int = AgentRole.values().size
-        override fun getItemViewType(position: Int): Int = state.messages[position].role.ordinal
+        override fun getViewTypeCount(): Int = 2
+        override fun getItemViewType(position: Int): Int { ensureRows(); return if (rows[position] is AgentRow.System) 1 else 0 }
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            ensureRows()
             val root = (convertView as? LinearLayout) ?: LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = AbsListView.LayoutParams(
@@ -1123,267 +1145,184 @@ class AgentScreen @JvmOverloads constructor(
             root.gravity = Gravity.START
             val p = c.dp(T.space.s)
             root.setPadding(0, p, 0, p)
-            bind(root, state.messages[position])
+            bind(root, rows[position])
             return root
         }
     }
-    private fun bind(root: LinearLayout, m: AgentMessage) {
-        when (m.role) {
-            AgentRole.USER -> {
-                root.gravity = Gravity.END
-                root.addView(
-                    TextView(c).apply {
-                        applyFont(T.font.body, T.color.ink)
-                        text = m.text
-                        setBackground(
-                            rounded(c.color(T.color.surface2), c.dp(T.radius.card).toFloat())
-                        )
-                        val p = c.dp(T.space.m)
-                        setPadding(p, c.dp(T.space.s), p, c.dp(T.space.s))
-                        maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
-                        setTextIsSelectable(true)
-                    },
-                    LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                )
-            }
-            AgentRole.ASSISTANT -> {
-                root.gravity = Gravity.START
-                if (m.text.isEmpty() && m.streaming) {
-                    root.addView(thinkingView())
-                } else {
-                    val lineCount = m.text.count { it == '\n' } + 1
-                    val expanded = expandedMessages.contains(m.id)
-                    val collapse = !m.streaming && !expanded &&
-                        (lineCount > T.size.msgCollapsedMax || m.text.length > T.size.msgMax)
-                    val body = TextView(c).apply {
-                        applyFont(T.font.body, T.color.ink)
-                        setLineSpacing(0f, 1.35f)
-                        tag = m.text.length
-                        setTextIsSelectable(true)
-                        if (m.streaming) text = m.text else setText(MarkdownMini.render(m.text))
-                        if (collapse) {
-                            maxLines = T.size.msgCollapsedMax
-                            ellipsize = TextUtils.TruncateAt.END
-                        }
-                    }
-                    root.addView(body, LinearLayout.LayoutParams(
-                        LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
-                    ))
-                    if (!m.streaming && (collapse || expanded) &&
-                        (lineCount > T.size.msgCollapsedMax || m.text.length > T.size.msgMax)
-                    ) {
-                        val approx = if (m.text.length >= 1000)
-                            String.format(java.util.Locale.US, "%.1fk", m.text.length / 1000.0)
-                        else m.text.length.toString()
-                        root.addView(
-                            TextView(c).apply {
-                                applyFont(T.font.micro, T.color.accent)
-                                text = if (collapse) "展开全文（约 $approx 字）" else "收起"
-                                contentDescription = text
-                                setPadding(0, c.dp(T.space.xs), 0, 0)
-                                isClickable = true
-                                setOnClickListener {
-                                    if (collapse) expandedMessages.add(m.id) else expandedMessages.remove(m.id)
-                                    adapter.notifyDataSetChanged()
-                                }
-                            }
-                        )
-                    }
-                }
-                if (m.stopped) {
-                    val row = LinearLayout(c).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                    }
-                    row.addView(
-                        TextView(c).apply {
-                            applyFont(T.font.micro, T.color.ink3)
-                            text = "已停止"
-                        }
-                    )
-                    row.addView(
-                        TextView(c).apply {
-                            applyFont(T.font.micro, T.color.accent)
-                            text = "继续"
-                            contentDescription = "继续生成"
-                            setPadding(c.dp(T.space.m), c.dp(T.space.xs), c.dp(T.space.xs), c.dp(T.space.xs))
-                            isClickable = true
-                            setOnClickListener {
-                                input.setText("继续上面的回答")
-                                input.setSelection(input.text.length)
-                                followBottom = true
-                                sendCurrent()
-                            }
-                        }
-                    )
-                    root.addView(row)
-                }
-                if (m.unfinished) {
-                    root.addView(
-                        TextView(c).apply {
-                            applyFont(T.font.micro, T.color.warn)
-                            text = "未完成"
-                        }
-                    )
-                }
-                if (m.unsaved) {
-                    root.addView(
-                        TextView(c).apply {
-                            applyFont(T.font.micro, T.color.danger)
-                            text = "未保存 · 重试"
-                        }
-                    )
-                }
-            }
-            AgentRole.TOOL_CALL -> {
-                root.gravity = Gravity.START
-                root.addView(
-                    TextView(c).apply {
-                        applyFont(T.font.micro, T.color.ink2)
-                        text = "运行 " + (m.toolName.ifEmpty { "run" }) +
-                            (if (m.toolArgs.isNotBlank()) " · " + firstLine(m.toolArgs) else "")
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setBackground(
-                            rounded(c.color(T.color.surface3), c.dp(T.radius.chip).toFloat())
-                        )
-                        val p = c.dp(T.space.s)
-                        setPadding(p, c.dp(T.space.xs), p, c.dp(T.space.xs))
-                    },
-                    LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                )
-            }
-            AgentRole.TOOL_RESULT -> {
-                root.gravity = Gravity.START
-                root.addView(toolResultView(m), LinearLayout.LayoutParams(
-                    LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
-                ))
-            }
-            AgentRole.SYSTEM -> {
+    private fun bind(root: LinearLayout, row: AgentRow) {
+        when (row) {
+            is AgentRow.System -> {
                 root.gravity = Gravity.CENTER_HORIZONTAL
-                val row = LinearLayout(c).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                row.addView(
-                    TextView(c).apply {
-                        applyFont(T.font.micro, if (m.copyable) T.color.danger else T.color.ink3)
-                        text = m.text
-                        setLineSpacing(0f, 1.3f)
-                    },
-                    LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-                )
-                if (m.copyable) {
-                    row.addView(
-                        TextView(c).apply {
-                            applyFont(T.font.micro, T.color.accent)
-                            text = "复制"
-                            contentDescription = "复制错误信息"
-                            setPadding(c.dp(T.space.m), 0, 0, 0)
-                            isClickable = true
-                            setOnClickListener {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("error", m.text))
-                                toast("已复制")
-                            }
-                        }
-                    )
-                }
-                row.setPadding(c.dp(T.space.l), c.dp(T.space.xs), c.dp(T.space.l), c.dp(T.space.xs))
-                root.addView(row, LinearLayout.LayoutParams(
-                    LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
-                ))
+                addSystemRow(root, row.msg)
             }
+            is AgentRow.Run -> bindRun(root, row)
         }
     }
-    private fun thinkingView(): View {
+    private fun bindRun(root: LinearLayout, row: AgentRow.Run) {
+        root.gravity = Gravity.START
+        val anchor = row.anchor
+        root.addView(
+            TextView(c).apply {
+                applyFont(T.font.body, T.color.ink)
+                text = anchor.text
+                setBackground(rounded(c.color(T.color.surface2), c.dp(T.radius.card).toFloat()))
+                val p = c.dp(T.space.m)
+                setPadding(p, c.dp(T.space.s), p, c.dp(T.space.s))
+                maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+                setTextIsSelectable(true)
+            },
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.END
+            }
+        )
+        val line = state.thoughtLineFor(row)
+        val running = line.running
+        if (!running) collapsedRuns.remove(anchor.id)
+        val expanded = if (running) !collapsedRuns.contains(anchor.id) else expandedRuns.contains(anchor.id)
+        val tl = ThoughtLineView(c).apply { tag = TAG_THOUGHT }
+        tl.bind(
+            line, expanded, expandedSteps,
+            onToggle = {
+                if (running) {
+                    if (!collapsedRuns.remove(anchor.id)) collapsedRuns.add(anchor.id)
+                } else {
+                    if (!expandedRuns.remove(anchor.id)) expandedRuns.add(anchor.id)
+                }
+                refreshRows()
+            },
+            onStepToggle = { key ->
+                if (!expandedSteps.remove(key)) expandedSteps.add(key)
+                refreshRows()
+            }
+        )
+        root.addView(tl, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        finalAnswerOf(row.items)?.let { addAssistant(root, it) }
+        for (m in row.items) {
+            if (m.role == AgentRole.SYSTEM) addSystemRow(root, m)
+        }
+    }
+    private fun addAssistant(root: LinearLayout, m: AgentMessage) {
+        root.gravity = Gravity.START
+        val lineCount = m.text.count { it == '\n' } + 1
+        val expanded = expandedMessages.contains(m.id)
+        val collapse = !m.streaming && !expanded &&
+            (lineCount > T.size.msgCollapsedMax || m.text.length > T.size.msgMax)
+        val body = TextView(c).apply {
+            applyFont(T.font.body, T.color.ink)
+            setLineSpacing(0f, 1.35f)
+            if (m.streaming) {
+                text = m.text
+                tag = TAG_LIVE
+            } else {
+                setText(MarkdownMini.render(m.text))
+            }
+            setTextIsSelectable(true)
+            if (collapse) {
+                maxLines = T.size.msgCollapsedMax
+                ellipsize = TextUtils.TruncateAt.END
+            }
+        }
+        root.addView(body, LinearLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
+        ))
+        if (!m.streaming && (collapse || expanded) &&
+            (lineCount > T.size.msgCollapsedMax || m.text.length > T.size.msgMax)
+        ) {
+            val approx = if (m.text.length >= 1000)
+                String.format(java.util.Locale.US, "%.1fk", m.text.length / 1000.0)
+            else m.text.length.toString()
+            root.addView(
+                TextView(c).apply {
+                    applyFont(T.font.micro, T.color.accent)
+                    text = if (collapse) "展开全文（约 $approx 字）" else "收起"
+                    contentDescription = text
+                    setPadding(0, c.dp(T.space.xs), 0, 0)
+                    isClickable = true
+                    setOnClickListener {
+                        if (collapse) expandedMessages.add(m.id) else expandedMessages.remove(m.id)
+                        adapter.notifyDataSetChanged()
+                    }
+                }
+            )
+        }
+        if (m.stopped) {
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(
+                TextView(c).apply {
+                    applyFont(T.font.micro, T.color.ink3)
+                    text = "已停止"
+                }
+            )
+            row.addView(
+                TextView(c).apply {
+                    applyFont(T.font.micro, T.color.accent)
+                    text = "继续"
+                    contentDescription = "继续生成"
+                    setPadding(c.dp(T.space.m), c.dp(T.space.xs), c.dp(T.space.xs), c.dp(T.space.xs))
+                    isClickable = true
+                    setOnClickListener {
+                        input.setText("继续上面的回答")
+                        input.setSelection(input.text.length)
+                        followBottom = true
+                        sendCurrent()
+                    }
+                }
+            )
+            root.addView(row)
+        }
+        if (m.unfinished) {
+            root.addView(
+                TextView(c).apply {
+                    applyFont(T.font.micro, T.color.warn)
+                    text = "未完成"
+                }
+            )
+        }
+        if (m.unsaved) {
+            root.addView(
+                TextView(c).apply {
+                    applyFont(T.font.micro, T.color.danger)
+                    text = "未保存 · 重试"
+                }
+            )
+        }
+    }
+    private fun addSystemRow(root: LinearLayout, m: AgentMessage) {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val p = c.dp(T.space.s)
-            setPadding(p, p, p, p)
         }
-        for (i in 0..2) {
-            row.addView(View(c).apply {
-                setBackground(rounded(c.color(T.color.ink3), c.dp(T.space.xs).toFloat()))
-            }, LinearLayout.LayoutParams(c.dp(T.space.xs), c.dp(T.space.xs)).apply {
-                marginEnd = c.dp(T.space.xs)
-            })
+        row.addView(
+            TextView(c).apply {
+                applyFont(T.font.micro, if (m.copyable) T.color.danger else T.color.ink3)
+                text = m.text
+                setLineSpacing(0f, 1.3f)
+            },
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        )
+        if (m.copyable) {
+            row.addView(
+                TextView(c).apply {
+                    applyFont(T.font.micro, T.color.accent)
+                    text = "复制"
+                    contentDescription = "复制错误信息"
+                    setPadding(c.dp(T.space.m), 0, 0, 0)
+                    isClickable = true
+                    setOnClickListener {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("error", m.text))
+                        toast("已复制")
+                    }
+                }
+            )
         }
-        if (!c.reducedMotion()) {
-            val anim = android.animation.ValueAnimator.ofFloat(0.35f, 1f).apply {
-                duration = T.motion.thinking
-                repeatCount = android.animation.ValueAnimator.INFINITE
-                repeatMode = android.animation.ValueAnimator.REVERSE
-                addUpdateListener { a -> row.alpha = a.animatedValue as Float }
-                start()
-            }
-            row.tag = anim
-        }
-        return row
-    }
-    private fun toolResultView(m: AgentMessage): View {
-        val col = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackground(rounded(c.color(T.color.surface2), c.dp(T.radius.chip).toFloat()))
-            val p = c.dp(T.space.s)
-            setPadding(p, c.dp(T.space.xs), p, c.dp(T.space.xs))
-        }
-        val head = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val label = TextView(c).apply {
-            applyFont(T.font.micro, T.color.ink3)
-            text = buildString {
-                append("返回")
-                if (m.toolRows >= 0) append(" ").append(m.toolRows).append(" 行")
-                if (m.toolMs >= 0) append(" · ").append(String.format(java.util.Locale.US, "%.1fs", m.toolMs / 1000.0))
-                if (m.cancelledAfter) append(" · 已取消后返回")
-            }
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        head.addView(label, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val toggle = TextView(c).apply {
-            applyFont(T.font.micro, T.color.accent)
-            text = "展开"
-            contentDescription = "展开工具结果"
-            isClickable = true
-        }
-        head.addView(toggle)
-        col.addView(head, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        val scroller = ScrollView(c).apply {
-            visibility = View.GONE
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            isVerticalScrollBarEnabled = true
-        }
-        val body = TextView(c).apply {
-            applyFont(T.font.caption, T.color.ink2)
-            typeface = Typeface.MONOSPACE
-            text = m.toolResult.ifEmpty { m.text }
-            setTextIsSelectable(true)
-            setHorizontallyScrolling(true)
-        }
-        val hScroll = android.widget.HorizontalScrollView(c).apply {
-            isHorizontalScrollBarEnabled = true
-            addView(body, FrameLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT
-            ))
-        }
-        scroller.addView(hScroll, FrameLayout.LayoutParams(
+        row.setPadding(c.dp(T.space.l), c.dp(T.space.xs), c.dp(T.space.l), c.dp(T.space.xs))
+        root.addView(row, LinearLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
         ))
-        val maxH = (c.sp(T.font.caption) * T.size.toolResultMax * 1.35f).toInt()
-        col.addView(scroller, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, maxH).apply {
-            topMargin = c.dp(T.space.xs)
-        })
-        toggle.setOnClickListener {
-            val open = scroller.visibility != View.VISIBLE
-            scroller.visibility = if (open) View.VISIBLE else View.GONE
-            toggle.text = if (open) "收起" else "展开"
-        }
-        return col
     }
     /* ---------------- 线程 / 小工具 ---------------- */
     private fun onMain(block: () -> Unit) {
@@ -1398,6 +1337,8 @@ class AgentScreen @JvmOverloads constructor(
         return if (t.length > 120) t.substring(0, 120) else t
     }
     companion object {
+        private const val TAG_LIVE = "agent_live_body"
+        private const val TAG_THOUGHT = "agent_thought_line"
         @Volatile private var retained: AgentUiState? = null
         private fun takeRetained(): AgentUiState {
             val s = retained
