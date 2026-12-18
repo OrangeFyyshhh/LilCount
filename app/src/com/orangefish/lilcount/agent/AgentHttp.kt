@@ -8,6 +8,8 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +27,8 @@ internal class AgentHttp(private val userAgent: String) {
     class NetFail(val kind: String, detail: String) : IOException(detail)
 
     /** 打开结果：状态码 + Content-Type + 可读流。 */
+    private class LineError(val e: IOException)
+
     inner class Open internal constructor(
         val conn: HttpURLConnection,
         val code: Int,
@@ -77,17 +81,38 @@ internal class AgentHttp(private val userAgent: String) {
             val s = stream()
             lastByteAt = System.currentTimeMillis()
             val dog = startWatchdog(readMs)
+            val eof = Any()
+            val q = ArrayBlockingQueue<Any>(64)
+            val reader = Thread({
+                try {
+                    val r = BufferedReader(InputStreamReader(s, Charsets.UTF_8), 8192)
+                    while (!closed && !timedOut) {
+                        val line = try {
+                            r.readLine()
+                        } catch (e: IOException) {
+                            if (!timedOut && !closed) {
+                                while (!closed && !q.offer(LineError(e), 100, TimeUnit.MILLISECONDS)) {}
+                            }
+                            break
+                        } ?: break
+                        while (!closed && !q.offer(line, 100, TimeUnit.MILLISECONDS)) {}
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    while (!closed && !timedOut && !q.offer(eof, 100, TimeUnit.MILLISECONDS)) {}
+                }
+            }, "lilcount-http-read")
+            reader.isDaemon = true
+            reader.start()
             try {
-                val r = BufferedReader(InputStreamReader(s, Charsets.UTF_8), 8192)
-                while (true) {
-                    val line = try {
-                        r.readLine()
-                    } catch (e: IOException) {
-                        if (timedOut) return true
-                        throw NetFail("E_NET", e.javaClass.simpleName + ": " + (e.message ?: ""))
-                    } ?: break
-                    onLine(line)
-                    if (closed) break
+                while (!closed && !timedOut) {
+                    val item = try { q.poll(100, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { null }
+                    if (item == null) continue
+                    if (item === eof) break
+                    if (item is LineError) {
+                        throw NetFail("E_NET", item.e.javaClass.simpleName + ": " + (item.e.message ?: ""))
+                    }
+                    onLine(item as String)
                 }
             } finally {
                 dog.interrupt()
@@ -117,9 +142,14 @@ internal class AgentHttp(private val userAgent: String) {
         }
 
         fun close() {
+            if (closed) return
             closed = true
-            try { input?.close() } catch (_: Exception) {}
-            try { conn.disconnect() } catch (_: Exception) {}
+            val inRef = input
+            /* 断开可能等读线程释放连接；异步入守护线程，cancel/停止不被网络阻塞。 */
+            Thread({
+                try { conn.disconnect() } catch (_: Exception) {}
+                try { inRef?.close() } catch (_: Exception) {}
+            }, "lilcount-http-close").apply { isDaemon = true }.start()
         }
     }
 

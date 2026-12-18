@@ -40,7 +40,9 @@ internal data class ChatRequest(
     val temperature: Double = 0.3,
     val toolName: String = "run",
     val toolDesc: String = "",
-    val toolSchema: JSONObject = JSONObject("""{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}""")
+    val toolSchema: JSONObject = JSONObject("""{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}"""),
+    val effort: String = "",
+    val baseUrl: String = ""
 )
 
 /**

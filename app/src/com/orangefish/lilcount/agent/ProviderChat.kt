@@ -86,7 +86,7 @@ internal class ProviderChat : Provider {
                 else -> msgs.put(JSONObject().put("role", t.role).put("content", t.text))
             }
         }
-        return JSONObject()
+        val o = JSONObject()
             .put("model", req.model)
             .put("messages", msgs)
             .put("stream", true)
@@ -94,7 +94,10 @@ internal class ProviderChat : Provider {
             .put("temperature", req.temperature)
             .put("max_tokens", req.maxTokens)
             .put("tools", JSONArray().put(toolDef(req)))
-            .toString()
+        if (req.effort.isNotEmpty() && Reasoning.supported("chat", req.baseUrl, req.model)) {
+            Reasoning.chatEffort(req.effort)?.let { o.put("reasoning_effort", it) }
+        }
+        return o.toString()
     }
 
     private fun toolDef(req: ChatRequest): JSONObject = JSONObject()

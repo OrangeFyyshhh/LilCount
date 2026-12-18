@@ -1,4 +1,6 @@
 package com.orangefish.lilcount.ui
+import com.orangefish.lilcount.agent.QueuedMessage
+import com.orangefish.lilcount.agent.SessionState
 import org.json.JSONArray
 import org.json.JSONObject
 /**
@@ -100,6 +102,15 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         private set
     var model: String = ""
         private set
+    var sessionModel: String = ""
+    var sessionEffort: String = ""
+    @set:JvmName("setQueueItems")
+    var queue: List<QueuedMessage> = emptyList()
+    fun applySession(s: SessionState, effectiveModel: String, effectiveEffort: String) {
+        sessionModel = effectiveModel
+        sessionEffort = effectiveEffort
+    }
+    fun setQueue(items: List<QueuedMessage>) { queue = items }
     var ctxWindow: Int = 128_000
         private set
     var libraryEmpty: Boolean = false

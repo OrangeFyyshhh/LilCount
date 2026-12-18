@@ -10,8 +10,9 @@ package com.orangefish.lilcount
 object Schema {
     /** S2：1 → 2 追加 agent / 记忆 / 知识库 / 方案 / 角标表（spec-s2-runtime.md §5.4 / §7.1 / §8.1 / §9 / §12）。
      *  S3：2 → 3 追加阅读进度表 book_progress（spec-s3-ui-sidebar.md §10，C4）。
-     *  S4：3 → 4 记忆表补 updated_at（design/agent/spec-memory-updated-at.md）。 */
-    const val USER_VERSION = 4
+     *  S4：3 → 4 记忆表补 updated_at（design/agent/spec-memory-updated-at.md）。
+     *  ascii-core：4 → 5 追加会话 override 与队列表（design/ascii-core/spec.md §2.4）。 */
+    const val USER_VERSION = 5
 
     /** 白名单（spec-s1 §8.1 + spec-s2 §6）：裸标识符小写后必须命中这里。meta / sqlite_master /
      *  pragma_* / 表值函数 / load_extension / fts3_tokenizer 永不在白名单。
@@ -113,5 +114,22 @@ object Schema {
         """CREATE TABLE IF NOT EXISTS book_progress (book_id TEXT PRIMARY KEY NOT NULL,
   chapter INTEGER NOT NULL DEFAULT 0, off INTEGER NOT NULL DEFAULT 0, chars INTEGER NOT NULL DEFAULT 0,
   font INTEGER NOT NULL DEFAULT 1, at INTEGER NOT NULL DEFAULT 0)"""
+    )
+
+    /** ascii-core v5：会话单行 override 与排队表；不进 TABLES（内部表，模型不可见）。 */
+    val DDL_V5 = listOf(
+        """CREATE TABLE IF NOT EXISTS agent_session (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  session_id TEXT    NOT NULL,
+  profile_id TEXT    NOT NULL,
+  model      TEXT,
+  effort     TEXT,
+  updated_at INTEGER NOT NULL
+)""",
+        """CREATE TABLE IF NOT EXISTS agent_queue (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  text       TEXT    NOT NULL,
+  created_at INTEGER NOT NULL
+)"""
     )
 }

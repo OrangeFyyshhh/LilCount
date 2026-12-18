@@ -15,13 +15,16 @@ data class AgentProfile(
     val baseUrl: String,
     val key: String,
     val model: String,
-    val ctxWindow: Int
+    val ctxWindow: Int,
+    val defaultEffort: String = EffortLevel.DEFAULT.key
 ) {
     override fun toString(): String {
         val tail = if (key.isEmpty()) "" else if (key.length <= 4) "sk-****" else "sk-****" + key.takeLast(4)
-        return "AgentProfile(id=$id, name=$name, proto=$proto, baseUrl=$baseUrl, hasKey=${key.isNotBlank()}, tail=$tail, model=$model, ctxWindow=$ctxWindow)"
+        return "AgentProfile(id=$id, name=$name, proto=$proto, baseUrl=$baseUrl, hasKey=${key.isNotBlank()}, tail=$tail, model=$model, ctxWindow=$ctxWindow, defaultEffort=$defaultEffort)"
     }
 }
+
+data class CachedModel(val id: String, val ctx: Int)
 
 /**
  * BYOK 与 `pref.agent.*` 读写（spec-s2 §13 / §14；Phase 1 多 profile）。
@@ -60,6 +63,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
     }
 
     private val sp get() = ctx.getSharedPreferences("agent", Context.MODE_PRIVATE)
+    private val store = SessionStore(ds)
 
     private fun <T> db(block: (SQLiteDatabase) -> T): T? = ds?.withDb(block)
 
@@ -103,7 +107,8 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
                         id, o.optString("name", id), proto,
                         normUrl(proto, o.optString("baseUrl", "")),
                         o.optString("key", ""), o.optString("model", ""),
-                        o.optInt("ctxWindow", CTX_DEF).coerceIn(CTX_MIN, CTX_MAX)
+                        o.optInt("ctxWindow", CTX_DEF).coerceIn(CTX_MIN, CTX_MAX),
+                        EffortLevel.keyOr(o.optString("defaultEffort", EffortLevel.DEFAULT.key))
                     )
                 )
             }
@@ -131,6 +136,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
                     .put("key", sp.getString("key.$id", "") ?: "")
                     .put("model", if (id == oldProto) oldModel else "")
                     .put("ctxWindow", if (id == oldProto) oldCtx else CTX_DEF)
+                    .put("defaultEffort", EffortLevel.DEFAULT.key)
             )
         }
         sp.edit().putString("profiles", arr.toString()).putString("active", oldProto).apply()
@@ -149,6 +155,7 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
                     .put("id", p.id).put("name", p.name).put("proto", p.proto)
                     .put("baseUrl", normUrl(p.proto, p.baseUrl)).put("key", p.key)
                     .put("model", p.model).put("ctxWindow", p.ctxWindow.coerceIn(CTX_MIN, CTX_MAX))
+                    .put("defaultEffort", EffortLevel.keyOr(p.defaultEffort))
             )
         }
         val e = sp.edit().putString("profiles", arr.toString())
@@ -216,10 +223,11 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         val old = list[i]
         val proto = if (isId(p.proto)) p.proto else old.proto
         val key = if (p.key.isBlank()) old.key else p.key.trim()
+        val effort = EffortLevel.parse(p.defaultEffort)?.key ?: EffortLevel.keyOr(old.defaultEffort)
         list[i] = AgentProfile(
             p.id, p.name.trim().ifEmpty { old.name }, proto,
             normUrl(proto, p.baseUrl), key, p.model.trim(),
-            p.ctxWindow.coerceIn(CTX_MIN, CTX_MAX)
+            p.ctxWindow.coerceIn(CTX_MIN, CTX_MAX), effort
         )
         writeProfiles(list)
         return true
@@ -266,6 +274,95 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
     fun putModelsCache(profileId: String, json: String) {
         sp.edit().putString("models.$profileId", json).apply()
     }
+
+    /* ---------------- 会话 / 缓存 / 排队 / 书目（ascii-core D3） ---------------- */
+    private fun newSessionId(): String = "s" + UUID.randomUUID().toString().replace("-", "")
+    private fun fresh(profileId: String) = SessionState(newSessionId(), profileId, null, null)
+    private fun normSession(s: SessionState): SessionState {
+        val model = s.modelOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val effort = s.effortOverride?.let { EffortLevel.parse(it)?.key }
+        return if (model == s.modelOverride && effort == s.effortOverride) s else s.copy(modelOverride = model, effortOverride = effort)
+    }
+    fun session(): SessionState {
+        val active = activeProfile()
+        val row = store.getSession()
+        if (row == null || row.profileId != active.id) {
+            val f = fresh(active.id); store.putSession(f); return f
+        }
+        val norm = normSession(row)
+        if (norm != row) store.putSession(norm)
+        return norm
+    }
+    fun currentSessionId(): String = session().sessionId
+    private fun rowFor(sessionId: String): SessionState? {
+        val row = store.getSession() ?: return null
+        if (row.sessionId != sessionId || row.profileId != activeProfile().id) return null
+        return normSession(row)
+    }
+    fun sessionModel(sessionId: String = currentSessionId()): String? = rowFor(sessionId)?.modelOverride
+    fun sessionEffort(sessionId: String = currentSessionId()): String? = rowFor(sessionId)?.effortOverride
+    fun effectiveModel(sessionId: String = currentSessionId()): String = sessionModel(sessionId)?.takeIf { it.isNotBlank() } ?: defaultModel()
+    fun effectiveEffort(sessionId: String = currentSessionId()): String = sessionEffort(sessionId)?.takeIf { EffortLevel.parse(it) != null } ?: defaultEffort()
+    fun defaultModel(): String = activeProfile().model
+    fun defaultEffort(): String = EffortLevel.keyOr(activeProfile().defaultEffort)
+    fun setSessionModel(model: String?): SessionState {
+        val next = session().copy(modelOverride = model?.trim()?.takeIf { it.isNotEmpty() })
+        store.putSession(next); return next
+    }
+    fun setSessionEffort(effort: String?): SessionState {
+        val cur = session()
+        if (effort != null && EffortLevel.parse(effort) == null) return cur
+        val next = cur.copy(effortOverride = effort?.let { EffortLevel.parse(it)?.key })
+        store.putSession(next); return next
+    }
+    fun clearSessionOverrides(): SessionState {
+        val next = session().copy(modelOverride = null, effortOverride = null)
+        store.putSession(next); return next
+    }
+    fun newSession(): SessionState {
+        val next = fresh(activeProfile().id); store.putSession(next); return next
+    }
+    fun cachedModels(profileId: String = activeProfile().id): List<CachedModel> {
+        val raw = modelsCache(profileId); if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONObject(raw).optJSONArray("models") ?: return emptyList()
+            val seen = HashSet<String>(); val out = ArrayList<CachedModel>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                if (id.isEmpty() || !seen.add(id)) continue
+                out.add(CachedModel(id, o.optInt("ctx", 0)))
+            }
+            out
+        } catch (_: Exception) { emptyList() }
+    }
+    fun pullModels(profileId: String = activeProfile().id, cancel: Cancel? = null): String {
+        val p = profiles().firstOrNull { it.id == profileId } ?: activeProfile()
+        val raw = AgentModels.fetchModels(p.proto, p.baseUrl, p.key, allowLan(), cancel)
+        try {
+            val o = JSONObject(raw)
+            if (o.optBoolean("ok", false)) {
+                val src = o.optJSONArray("models") ?: JSONArray(); val cache = JSONArray()
+                for (i in 0 until src.length()) {
+                    val m = src.optJSONObject(i) ?: continue
+                    val id = m.optString("id", "")
+                    if (id.isNotEmpty()) cache.put(JSONObject().put("id", id).put("ctx", m.optInt("ctx", 0)))
+                }
+                putModelsCache(p.id, JSONObject().put("at", System.currentTimeMillis())
+                    .put("models", cache).put("truncated", o.optBoolean("truncated", false)).toString())
+            }
+        } catch (_: Exception) { /* 失败原样返回，旧缓存不动 */ }
+        return raw
+    }
+    fun bookRefs(): List<BookCatalog.Ref> = BookCatalog.list(ctx)
+    fun citationSnippets(bookIds: List<String>, query: String, limit: Int = 4): List<BookCatalog.Citation> =
+        BookCatalog.snippets(ctx, ds, bookIds, query, limit)
+    fun queue(): List<QueuedMessage> = store.queueList()
+    fun enqueue(text: String): QueuedMessage {
+        val t = text.trim(); val now = System.currentTimeMillis()
+        return if (t.isEmpty()) QueuedMessage("", t, now) else store.queueAdd(t, now)
+    }
+    fun removeQueued(id: String): Boolean = store.queueRemove(id)
 
     /* ---------------- 全局偏好 ---------------- */
 

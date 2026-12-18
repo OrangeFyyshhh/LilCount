@@ -209,11 +209,17 @@ object Migration {
         db.execSQL("UPDATE memory SET updated_at = created_at WHERE updated_at = 0")
     }
 
+    /** ascii-core v5 迁移（spec ascii-core §2.4）：只加 agent_session / agent_queue，幂等，不动旧表。 */
+    fun migrateV5InTx(db: SQLiteDatabase) {
+        Schema.DDL_V5.forEach { db.execSQL(it) }
+    }
+
     /** 从 from 版本一路升到 [Schema.USER_VERSION]（只加不改；调用方已 BEGIN 并负责写 user_version）。 */
     fun migrateTo(db: SQLiteDatabase, from: Int) {
         if (from < 2) migrateV2InTx(db)
         if (from < 3) migrateV3InTx(db)
         if (from < 4) migrateV4InTx(db)
+        if (from < 5) migrateV5InTx(db)
     }
 
     /**

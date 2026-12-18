@@ -28,8 +28,16 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import com.orangefish.lilcount.DataStore
 import com.orangefish.lilcount.R
+import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.agent.AgentWiring
+import com.orangefish.lilcount.agent.BookCatalog
+import com.orangefish.lilcount.agent.Cancel
+import com.orangefish.lilcount.agent.QueuedMessage
+import com.orangefish.lilcount.agent.QueueAction
+import com.orangefish.lilcount.agent.QueueEngine
+import com.orangefish.lilcount.agent.UserCmd
 import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.min
@@ -49,6 +57,8 @@ class AgentScreen @JvmOverloads constructor(
         fun delete(bookId: String): Boolean
     }
     private var state: AgentUiState = takeRetained()
+    private val prefs by lazy { AgentPrefs(context.applicationContext ?: context, DataStore.agentHost()) }
+    private val queueEngine = QueueEngine()
     private val main = Handler(Looper.getMainLooper())
     private val c: Context get() = context
     private lateinit var topBar: LinearLayout
@@ -201,11 +211,22 @@ class AgentScreen @JvmOverloads constructor(
         stopTicker()
         renderAll()
         val o = try { JSONObject(json) } catch (_: Exception) { null }
-        when (o?.optString("stop", "")) {
+        val stop = o?.optString("stop", "") ?: ""
+        when (stop) {
             "cancelled" -> toast("已停止")
             "timeout" -> toast("这次没等到回答")
             "limit" -> toast("这一轮工具调用太多了")
             "truncated" -> toast("回答被截断了")
+        }
+        val items = prefs.queue()
+        state.setQueue(items)
+        when (val a = queueEngine.onRunEnded(stop, items)) {
+            is QueueAction.Send -> {
+                val next = if (a.dequeueId != null) items.firstOrNull { it.id == a.dequeueId }
+                else items.firstOrNull()
+                if (next != null) dispatchQueueSend(next)
+            }
+            else -> {}
         }
     }
     fun onAgentConfirm(json: String) = onMain {
@@ -482,9 +503,16 @@ class AgentScreen @JvmOverloads constructor(
         Thread {
             val raw = runCatching { wiring.settings() }.getOrNull()
             val index = runCatching { wiring.indexStatus() }.getOrNull()
+            val sess = runCatching {
+                val s = prefs.session()
+                Triple(s, prefs.effectiveModel(s.sessionId), prefs.effectiveEffort(s.sessionId))
+            }.getOrNull()
+            val queue = runCatching { prefs.queue() }.getOrElse { emptyList() }
             main.post {
                 if (gen != settingsGen) return@post
                 applySettingsJson(raw, index)
+                if (sess != null) state.applySession(sess.first, sess.second, sess.third)
+                state.setQueue(queue)
                 renderStatus()
             }
         }.apply { isDaemon = true }.start()
@@ -534,10 +562,24 @@ class AgentScreen @JvmOverloads constructor(
         }.apply { isDaemon = true }.start()
     }
     /* ---------------- 发送 / 停止 ---------------- */
-    private fun sendCurrent() {
-        if (state.busy) return
-        val text = input.text.toString().trim()
-        if (text.isEmpty()) return
+    private fun composerText(): String = input.text?.toString() ?: ""
+    private fun clearComposer() { input.setText("") }
+    private fun sendCurrent() { submitText(composerText().trim(), stopOnEmpty = false) }
+    fun promptSubmit(text: String) { submitText(text.trim(), stopOnEmpty = true) }
+    private fun submitText(text: String, stopOnEmpty: Boolean) {
+        if (text.isEmpty()) {
+            if (stopOnEmpty && state.busy) stopGeneration()
+            return
+        }
+        if (state.busy) {
+            if (queueEngine.onSendRequested(text, true) is QueueAction.Enqueue) {
+                prefs.enqueue(text)
+                clearComposer()
+                state.setQueue(prefs.queue())
+                toast("已加入队列")
+            }
+            return
+        }
         if (!state.configured) {
             toast("先在设置里填模型 key")
             openSettings()
@@ -546,6 +588,11 @@ class AgentScreen @JvmOverloads constructor(
         if (state.keyState == AgentKeyState.INVALID) {
             toast("key 失效了，先去设置换一个")
             openSettings()
+            return
+        }
+        val bad = UserCmd.validate(text)
+        if (bad != null) {
+            toast(bad)
             return
         }
         val raw = wiring.send(text)
@@ -558,15 +605,17 @@ class AgentScreen @JvmOverloads constructor(
             } else {
                 toast(firstLine(raw))
             }
+            queueEngine.onSendRejected()
             return
         }
         val runId = try { JSONObject(raw).optString("runId", "") } catch (_: Exception) { "" }
         if (runId.isEmpty()) {
             toast("发不出去，再试一次")
+            queueEngine.onSendRejected()
             return
         }
         state.beginSend(text, runId)
-        input.setText("")
+        clearComposer()
         followBottom = true
         adapter.notifyDataSetChanged()
         renderAll()
@@ -574,12 +623,96 @@ class AgentScreen @JvmOverloads constructor(
         ensureTicker()
     }
     private fun stopGeneration() {
+        if (queueEngine.onStopRequested(state.busy) != QueueAction.Cancel) return
         val rid = state.runId ?: ""
         state.requestStop()
         wiring.cancel(rid)
         renderComposer()
         toast("正在停止…")
     }
+    private fun dispatchQueueSend(item: QueuedMessage) {
+        if (!state.configured) {
+            toast("先在设置里填模型 key")
+            queueEngine.onSendRejected()
+            return
+        }
+        if (state.keyState == AgentKeyState.INVALID) {
+            toast("key 失效了，先去设置换一个")
+            queueEngine.onSendRejected()
+            return
+        }
+        val raw = wiring.send(item.text)
+        if (raw.startsWith("ERROR")) {
+            queueEngine.onSendRejected()
+            if (raw.contains("E_BUSY")) toast("上一轮还没结束")
+            else if (raw.contains("E_SYNTAX")) toast("先在设置里配好模型")
+            else toast(firstLine(raw))
+            state.setQueue(prefs.queue())
+            return
+        }
+        val runId = try { JSONObject(raw).optString("runId", "") } catch (_: Exception) { "" }
+        if (runId.isEmpty()) {
+            queueEngine.onSendRejected()
+            toast("发不出去，再试一次")
+            return
+        }
+        prefs.removeQueued(item.id)
+        state.beginSend(item.text, runId)
+        state.setQueue(prefs.queue())
+        followBottom = true
+        adapter.notifyDataSetChanged()
+        renderAll()
+        scrollToBottom()
+        ensureTicker()
+    }
+    private fun refreshSessionState() {
+        val s = prefs.session()
+        state.applySession(s, prefs.effectiveModel(s.sessionId), prefs.effectiveEffort(s.sessionId))
+        renderComposer()
+    }
+    fun promptSetModel(model: String?) {
+        prefs.setSessionModel(model)
+        refreshSessionState()
+    }
+    fun promptSetEffort(effort: String?) {
+        prefs.setSessionEffort(effort)
+        refreshSessionState()
+    }
+    fun promptQueueEdit(id: String): String? {
+        val item = prefs.queue().firstOrNull { it.id == id } ?: return null
+        prefs.removeQueued(id)
+        state.setQueue(prefs.queue())
+        return item.text
+    }
+    fun promptQueueWithdraw(id: String) {
+        prefs.removeQueued(id)
+        state.setQueue(prefs.queue())
+    }
+    fun promptQueueInterrupt(id: String) {
+        val item = prefs.queue().firstOrNull { it.id == id } ?: return
+        when (val a = queueEngine.onInterruptRequested(item, state.busy)) {
+            is QueueAction.Send -> dispatchQueueSend(item)
+            QueueAction.Cancel -> {
+                state.requestStop()
+                wiring.cancel(state.runId ?: "")
+                renderComposer()
+                toast("正在停止…")
+            }
+            else -> {}
+        }
+    }
+    fun promptPullModels(cancel: Cancel?, onDone: (String) -> Unit) {
+        val pid = prefs.activeProfile().id
+        Thread {
+            val raw = runCatching { prefs.pullModels(pid, cancel) }.getOrElse {
+                JSONObject().put("ok", false).put("kind", "network")
+                    .put("message", it.message ?: "拉取失败").toString()
+            }
+            main.post { onDone(raw) }
+        }.apply { isDaemon = true }.start()
+    }
+    fun promptBooks(): List<BookCatalog.Ref> = prefs.bookRefs()
+    fun promptCommands(): List<UserCmd.Item> = UserCmd.items()
     private fun ensureTicker() {
         if (tickerScheduled) return
         tickerScheduled = true
@@ -938,11 +1071,13 @@ class AgentScreen @JvmOverloads constructor(
             toast("先停止这一轮")
             return
         }
+        prefs.newSession()
+        state.applySession(prefs.session(), prefs.effectiveModel(), prefs.effectiveEffort())
         if (!state.newConversation()) return
         followBottom = true
         adapter.notifyDataSetChanged()
         renderAll()
-        input.setText("")
+        clearComposer()
         scrollToBottom()
     }
     /* ---------------- 列表 ---------------- */

@@ -25,6 +25,7 @@ import com.orangefish.lilcount.agent.AgentModels
 import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.agent.AgentProfile
 import com.orangefish.lilcount.agent.Cancel
+import com.orangefish.lilcount.agent.EffortLevel
 import com.orangefish.lilcount.agent.ModelInfo
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.LedgerScreen
@@ -154,6 +155,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
     private var editKey = ""
     private var editClear = false
     private var editModel = ""
+    private var editEffort = EffortLevel.DEFAULT.key
     private var editCtx = ""
     private var editTimeout = ""
     private var editMaxTokens = ""
@@ -177,7 +179,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         showContent()
         val ap = agentPrefs
         val act = ap.activeProfile()
-        val summary = "${act.name} · ${if (act.model.isBlank()) "未配置" else act.model}"
+        val summary = "${act.name} · ${if (act.model.isBlank()) "未配置" else act.model} · 思考 ${EffortLevel.labelOf(act.defaultEffort)}"
         sectionLabel("agent", 0f)
         addCard {
             val row = keyValueRow("模型配置", summary)
@@ -616,7 +618,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
     /* ---------------- 模型配置弹层 ---------------- */
     private fun loadDraft(ap: AgentPrefs, p: AgentProfile) {
         editId = p.id; editName = p.name; editProto = p.proto; editBaseUrl = p.baseUrl
-        editKey = ""; editClear = false; editModel = p.model; editCtx = p.ctxWindow.toString()
+        editKey = ""; editClear = false; editModel = p.model; editEffort = p.defaultEffort; editCtx = p.ctxWindow.toString()
         editTimeout = (ap.timeoutMs() / 1000).toString(); editMaxTokens = ap.maxTokens().toString()
         editProactive = ap.proactive(); editConsent = ap.consent()
         deleteArmId = ""; modelSearch = ""; cachedTruncated = false
@@ -757,8 +759,20 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         keyRow.addView(secondaryButton("清除 key") { editClear = true; editKey = ""; refreshModelSheet() },
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = c.dp(T.space.s) })
         root.addView(keyRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
-        root.addView(editField("模型", "模型", editModel) { editModel = it },
+        root.addView(editField("默认模型", "新会话默认使用", editModel) { editModel = it },
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        root.addView(tv("默认思考强度", T.font.micro, T.color.ink3),
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.s) })
+        root.addView(
+            segmented(
+                EffortLevel.ORDER.map { it.label },
+                EffortLevel.ORDER.indexOf(EffortLevel.parse(editEffort) ?: EffortLevel.DEFAULT)
+            ) { i ->
+                editEffort = EffortLevel.ORDER[i].key
+                refreshModelSheet()
+            },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.xs) }
+        )
         val opRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
         opRow.addView(secondaryButton("拉取模型") { startFetch() },
             LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = c.dp(T.space.s) })
@@ -909,7 +923,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         val maxTok = (editMaxTokens.toIntOrNull() ?: 2048).coerceIn(64, 32000)
         val ctx = (editCtx.toIntOrNull() ?: 128000).coerceIn(2000, 2000000)
         val keyIn = editKey.trim()
-        val p = AgentProfile(editId, editName.trim().ifEmpty { cur.name }, proto, base, keyIn, editModel.trim(), ctx)
+        val p = AgentProfile(editId, editName.trim().ifEmpty { cur.name }, proto, base, keyIn, editModel.trim(), ctx, editEffort)
         if (!ap.saveProfile(p)) { toast("保存失败"); return false }
         if (editClear) ap.clearProfileKey(editId)
         writePrefs(JSONObject().put("agent.timeoutMs", timeoutMs).put("agent.maxTokens", maxTok)

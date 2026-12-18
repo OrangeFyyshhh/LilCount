@@ -65,7 +65,7 @@ internal class ProviderResponses : Provider {
                 )
             }
         }
-        return JSONObject()
+        val o = JSONObject()
             .put("model", req.model)
             .put("instructions", req.system)
             .put("input", input)
@@ -81,7 +81,12 @@ internal class ProviderResponses : Provider {
                         .put("parameters", req.toolSchema)
                 )
             )
-            .toString()
+        if (req.effort.isNotEmpty() && Reasoning.supported("responses", req.baseUrl, req.model)) {
+            Reasoning.responsesEffort(req.effort)?.let {
+                o.put("reasoning", JSONObject().put("effort", it))
+            }
+        }
+        return o.toString()
     }
 
     override fun isTerminal(ev: SseReader.Event): Boolean {

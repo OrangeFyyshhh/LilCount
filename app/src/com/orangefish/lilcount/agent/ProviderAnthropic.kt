@@ -38,12 +38,15 @@ internal class ProviderAnthropic : Provider {
 
     override fun body(req: ChatRequest): String {
         val msgs = merge(req.turns)
-        return JSONObject()
+        val think = if (req.effort.isNotEmpty() && Reasoning.supported("anthropic", req.baseUrl, req.model)) {
+            Reasoning.anthropicBudget(req.effort)
+        } else null
+        val o = JSONObject()
             .put("model", req.model)
             .put("system", req.system)
             .put("messages", msgs)
-            .put("max_tokens", req.maxTokens)
-            .put("temperature", req.temperature)
+            .put("max_tokens", if (think != null) Reasoning.anthropicMaxTokens(req.effort, req.maxTokens) else req.maxTokens)
+            .put("temperature", if (think != null) 1.0 else req.temperature)
             .put("stream", true)
             .put(
                 "tools", JSONArray().put(
@@ -53,7 +56,10 @@ internal class ProviderAnthropic : Provider {
                         .put("input_schema", req.toolSchema)
                 )
             )
-            .toString()
+        if (think != null) {
+            o.put("thinking", JSONObject().put("type", "enabled").put("budget_tokens", think))
+        }
+        return o.toString()
     }
 
     /** 严格交替：相邻同角色合并；`tool_result` 归到紧邻 user（spec §3）。 */
