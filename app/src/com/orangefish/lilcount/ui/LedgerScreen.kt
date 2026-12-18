@@ -57,7 +57,17 @@ class LedgerScreen(context: Context, private val store: DataStore) : FrameLayout
     private var loadGen = 0
     private var safeTop = 0
     private var safeBottom = 0
-    private data class SegItem(val root: LinearLayout, val label: TextView, val line: View)
+    private data class SegItem(val root: SegRoot, val label: TextView)
+    private inner class SegRoot(ctx: Context) : LinearLayout(ctx) { var lineOn = false
+            set(v) { field = v; invalidate() }
+        private val linePaint = Paint()
+        init { orientation = VERTICAL; isClickable = true }
+        override fun dispatchDraw(canvas: Canvas) { super.dispatchDraw(canvas)
+            if (!lineOn || width <= 0) return
+            linePaint.color = p.label; val h = c.hairline().toFloat()
+            canvas.drawRect(0f, height - h, width.toFloat(), height.toFloat(), linePaint)
+        }
+    }
     private data class LoadData(val records: List<LedgerRecord>, val prefs: String?)
     init { setBackgroundColor(p.bg)
         buildPage(); addView(pageScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -114,7 +124,7 @@ class LedgerScreen(context: Context, private val store: DataStore) : FrameLayout
     private fun spToPx(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
     private fun applyMetrics() { val side = dp(20f)
         pageBody.setPadding(side, 0, side, safeBottom + dp(24f)); val lead = c.dp(T.space.l + (if (UiFlags.sidebar(c)) T.size.touch + T.space.s else 0f))
-        heroTop.setPadding(max(0, lead - side), safeTop + dp(8f), 0, 0); heroTop.minimumHeight = c.dp(T.size.touch)
+        heroTop.setPadding(max(0, lead - side), safeTop + dp(T.space.s), 0, 0); heroTop.minimumHeight = safeTop + dp(T.space.s + T.size.touch)
         fullState.setPadding(dp(T.space.l), safeTop + dp(T.space.l), dp(T.space.l), safeBottom + dp(T.space.xxl))
     }
     private fun tv( text: CharSequence, sizeSp: Float, color: Int, serif: Boolean = false,
@@ -141,15 +151,14 @@ class LedgerScreen(context: Context, private val store: DataStore) : FrameLayout
             scaleType = ImageView.ScaleType.FIT_CENTER; setColorFilter(p.label3); setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
             contentDescription = desc; isClickable = true; layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(hDp))
         }
-    private fun makeSegItem(text: String, sizeSp: Float): SegItem { val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; isClickable = true; contentDescription = text }
-        val label = tv(text, sizeSp, p.label3).apply { setPadding(0, 0, 0, dp(7f)) }
-        val underline = View(c).apply { setBackgroundColor(p.label) }
-        root.addView(label); root.addView(underline, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, c.hairline()))
-        return SegItem(root, label, underline)
+    private fun makeSegItem(text: String, sizeSp: Float): SegItem { val root = SegRoot(c).apply { contentDescription = text }
+        val label = tv(text, sizeSp, p.label3).apply { setPadding(0, 0, 0, dp(7f) + c.hairline()) }
+        root.addView(label)
+        return SegItem(root, label)
     }
     private fun styleSeg(item: SegItem, on: Boolean) { item.label.setTextColor(if (on) p.label else p.label3)
         item.label.typeface = Typeface.create(if (on) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
-        item.line.visibility = if (on) View.VISIBLE else View.INVISIBLE
+        item.root.lineOn = on
     }
     private fun buildPage() { val bg = p.bg
         pageScroll = ScrollView(c).apply { isFillViewport = false
@@ -164,7 +173,7 @@ class LedgerScreen(context: Context, private val store: DataStore) : FrameLayout
         }
         pageBody.addView(errorLine, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         heroTop = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL; minimumHeight = c.dp(T.size.touch); setClipToPadding(false)
+            gravity = Gravity.CENTER_VERTICAL; minimumHeight = c.dp(T.space.s + T.size.touch); setClipToPadding(false)
         }
         daySeg = makeSegItem("今日", 13f); monthSeg = makeSegItem("本月", 13f)
         daySeg.root.setOnClickListener { if (state.clickToday()) { hap(6); LedgerFx.key(); renderPage() }
@@ -190,8 +199,8 @@ class LedgerScreen(context: Context, private val store: DataStore) : FrameLayout
         } }
         monthNav.addView(mPrev); monthNav.addView(mPick); monthNav.addView(mNext)
         heroTop.addView(monthNav, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        heroDate = tv("", 11f, p.label3, spacingEm = 0.06f).apply { maxLines = 1 }
-        heroTop.addView(heroDate, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(10f) })
+        heroDate = tv("", 11f, p.label3, spacingEm = 0.06f, gravity = Gravity.END).apply { maxLines = 1 }
+        heroTop.addView(heroDate, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10f) })
         backToday = tv("回到今天", 11f, p.green, gravity = Gravity.CENTER).apply { minimumHeight = dp(22f)
             setPadding(dp(8f), 0, dp(8f), 0); setBackground(rounded(0x00000000, 0f, false, c.hairline(), p.sep)); isClickable = true; contentDescription = "回到今天"
             setOnClickListener { hap(8); LedgerFx.key(); state.clickToday(); renderPage() }
@@ -331,7 +340,9 @@ class LedgerScreen(context: Context, private val store: DataStore) : FrameLayout
         val dayOn = state.mode == LedgerMode.DAY; errorLine.visibility = if (state.loadError != null) View.VISIBLE else View.GONE
         errorLine.text = state.loadError ?: ""; styleSeg(daySeg, dayOn); styleSeg(monthSeg, !dayOn)
         monthNav.visibility = if (dayOn) View.GONE else View.VISIBLE; heroDate.visibility = if (dayOn) View.VISIBLE else View.GONE
-        if (dayOn) heroDate.text = state.heroDateText()
+        if (dayOn) { heroDate.text = state.heroDateText()
+            heroDate.gravity = if (state.selectedDate != now) Gravity.CENTER else Gravity.END; heroDate.requestLayout()
+        }
         mPick.text = state.monthPickText(); mNext.isEnabled = !state.visibleIsCurrentMonth(); mNext.alpha = if (mNext.isEnabled) 1f else 0.25f
         backToday.visibility = if (dayOn && state.selectedDate != now) View.VISIBLE else View.GONE; val s = state.summary(); renderHeroAmount(s.totalCents)
         renderDelta(state.segDelta()); applyStripValue(hsIncome, s.incomeText, p.label); applyStripValue(hsSave, s.saveText, p.label)
