@@ -302,7 +302,8 @@ class TabBar @JvmOverloads constructor(
             val side = min(width, height).toFloat()
             if (side <= 0f) return
             val scale = side / TabBarGeom.VIEWBOX
-            paint.strokeWidth = TabBarGeom.STROKE_WIDTH * scale
+            /* canvas.scale 会一起放大描边，这里写 viewBox 单位（1.8），实际线宽 = 1.8 × 22/24 dp。 */
+            paint.strokeWidth = TabBarGeom.STROKE_WIDTH
             paint.color = tint
             canvas.save()
             canvas.translate((width - side) / 2f, (height - side) / 2f)
