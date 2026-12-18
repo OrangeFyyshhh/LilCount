@@ -36,7 +36,7 @@ internal class ToolRunner(
         return when (parsed) {
             is CmdParser.Cmd.Sql -> svc.sql(parsed.query)
             is CmdParser.Cmd.LedgerPropose -> svc.ledgerPropose(parsed.json, runId, turn)
-            is CmdParser.Cmd.BookSearch -> svc.bookSearch(parsed.query, parsed.semantic)
+            is CmdParser.Cmd.BookSearch -> svc.bookSearch(parsed.query, !parsed.keywordOnly)
             is CmdParser.Cmd.BookRead -> svc.bookRead(parsed.bookId, parsed.chapter, parsed.start, parsed.end)
             is CmdParser.Cmd.MemoryRecall -> svc.memoryRecall(parsed.id)
             is CmdParser.Cmd.MemoryPropose -> svc.memoryPropose(parsed.text, runId, turn)
@@ -74,9 +74,10 @@ ledger propose "<JSON>"
   → 删除 {"op":"delete","id":"<ledger.id>"}
   金额用元；day 必须是真实日期；ts 由 app 按该日 12:00 生成。
 
-book search "<词>" [--semantic]
-  → {"hits":[{book,title,chapter,chunk,score,snippet}],"n":k}，最多 8 条；关键词检索的 score 为 null。
-  → --semantic 需要设置里开启向量，否则 E_NOVEC。
+book search "<词>" [--semantic|--keyword]
+  → {"hits":[{book,title,chapter,chunk,score,snippet}],"n":k,"vec":"on|off"}，最多 8 条；默认混合：关键词命中优先（score 为 null），向量语义补足（score 为相似度）。
+  → 向量未开启 / 未配端点 / 失败时自动退回关键词并带 vec:"off"，不报错。
+  → --keyword 只用关键词；--semantic 兼容旧写法（同默认）。
 
 book read <书id> <章> <起-止>
   → {"book","chapter","start","end","text"}；纯文本，≤ 8 KB。章从 1 开始，起止是章内字符偏移（1 起闭区间）。
@@ -97,7 +98,7 @@ proposal propose "<JSON>"
   → {"card":"<cardId>"}；不写库。JSON 为 {"reason":"…","source":"…","body":{…}}，body 是完整新版本。
 
 错误一律返回纯文本：ERROR <code>: <原文> + 换行 + hint: <一行提示>。
-code ∈ E_SYNTAX / E_SQL / E_DENY / E_TIMEOUT / E_NET / E_NOTFOUND / E_NOVEC / E_TOOMANY / E_LIMIT / E_BUSY。
+code ∈ E_SYNTAX / E_SQL / E_DENY / E_TIMEOUT / E_NET / E_NOTFOUND / E_TOOMANY / E_LIMIT / E_BUSY。
 """.trimIndent()
 
         /** 工具入参 schema（三协议共用，形状由各 Provider 自己包）。 */
