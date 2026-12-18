@@ -38,6 +38,8 @@ import com.orangefish.lilcount.ui.BackDispatcher;
 import com.orangefish.lilcount.ui.ConfirmCardData;
 import com.orangefish.lilcount.ui.ConfirmCenter;
 import com.orangefish.lilcount.ui.LedgerScreen;
+import com.orangefish.lilcount.ui.MenuPopover;
+import com.orangefish.lilcount.ui.NavState;
 import com.orangefish.lilcount.ui.ReaderProgress;
 import com.orangefish.lilcount.ui.ReaderScreen;
 import com.orangefish.lilcount.ui.SchemeKt;
@@ -47,6 +49,7 @@ import com.orangefish.lilcount.ui.TabBar;
 import com.orangefish.lilcount.ui.TabBarOverlay;
 import com.orangefish.lilcount.ui.TabId;
 import com.orangefish.lilcount.ui.TabState;
+import com.orangefish.lilcount.ui.ThemeOverlay;
 import com.orangefish.lilcount.ui.Toast;
 import com.orangefish.lilcount.ui.UiFlags;
 import com.orangefish.lilcount.ui.pages.SidebarDeps;
@@ -73,7 +76,6 @@ import java.util.concurrent.TimeUnit;
  */
 public class MainActivity extends Activity {
 
-    private static final String BG = "#F7F4EE";
     private static final String ORIGIN = "https://appassets.local/";
     private WebView web;
     /* S3 W1：flag.ledger 打开时挂原生账本页；关闭时保持 0.40 的 WebView 账本 */
@@ -82,8 +84,10 @@ public class MainActivity extends Activity {
     private AgentScreen agentScreen;
     /* S3 W3：flag.sidebar 打开时挂左抽屉 + 9 个入口页；关闭时保持五 tab 旧导航 */
     private Sidebar sidebar;
-    /* S3 W5：底部两 tab（账本 / agent），只在两个原生页都挂上时接管显隐 */
+    /* S3 W5：底部三 tab（账本 / 智能体 / 菜单），只在两个原生页都挂上时接管显隐 */
     private TabBar tabBar;
+    private NavState navState;
+    private MenuPopover menuPopover;
     /* S3 W4：阅读器 + 分享卡全屏页（flag.reader / flag.share 各自开关，关掉保持旧 WebView / canvas 页） */
     private ReaderScreen readerScreen;
     private ShareCardScreen shareScreen;
@@ -172,10 +176,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** M5：状态栏 / 导航栏跟随主题 token（values / values-night）。 */
+    /** M5：状态栏 / 导航栏跟随主题 token（全部深底，恒清 light flags）。 */
     private void applySystemBars() {
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
         int bg = getColor(R.color.t_bg);
         Window w = getWindow();
         w.setStatusBarColor(bg);
@@ -184,7 +186,7 @@ public class MainActivity extends Activity {
         int flags = decor.getSystemUiVisibility();
         int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         if (Build.VERSION.SDK_INT >= 26) lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        if (night) flags &= ~lightFlags; else flags |= lightFlags;
+        flags &= ~lightFlags;
         decor.setSystemUiVisibility(flags);
     }
 
@@ -195,7 +197,7 @@ public class MainActivity extends Activity {
         int mask = newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
         if (mask != lastNightMask) {
             lastNightMask = mask;
-            reloadTab = tabBar != null ? tabBar.getState().getSelected().name() : null;
+            reloadTab = navState != null ? navState.getPageTab().name() : null;
             reloadStack = sidebar != null ? new ArrayList<>(sidebar.currentStack()) : null;
             if (agentScreen != null) agentScreen.retainForRecreate();
             keepRuntimeOnDestroy = true;
@@ -207,12 +209,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        if (tabBar != null) outState.putString("s3.tab", tabBar.getState().getSelected().name());
+        if (navState != null) outState.putString("s3.tab", navState.getPageTab().name());
         if (sidebar != null) outState.putStringArrayList("s3.sidebar", new ArrayList<>(sidebar.currentStack()));
     }
 
     private void restoreUiState(String tab, ArrayList<String> stack) {
-        if (tabBar != null && TabId.AGENT.name().equals(tab)) {
+        if (tabBar != null && navState != null && TabId.AGENT.name().equals(tab)) {
+            navState.onTab(TabId.AGENT);
             tabBar.selectSilently(TabId.AGENT);
             showTab(TabId.AGENT);
         }
@@ -338,7 +341,7 @@ public class MainActivity extends Activity {
         mainHandler.post(() -> { if (ledgerScreen != null) ledgerScreen.reload(); });
     }
 
-    /** m12 兼容旧数据：lilcount.ui 还没有 scheme 时从账本 prefs.scheme 镜像一次。 */
+    /** D2：legacy prefs.scheme 归一化镜像到 lilcount.ui（不改 DB 旧值、不删键）。 */
     private void mirrorLegacyScheme(String json) {
         try {
             SharedPreferences sp = getSharedPreferences("lilcount.ui", Context.MODE_PRIVATE);
@@ -348,13 +351,7 @@ public class MainActivity extends Activity {
             if (p == null) return;
             Object v = p.opt("scheme");
             if (!(v instanceof String)) return;
-            String s = (String) v;
-            if (!"light".equals(s) && !"dark".equals(s) && !"auto".equals(s)) return;
-            sp.edit().putString("scheme", s).apply();
-            if ("auto".equals(s)) return;
-            int want = SchemeKt.schemeNightMode(s, 0) & Configuration.UI_MODE_NIGHT_MASK;
-            int cur = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            if (want != cur) recreateForScheme();
+            sp.edit().putString("scheme", SchemeKt.normalizeTheme((String) v)).apply();
         } catch (Throwable ignored) {
         }
     }
@@ -421,6 +418,8 @@ public class MainActivity extends Activity {
     private void runLedger() {
         pendingLedger = false;
         if (tabBar != null) {
+            if (menuPopover != null && menuPopover.isOpen()) menuPopover.close();
+            if (navState != null) navState.onTab(TabId.LEDGER);
             showTab(TabId.LEDGER);
             tabBar.selectSilently(TabId.LEDGER);
         } else if (agentScreen != null) {
@@ -447,7 +446,7 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         s.setSupportZoom(false);
         s.setBlockNetworkLoads(false);
-        web.setBackgroundColor(Color.parseColor(BG));
+        web.setBackgroundColor(getColor(R.color.t_bg));
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
         web.addJavascriptInterface(new Bridge(), "Native");
         web.setWebChromeClient(new WebChromeClient());
@@ -495,6 +494,7 @@ public class MainActivity extends Activity {
         }
         rootView = root;
         setContentView(root);
+        ThemeOverlay.INSTANCE.install(root);
         updater = new UpdateManager(this, web);
         /* S2 agent 运行时（spec-s2 §2）：构造点在 AgentWiring，桥只做一行转发。
            数据面经 DataStore.agentHost() 复用同一条写连接，这里不建第二套。 */
@@ -522,15 +522,38 @@ public class MainActivity extends Activity {
            默认账本，agent 页初始 GONE（冷启动固定回账本，nav §1.1）。 */
         if (ledgerScreen != null && agentScreen != null) {
             agentScreen.setVisibility(View.GONE);
+            navState = new NavState();
             tabBar = new TabBar(this, new TabState(), tab -> {
-                showTab(tab);
+                onTabChosen(tab);
                 return Unit.INSTANCE;
             });
             root.addView(tabBar, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                     android.view.Gravity.BOTTOM));
+            if (UiFlags.sidebar(this)) {
+                menuPopover = new MenuPopover(this);
+                menuPopover.setListener(new MenuPopover.Listener() {
+                    @Override public void onOpen() {
+                        if (navState == null) return;
+                        navState.setMenuOpen(true);
+                        if (tabBar != null) tabBar.selectSilently(TabId.MENU);
+                    }
+                    @Override public void onClose() {
+                        if (navState == null) return;
+                        if (navState.closeMenu() && tabBar != null) tabBar.selectSilently(navState.getPageTab());
+                    }
+                    @Override public void onSelect(SidebarPageId id) {
+                        if (navState != null) navState.onPageOpened(id);
+                        if (menuPopover != null) menuPopover.setLastItem(id);
+                        if (sidebar != null) sidebar.openPage(id);
+                    }
+                });
+                root.addView(menuPopover, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            }
             /* 页面底边抬到 tab 栏上沿：账本 FAB 与 agent 输入框不被遮住 */
             tabBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (menuPopover != null) menuPopover.syncAnchor(t);
                 int h = b - t;
                 if (h != tabBarHeight) {
                     tabBarHeight = h;
@@ -554,8 +577,31 @@ public class MainActivity extends Activity {
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
     }
 
-    /** 切 tab：默认账本；每次真正切到 agent tab 都进 tab 语义（M7：去掉一次性门闩）。 */
+    /** tab 回调：LEDGER / AGENT 切页；MENU 开合浮层（不切页）。 */
+    private void onTabChosen(TabId tab) {
+        if (navState == null) return;
+        if (tab == TabId.MENU) {
+            if (menuPopover == null) {
+                if (tabBar != null) tabBar.selectSilently(navState.getSelected());
+                return;
+            }
+            if (menuPopover.isOpen()) {
+                menuPopover.close();
+            } else {
+                SidebarPageId last = navState.getLastMenuItem();
+                if (last != null) menuPopover.open(last); else menuPopover.open();
+            }
+            return;
+        }
+        navState.onTab(tab);
+        if (menuPopover != null && menuPopover.isOpen()) menuPopover.close();
+        if (tabBar != null) tabBar.selectSilently(navState.getSelected());
+        showTab(tab);
+    }
+
+    /** 切 tab：只认 LEDGER / AGENT；MENU 不切页。 */
     private void showTab(TabId tab) {
+        if (tab == TabId.MENU) return;
         boolean agentTab = tab == TabId.AGENT;
         if (agentScreen != null) {
             agentScreen.setVisibility(agentTab ? View.VISIBLE : View.GONE);
@@ -583,8 +629,13 @@ public class MainActivity extends Activity {
 
     /** 返回后把 tab 栏与页面显隐对齐到同一状态（B4：只改 TabState 不回账本页会整屏空白）。 */
     private void syncTabAfterBack() {
-        if (tabBar == null) return;
-        if (tabBar.handleBack(agentScreen != null && agentScreen.isShowing())) showTab(TabId.LEDGER);
+        if (tabBar == null || navState == null) return;
+        if (agentScreen != null && !agentScreen.isShowing()
+                && navState.getPageTab() == TabId.AGENT && !navState.getMenuOpen()) {
+            navState.onBackNoPage();
+            showTab(navState.getPageTab());
+        }
+        tabBar.selectSilently(navState.getSelected());
     }
 
     /** S3 W3 挂载：只在这里建侧边栏与它的依赖，页面不碰 Activity。 */
@@ -638,7 +689,7 @@ public class MainActivity extends Activity {
         sidebar = new Sidebar(this, deps);
         root.addView(sidebar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        /* 抽屉展开 / 全屏入口页打开时隐藏底部 tab 栏，关闭后恢复（nav §1.3） */
+        /* 全屏页开合时隐藏底部 tab 栏，关闭后恢复；不影响菜单浮层 */
         sidebar.setOnOverlayChanged(over -> {
             boolean was = overlayOpen;
             overlayOpen = over;
@@ -646,6 +697,17 @@ public class MainActivity extends Activity {
             if (shouldRefreshAgent(was, over, agentScreen != null && agentScreen.isShowing())) {
                 agentScreen.refreshStatus();
             }
+            return Unit.INSTANCE;
+        });
+        sidebar.setOnStackEmptied(() -> {
+            if (navState == null) return Unit.INSTANCE;
+            navState.onPageStackEmpty();
+            showTab(navState.getPageTab());
+            if (menuPopover != null) {
+                SidebarPageId last = navState.getLastMenuItem();
+                if (last != null) menuPopover.open(last); else menuPopover.open();
+            }
+            if (tabBar != null) tabBar.selectSilently(navState.getSelected());
             return Unit.INSTANCE;
         });
         sidebar.openFromIntent(getIntent());
@@ -735,6 +797,12 @@ public class MainActivity extends Activity {
             updateTabVisibility();
         }
         if (sidebar != null) sidebar.closeAllPages();
+        if (menuPopover != null && menuPopover.isOpen()) menuPopover.close();
+        if (navState != null) {
+            navState.setMenuOpen(false);
+            navState.setLastMenuItem(SidebarPageId.STATS);
+            navState.setPageTab(TabId.LEDGER);
+        }
         if (tabBar != null) {
             showTab(TabId.LEDGER);
             tabBar.selectSilently(TabId.LEDGER);
@@ -935,20 +1003,20 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** 跟随网页的主题，改状态栏/导航栏颜色 */
+        /** 跟随主题 token 改状态栏/导航栏颜色（两套主题均深底，恒清 light flags） */
         @JavascriptInterface
         public void setScheme(final String scheme) {
             runOnUiThread(new Runnable() {
                 public void run() {
-                    boolean light = "light".equals(scheme);
-                    int bg = Color.parseColor(light ? "#F7F4EE" : "#15140F");
+                    int bg = getColor(R.color.t_bg);
                     Window w = getWindow();
                     w.setStatusBarColor(bg);
                     w.setNavigationBarColor(bg);
                     View decor = w.getDecorView();
                     int flags = decor.getSystemUiVisibility();
-                    if (light) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= 26) lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    flags &= ~lightFlags;
                     decor.setSystemUiVisibility(flags);
                 }
             });
@@ -1308,6 +1376,8 @@ public class MainActivity extends Activity {
         TabBarOverlay.setListener(null);
         TabBarOverlay.reset();
         tabBar = null;
+        navState = null;
+        menuPopover = null;
         overlayOpen = false;
         sheetOpen = false;
         nativeOverlayOpen = false;

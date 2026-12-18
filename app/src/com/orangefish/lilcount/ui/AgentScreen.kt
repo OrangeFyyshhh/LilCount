@@ -266,9 +266,8 @@ class AgentScreen @JvmOverloads constructor(
             renderEmpty()
         }
     }
-    /** 顶栏左缘：侧边栏的 ≡ 在场时让位，与 LedgerScreen 顶栏（≡ 后的月份选择器）同一起点。 */
-    private fun topLead(): Int =
-        c.dp(T.space.l + (if (UiFlags.sidebar(c)) T.size.touch + T.space.s else 0f))
+    /** 顶栏左缘：固定 T.space.l（≡ 已删除，不再为侧边栏让位）。 */
+    private fun topLead(): Int = c.dp(T.space.l)
     /* ---------------- 结构 ---------------- */
     private fun build() {
         val root = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
@@ -283,11 +282,12 @@ class AgentScreen @JvmOverloads constructor(
             setBackground(rounded(c.color(T.color.ink3), c.dp(T.space.s).toFloat()))
         }
         val title = TextView(c).apply {
-            text = "agent"
+            text = "LilCount"
             applyFont(T.font.title, T.color.ink)
+            letterSpacing = T.track.label
         }
         newChatBtn = TextView(c).apply {
-            text = "新对话"
+            text = "+ 新对话"
             applyFont(T.font.caption, T.color.accent)
             gravity = Gravity.CENTER
             val ph = c.dp(T.space.m)
