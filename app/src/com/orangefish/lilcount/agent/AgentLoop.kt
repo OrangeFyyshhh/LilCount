@@ -42,11 +42,18 @@ internal class AgentLoop(
     private var seq = 0
 
     /** 正在跑的 run（桥 `agentSend` 立刻回 `runId`，正文在后台线程跑）。 */
-    inner class Run(val id: String, val input: String) {
+    inner class Run(
+        val id: String,
+        val input: String,
+        val model: String,
+        val effort: String,
+        val baseUrl: String
+    ) {
         val cancelled = AtomicBoolean(false)
         val pendingText = StringBuilder()
         @Volatile var flushScheduled = false
         @Volatile var closed = false
+        @Volatile var open: AgentHttp.Open? = null
     }
 
     fun busy(): Boolean = current != null
@@ -67,7 +74,10 @@ internal class AgentLoop(
             truncatedInput = true
         }
         if (body.isEmpty()) return agentError("E_SYNTAX", "空输入")
-        val run = Run("r" + System.currentTimeMillis() + "-" + (++seq), body)
+        val run = Run(
+            "r" + System.currentTimeMillis() + "-" + (++seq), body,
+            prefs.effectiveModel(), prefs.effectiveEffort(), prefs.baseUrl(prefs.provider())
+        )
         current = run
         val t = Thread({ execute(run, truncatedInput) }, "lilcount-agent-run")
         t.isDaemon = true
@@ -80,6 +90,7 @@ internal class AgentLoop(
         val r = current ?: return "ok"
         if (runId.isNotEmpty() && runId != r.id) return "ok"
         r.cancelled.set(true)
+        r.open?.close()
         return "ok"
     }
 
@@ -99,6 +110,19 @@ internal class AgentLoop(
 
         try {
             svc.appendMessage(run.id, "user", run.input, null, startedAt)
+            val parsedCmd = UserCmd.parse(run.input)
+            val baseRaw = parsedCmd?.args ?: run.input
+            val requestText = parsedCmd?.let { UserCmd.expand(it) } ?: run.input
+            var citationBlock = ""
+            if (baseRaw.contains('@')) {
+                val books = prefs.bookRefs()
+                val refs = BookCatalog.mentions(baseRaw, books)
+                if (refs.isNotEmpty()) {
+                    val q = BookCatalog.stripMentions(baseRaw, books)
+                    val hits = if (q.isNotEmpty()) prefs.citationSnippets(refs.map { it.id }, q) else emptyList()
+                    citationBlock = ctxb.citationBlock(refs, hits)
+                }
+            }
             if (truncatedInput) {
                 emitDelta(run, JSONObject().put("kind", "usage").put("note", "输入超过 $MAX_INPUT 字，已截断"))
             }
@@ -106,12 +130,15 @@ internal class AgentLoop(
             val deadline = startedAt + readMs.toLong() * 3
             tools.reset()   /* E_LIMIT 按「同一轮」计数（spec §15），不按每次请求 */
             val turns = ArrayList(ctxb.history())
+            val lastUser = turns.indexOfLast { it.role == "user" }
+            if (lastUser >= 0) turns[lastUser] = turns[lastUser].copy(text = requestText)
+            else turns.add(Turn("user", requestText))
 
             /* 85% 兜底压缩（§5.2）：默认关，只在超阈值时压一次 */
             var est = ctxb.estimateAll(turns)
             if (ctxb.needsCompact(est, prefs.ctxWindow()) && turns.size > 2) {
                 val before = turns.size
-                val summary = compact(turns, readMs)
+                val summary = compact(turns, readMs, run.model)
                 if (summary != null) {
                     turns.clear()
                     turns.add(Turn("user", "[早前对话摘要] " + summary))
@@ -130,13 +157,15 @@ internal class AgentLoop(
                 val turnNo = ++round
                 val gaugeLine = ctxb.gauge(est, prefs.ctxWindow(), inTok, outTok, System.currentTimeMillis() - startedAt, toolNames, compacted)
                 val req = ChatRequest(
-                    model = prefs.model(),
-                    system = ctxb.systemText() + "\n\n" + gaugeLine,
+                    model = run.model,
+                    system = ctxb.systemText() + citationBlock + "\n\n" + gaugeLine,
                     turns = turns.toList(),
                     maxTokens = prefs.maxTokens(),
                     toolName = "run",
                     toolDesc = tools.description,
-                    toolSchema = ToolRunner.SCHEMA
+                    toolSchema = ToolRunner.SCHEMA,
+                    effort = run.effort,
+                    baseUrl = run.baseUrl
                 )
                 ctxTok = est
                 val res = streamOnce(run, req, minOf(remain, readMs.toLong()).toInt(), readMs)
@@ -148,7 +177,9 @@ internal class AgentLoop(
                     /* 失败：已出文本保留，按 §11 分流 */
                     stop = res.failure.stop
                     errLine = res.failure.message
-                    if (res.failure.degrade) break
+                    if (stop == "cancelled" && res.text.isNotEmpty()) {
+                        svc.appendMessage(run.id, "assistant", res.text, null, System.currentTimeMillis())
+                    }
                     break
                 }
 
@@ -247,7 +278,7 @@ internal class AgentLoop(
     private fun streamOnce(run: Run, req: ChatRequest, readMs: Int, userReadMs: Int): StreamResult {
         val provider = Provider.of(prefs.provider())
         val id = provider.id
-        val url = AgentHttp.joinPath(prefs.baseUrl(id), provider.path)
+        val url = AgentHttp.joinPath(run.baseUrl, provider.path)
         if (!prefs.urlAllowed(url)) {
             return StreamResult(
                 "", emptyList(), 0, 0, false,
@@ -275,6 +306,8 @@ internal class AgentLoop(
             var open: AgentHttp.Open? = null
             try {
                 open = http.open(url, "POST", provider.headers(prefs.key(id)), body, AgentHttp.CONNECT_MS, userReadMs)
+                run.open = open
+                if (run.cancelled.get()) open.close()
                 val code = open.code
                 val ctype = open.contentType.lowercase()
                 if (code >= 400) {
@@ -304,6 +337,7 @@ internal class AgentLoop(
                 } else {
                     val sse = SseReader()
                     val timedOut = open.lines(readMs) { line ->
+                        if (run.cancelled.get()) return@lines
                         val ev = sse.line(line) ?: return@lines
                         if (sse.overflow) { truncated = true; return@lines }
                         if (provider.isTerminal(ev)) { sawTerminal = true; return@lines }
@@ -342,16 +376,17 @@ internal class AgentLoop(
             } catch (e: Exception) {
                 failure = Failure("degraded", e.javaClass.simpleName + ": " + (e.message ?: ""), true)
             } finally {
+                if (run.open === open) run.open = null
                 open?.close()
                 flush(run)
             }
 
+            if (run.cancelled.get()) {
+                return StreamResult(sb.toString(), emptyList(), inTok, outTok, false, Failure("cancelled", "已取消", false))
+            }
             if (failure?.stop == "retry") {
                 /* §11：5xx 且未出文本时重试 1 次 */
                 continue
-            }
-            if (run.cancelled.get()) {
-                return StreamResult(sb.toString(), emptyList(), inTok, outTok, false, Failure("cancelled", "已取消", false))
             }
             if (failure != null) return StreamResult(sb.toString(), emptyList(), inTok, outTok, truncated, failure)
             if (stopReason == "length" || stopReason == "max_tokens") truncated = true
@@ -361,11 +396,11 @@ internal class AgentLoop(
     }
 
     /** 85% 兜底压缩：同一模型再请求一次，要一段不超过 300 字的事实摘要。 */
-    private fun compact(turns: List<Turn>, readMs: Int): String? {
+    private fun compact(turns: List<Turn>, readMs: Int, model: String): String? {
         val provider = Provider.of(prefs.provider())
         val id = provider.id
         val req = ChatRequest(
-            model = prefs.model(),
+            model = model,
             system = ctxb.compactSystem,
             turns = listOf(Turn("user", ctxb.compactInput(turns))),
             maxTokens = 600,

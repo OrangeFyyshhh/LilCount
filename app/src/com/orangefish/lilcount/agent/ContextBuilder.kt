@@ -25,6 +25,15 @@ internal class ContextBuilder(private val svc: AgentServices) {
 
     fun systemText(): String = description + profile()
 
+    /** `@书名` 引用块（spec ascii-core §4.4）：只追加到系统提示，不改 description / systemText。 */
+    fun citationBlock(refs: List<BookCatalog.Ref>, hits: List<BookCatalog.Citation>): String {
+        if (refs.isEmpty() && hits.isEmpty()) return ""
+        val sb = StringBuilder("\n\n## 引用书籍")
+        if (refs.isNotEmpty()) sb.append("\n").append(refs.joinToString("、") { "《${it.title}》" })
+        for (h in hits) sb.append("\n- 《${h.title}》第 ${h.chapter} 章：${h.snippet}")
+        return sb.append("\n回答优先引用这些书并注明章节").toString()
+    }
+
     /** 历史消息（`agent_msg` 最近 limit 条，升序）：只取 user / assistant 的文本轮次。 */
     fun history(limit: Int = 40): List<Turn> {
         val out = ArrayList<Turn>()
