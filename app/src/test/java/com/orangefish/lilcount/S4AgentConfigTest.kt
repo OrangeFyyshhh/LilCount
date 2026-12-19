@@ -6,8 +6,8 @@ import com.orangefish.lilcount.agent.AgentModels
 import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.agent.Cancel
 import com.orangefish.lilcount.ui.DEFAULT_THEME
-import com.orangefish.lilcount.ui.THEME_AMBER
-import com.orangefish.lilcount.ui.THEME_BLUE
+import com.orangefish.lilcount.ui.THEME_INK
+import com.orangefish.lilcount.ui.THEME_PAPER
 import com.orangefish.lilcount.ui.normalizeTheme
 import com.orangefish.lilcount.ui.themeNightMode
 import java.io.ByteArrayOutputStream
@@ -477,14 +477,13 @@ class S4AgentConfigTest : S2ServicesTestBase() {
 
     @Test
     fun themeNormalizeAndNightMode() {
-        assertEquals(THEME_BLUE, DEFAULT_THEME)
-        for (raw in listOf("light", "dark", "auto", "", null, "other")) assertEquals(THEME_BLUE, normalizeTheme(raw))
-        assertEquals(THEME_BLUE, normalizeTheme("blue"))
-        assertEquals(THEME_AMBER, normalizeTheme("amber"))
+        assertEquals(THEME_INK, DEFAULT_THEME)
+        for (raw in listOf("ink", "blue", "amber", "light", "dark", "auto", "", null, "other")) assertEquals(THEME_INK, normalizeTheme(raw))
+        assertEquals(THEME_PAPER, normalizeTheme("paper"))
         val base = Configuration.UI_MODE_NIGHT_YES or 0x100
-        assertEquals(Configuration.UI_MODE_NIGHT_NO or 0x100, themeNightMode("light", base) and (Configuration.UI_MODE_NIGHT_MASK or 0x100))
+        assertEquals(Configuration.UI_MODE_NIGHT_NO or 0x100, themeNightMode("ink", base) and (Configuration.UI_MODE_NIGHT_MASK or 0x100))
         assertEquals(Configuration.UI_MODE_NIGHT_NO or 0x100, themeNightMode("blue", base))
         assertEquals(Configuration.UI_MODE_NIGHT_NO or 0x100, themeNightMode("dark", base))
-        assertEquals(Configuration.UI_MODE_NIGHT_YES or 0x100, themeNightMode("amber", Configuration.UI_MODE_NIGHT_NO or 0x100))
+        assertEquals(Configuration.UI_MODE_NIGHT_YES or 0x100, themeNightMode("paper", Configuration.UI_MODE_NIGHT_NO or 0x100))
     }
 }

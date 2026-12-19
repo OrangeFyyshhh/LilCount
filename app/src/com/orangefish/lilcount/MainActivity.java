@@ -176,17 +176,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** M5：状态栏 / 导航栏跟随主题 token（全部深底，恒清 light flags）。 */
+    /** M5：状态栏 / 导航栏跟随主题 token；paper（values-night）置 light flags，ink 清 light flags。 */
     private void applySystemBars() {
         int bg = getColor(R.color.t_bg);
         Window w = getWindow();
         w.setStatusBarColor(bg);
         w.setNavigationBarColor(bg);
         View decor = w.getDecorView();
+        boolean paper = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
         int flags = decor.getSystemUiVisibility();
         int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         if (Build.VERSION.SDK_INT >= 26) lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        flags &= ~lightFlags;
+        flags = paper ? (flags | lightFlags) : (flags & ~lightFlags);
         decor.setSystemUiVisibility(flags);
     }
 
@@ -1005,21 +1007,12 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** 跟随主题 token 改状态栏/导航栏颜色（两套主题均深底，恒清 light flags） */
+        /** 跟随主题 token 改状态栏/导航栏颜色；复用 applySystemBars（按当前 uiMode 置/清 light flags） */
         @JavascriptInterface
         public void setScheme(final String scheme) {
             runOnUiThread(new Runnable() {
                 public void run() {
-                    int bg = getColor(R.color.t_bg);
-                    Window w = getWindow();
-                    w.setStatusBarColor(bg);
-                    w.setNavigationBarColor(bg);
-                    View decor = w.getDecorView();
-                    int flags = decor.getSystemUiVisibility();
-                    int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    if (Build.VERSION.SDK_INT >= 26) lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                    flags &= ~lightFlags;
-                    decor.setSystemUiVisibility(flags);
+                    applySystemBars();
                 }
             });
         }

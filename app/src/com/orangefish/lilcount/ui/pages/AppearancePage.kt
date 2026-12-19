@@ -9,8 +9,8 @@ import android.widget.LinearLayout
 import com.orangefish.lilcount.MainActivity
 import com.orangefish.lilcount.ui.DEFAULT_THEME
 import com.orangefish.lilcount.ui.T
-import com.orangefish.lilcount.ui.THEME_AMBER
-import com.orangefish.lilcount.ui.THEME_BLUE
+import com.orangefish.lilcount.ui.THEME_INK
+import com.orangefish.lilcount.ui.THEME_PAPER
 import com.orangefish.lilcount.ui.color
 import com.orangefish.lilcount.ui.dp
 import com.orangefish.lilcount.ui.hairline
@@ -18,7 +18,7 @@ import com.orangefish.lilcount.ui.migrateTheme
 import com.orangefish.lilcount.ui.rounded
 import com.orangefish.lilcount.ui.themeNightMode
 import org.json.JSONObject
-/** 外观页（sidebar §8）：电子蓝/黑 · 琥珀橘/黑 双主题，切换即时重建且重启保持。 */
+/** 外观页（sidebar §8）：墨黑/白 · 纸白/黑 双主题，切换即时重建且重启保持。 */
 class AppearancePage(context: Context, deps: SidebarDeps) : SidebarPage(context, deps, "外观") {
     private var theme = DEFAULT_THEME
     override fun load() {
@@ -45,9 +45,9 @@ class AppearancePage(context: Context, deps: SidebarDeps) : SidebarPage(context,
         }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             topMargin = c.dp(T.space.l); bottomMargin = c.dp(T.space.s)
         })
-        content.addView(segmented(listOf("电子蓝 / 黑", "琥珀橘 / 黑"),
-            if (theme == THEME_AMBER) 1 else 0) { i ->
-            val next = if (i == 1) THEME_AMBER else THEME_BLUE
+        content.addView(segmented(listOf("墨黑 / 白", "纸白 / 黑"),
+            if (theme == THEME_PAPER) 1 else 0) { i ->
+            val next = if (i == 1) THEME_PAPER else THEME_INK
             // 先落盘再切主题；UiMode 变化由 MainActivity.onConfigurationChanged 触发 recreate。
             if (!writePrefs(JSONObject().put("scheme", next))) {
                 toast("设置写不进去")
@@ -93,7 +93,7 @@ class AppearancePage(context: Context, deps: SidebarDeps) : SidebarPage(context,
         if (Build.VERSION.SDK_INT < 31) return
         val manager = c.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager ?: return
         try {
-            manager.setApplicationNightMode(if (value == THEME_AMBER) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO)
+            manager.setApplicationNightMode(if (value == THEME_PAPER) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO)
         } catch (_: Throwable) {
             toast("下次启动生效")
         }
