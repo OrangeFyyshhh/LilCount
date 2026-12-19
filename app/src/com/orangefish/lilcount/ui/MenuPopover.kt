@@ -83,7 +83,8 @@ class MenuPopover(context: Context) : FrameLayout(context) {
     private var safeTop = 0
     private var regBack: BackDispatcher.Registration? = null
     init {
-        visibility = View.GONE
+        /* 用 INVISIBLE 而非 GONE：保持测量/布局，首次 open 时 width/height/anchor 已有效（否则首点 applyAnchor 提前返回导致面板不可见）。 */
+        visibility = View.INVISIBLE
         setBackgroundColor(0)
         isClickable = false
         clipChildren = false
@@ -228,6 +229,7 @@ class MenuPopover(context: Context) : FrameLayout(context) {
         render()
         visibility = View.VISIBLE
         applyAnchor()
+        if (width <= 0 || height <= 0) post { if (opened) { applyAnchor(); renderSelection(animateMarker = false) } }
         regBack?.cancel()
         regBack = BackDispatcher.register(BackDispatcher.LEVEL_OVERLAY) { if (opened) { close(); true } else false }
         scrim.animate().cancel()
@@ -254,12 +256,12 @@ class MenuPopover(context: Context) : FrameLayout(context) {
         panel.animate().cancel()
         val dur = context.motionDuration(T.motion.fast)
         if (dur <= 0L) {
-            visibility = View.GONE; scrim.alpha = 0f; panel.alpha = 1f; panel.translationY = 0f
+            visibility = View.INVISIBLE; scrim.alpha = 0f; panel.alpha = 1f; panel.translationY = 0f
         } else {
             scrim.animate().alpha(0f).setDuration(dur).setInterpolator(context.spring()).start()
             panel.animate().translationY(context.dp(PANEL_SLIDE_DP).toFloat()).alpha(0f)
                 .setDuration(dur).setInterpolator(context.spring()).withEndAction {
-                    if (!opened) { visibility = View.GONE; panel.alpha = 1f; panel.translationY = 0f }
+                    if (!opened) { visibility = View.INVISIBLE; panel.alpha = 1f; panel.translationY = 0f }
                 }.start()
         }
         listener?.onClose()

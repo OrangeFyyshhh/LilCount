@@ -588,6 +588,7 @@ public class MainActivity extends Activity {
             if (menuPopover.isOpen()) {
                 menuPopover.close();
             } else {
+                if (tabBar != null) menuPopover.syncAnchor(tabBar.getTop());
                 SidebarPageId last = navState.getLastMenuItem();
                 if (last != null) menuPopover.open(last); else menuPopover.open();
             }
