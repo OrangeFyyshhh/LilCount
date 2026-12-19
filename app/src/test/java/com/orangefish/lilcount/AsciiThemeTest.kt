@@ -3,8 +3,8 @@ package com.orangefish.lilcount
 import android.content.Context
 import com.orangefish.lilcount.ui.DEFAULT_THEME
 import com.orangefish.lilcount.ui.LedgerPaper
-import com.orangefish.lilcount.ui.THEME_AMBER
-import com.orangefish.lilcount.ui.THEME_BLUE
+import com.orangefish.lilcount.ui.THEME_INK
+import com.orangefish.lilcount.ui.THEME_PAPER
 import com.orangefish.lilcount.ui.T
 import com.orangefish.lilcount.ui.asciiBar
 import com.orangefish.lilcount.ui.catSlotColorRes
@@ -61,22 +61,22 @@ class AsciiThemeTest : S2ServicesTestBase() {
                     .put("prefs", JSONObject().put("scheme", value)).toString()))
             }
         }
-        assertEquals(THEME_BLUE, migrate(true))
+        assertEquals(THEME_INK, migrate(true))
         assertEquals(1, writes)
-        assertEquals(THEME_BLUE, ui.getString("scheme", ""))
-        assertEquals(THEME_BLUE, JSONObject(ds.snapshot()).getJSONObject("prefs").getString("scheme"))
-        assertEquals(THEME_BLUE, migrate(true))
+        assertEquals(THEME_INK, ui.getString("scheme", ""))
+        assertEquals(THEME_INK, JSONObject(ds.snapshot()).getJSONObject("prefs").getString("scheme"))
+        assertEquals(THEME_INK, migrate(true))
         assertEquals(1, writes)
-        ui.edit().putString("scheme", THEME_AMBER).commit()
-        assertEquals(THEME_AMBER, migrate(true))
+        ui.edit().putString("scheme", THEME_PAPER).commit()
+        assertEquals(THEME_PAPER, migrate(true))
         assertEquals(1, writes)
         for (raw in listOf("light", "auto", "", "weird")) {
             var w = 0
-            assertEquals(THEME_BLUE, migrateTheme(raw) { w++ })
+            assertEquals(THEME_INK, migrateTheme(raw) { w++ })
             assertEquals(1, w)
-            assertEquals(THEME_BLUE, migrateTheme("blue") { w++ })
-            assertEquals(1, w)
+            assertEquals(THEME_INK, migrateTheme("blue") { w++ })
+            assertEquals(2, w)
         }
-        assertEquals(THEME_AMBER, ui.getString("scheme", ""))
+        assertEquals(THEME_PAPER, ui.getString("scheme", ""))
     }
 }
