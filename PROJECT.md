@@ -785,3 +785,21 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - **验证**：`\.\gradlew.bat testDebugUnitTest --no-daemon --max-workers=1` → **44 文件 / 324 例 / 0 失败**（基线 248 + 新增 76；已知本机 Gradle/Kotlin daemon 偶发 JVM 崩溃，重试即过）；签名包 `out/LilCount-0.41.0.apk`（最后一次重建于含首点修复的 `2135d0a`：1,459,747 字节，SHA-256 `4ec4312829a6dd2c355f1fb78bda1e48a423cf8630db36bbe97b68394d40d1f6`；versionCode 42 / versionName 0.40.0 未改；签名证书 SHA-256 `255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28` 同基线）。
 - **模拟器实测**（Orca emulator / `emulator-5554`，Android API 36，1080×2400）：双主题切换即时生效且重启保持，主题 recreate ×9 无崩溃；三 tab（账本/智能体/菜单）选中态 glyph+label 可见；菜单浮层 9 项（统计/查询/书架/分享卡、方案/记忆/知识库、外观/设置）首次点击 tab 即向上弹出（冷启动/关闭重开/返回/主题 recreate 后首点均实测）、子页返回回原 tab 并重开浮层；模型/强度弹层全窗遮罩 + 底栏隐藏 + 返回先关；弹层内拉取模型 toast「已拉取 19 个模型」可见且不挡按钮；PromptBar 七工具项（＋/模型/中⌄/@///MIC/ATT/↑）360/411dp 完整；`@` 书目、`/查账 /搜书 /记账`、快捷菜单；设置页默认模型/默认思考档位；`ClearDataOps` 清 `agent_queue`/`agent_session` 与切配置清队列均有单测。
 - **未做 / 留待用户验收**：F7 真机队列流式冒烟（入队/编辑/撤回/打断并发送/自然结束自动发送）需真实模型流式，本轮未实机复现（`QueueEngineTest` / `PromptLogicTest` / `SessionQueueStoreTest` 覆盖）；非阻塞 minor：r3-m1 `deleteProfile` 换 active 时未清队列、r3-m2–m4 提示；真机与真实厂商 key 归用户验收；**未 push**，发版前仍待用户同意升版本号。
+
+### 12.29 2026-12-19 需求：黑白色调（单色）主题改版（用户已确认预览）
+
+**视觉预览（用户已过目并确认）**：`.orca-outbox/bw-preview/index.html`（单文件 HTML，5 屏：账本 / 智能体 / 菜单浮层 / 外观 / 记一笔；右上角与 `?theme=light` 可切换「墨黑 / 白」与「纸白 / 黑」）。用户原话：「这一版我喜欢，派下去实现」。
+
+- **主题**：把当前 ASCII 双主题（blue 电子蓝/黑、amber 琥珀橘/黑）替换为**黑白单色双主题**：默认「墨黑 / 白」（近黑底 + 纯白强调 + 灰阶），第二套「纸白 / 黑」（反相：纸白底 + 墨黑强调）；两套版式完全一致，只换 token。**全 app 零色相**：只允许黑 / 白 / 灰阶（含 alpha 灰），不得出现任何彩色。
+- **保留不变**：现有 ASCII 全部结构、交互、文案与功能口径（三 tab 账本/智能体/菜单、账本、智能体 ThoughtLine/PromptBar/排队、菜单浮层、全屏页、弹层、确认卡、仪表条、降级条、Toast、阅读器、分享卡、音效震动、状态栏/导航栏、扫描线与单色微光、等宽字体、低圆角、字符装饰 `::` `//` `[ ]` `▓░` `├└` `▮`）。只换 token 与颜色相关绘制，不改功能与交互。
+- **单色语义**：`accent` = 纯白（纸白主题为纯黑）+ 微光；`expense / income / save` 用灰阶明度三阶（并保留既有柱形/位置/文字区分）；`warn / danger` 用最高对比/加粗区分，不用红色；`cat1..cat5` 用 5 级灰阶（保留圆点/芯片/字符进度条区分）；具体值以 Codex 的 spec token 表为准（预览 HTML 的 CSS 变量为基线）。
+- **外观页**：两项文案改为「墨黑 / 白」「纸白 / 黑」（顺序固定，墨黑默认）；旧值（`blue` / `amber` / `light` / `dark` / `auto` / 缺失 / 未知）统一归一化为默认墨黑并幂等写回；切换即时全 app 生效（含系统栏）且重启保持。
+- **验收（可判定）**：
+  1. 全 app 无彩色：`res/values*/tokens.xml` 与 `ui/**`、`res/**` 中所有主题颜色均为灰阶（R=G=B 或纯黑/纯白 + alpha）；`rg` 检索无旧 blue/amber 色值或彩色 hex 残留（兼容层/注释除外，spec 列出清单）。
+  2. 外观页只有「墨黑 / 白」「纸白 / 黑」两项；默认墨黑；切换即时生效且重启保持；旧主题值迁移幂等（不删 DB 旧键）。
+  3. 墨黑 / 纸白 token 与预览一致（以 Codex spec §5 token 表为准）；两套主题版式一致仅换色。
+  4. 所有页面与组件（账本、智能体、菜单浮层、设置与全部全屏页、弹层、确认卡、仪表条、降级条、Toast、阅读器、分享卡、tab 栏）只走 `T.*` token，无硬编码色值残留（Codex spec 逐项排查并列出）。
+  5. 既有 324 例单测全绿 + 新增/更新主题测试（归一化/迁移幂等、灰阶断言）；签名包可覆盖安装；既有功能/交互/文案零回归。
+  6. 桌面小组件 / CrashActivity 范围与上一轮主题一致（不改则 spec 写明）；不改版本号 / 包名 / R8 / Gradle 依赖。
+  7. `AGENTS.md §10.6` 三条脱敏命令通过。
+- **流程**：pi（需求）→ Codex 设计（`design/bw-theme/spec.md`，预览稿复制进 `design/bw-theme/mock/index.html`）→ Codex 派 pi worker 实现 → 合并后新 Codex 会话只读评审（含 §10.6 G 项）→ 修复直至 approve；不 push，发版前另经用户同意升版本号。
