@@ -823,5 +823,5 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 
 #### 发版记录（2026-12-20，0.41.1）
 
-- 用户同意升版本号重发：`versionCode 44` / `versionName 0.41.1`（让已装错误 0.41.0 的设备可经应用内更新升级）；`build.ps1 -Version 0.41.1` 构建 `out/LilCount-0.41.1.apk`；`node --check app/assets/app.js` exit 0；模拟器覆盖安装验证 versionCode 44 且直接进入原生墨黑界面。
-- 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.1.apk`）与 GitHub Release `v0.41.1`（同一个 APK，同一 sha256）。
+- 用户同意升版本号重发：`versionCode 44` / `versionName 0.41.1`（让已装错误 0.41.0 的设备可经应用内更新升级）；`build.ps1 -Version 0.41.1` 构建 `out/LilCount-0.41.1.apk`（1,459,833 字节，SHA-256 `f85ee28a86bd65de5a0c035cb5d7132ba0abcd2aaa2baeeb60ca38644471880f`，证书 SHA-256 `255f63d8…033d28` 同基线）；`node --check app/assets/app.js` exit 0；模拟器覆盖安装验证 versionCode 44、清数据后全新启动直接进入原生墨黑界面。
+- 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.1.apk`，提交 `3c08ed9`）与 GitHub Release `v0.41.1`（同一个 APK，同一 sha256）；两边回下载 size/sha256 与 `update.json` 一致。
