@@ -64,7 +64,7 @@ composer (LinearLayout, 现挂载段)              // D5 改这段
      │       ├─ ToolSlash   "/"
      │       ├─ spacer (weight=1)
      │       ├─ ToolMic     "MIC"
-     │       ├─ ToolAttach  "⎘"
+     │       ├─ ToolAttach  "ATT"
      │       └─ SendButton  (FrameLayout 44×44 热区；内 32×32，↑ / ■ 两层交叉淡入)
      ├─ QuickPopover  quickPopover            // 贴卡片上沿
      ├─ AtPopover     atPopover
@@ -126,10 +126,10 @@ QueueCardsView (LinearLayout, vertical, 最大高 ~192dp, 内部 ScrollView)
 | 4 | `@` | 打开 `@` 弹层（空查询）；同时若光标处无 `@` 则先插入 `@` |
 | 5 | `/` | 打开 `/` 弹层（空查询）；同时若光标处无 `/` 则先插入 `/` |
 | 6 | `MIC` | `Toast.show(this, "即将支持")`，无状态变化 |
-| 7 | `⎘` | `Toast.show(this, "即将支持")`，无状态变化 |
+| 7 | `ATT` | `Toast.show(this, "即将支持")`，无状态变化 |
 
 - 模型 / 强度 chip 为 `accent` 文字 + `line` 描边；其余 chip 为 `ink2` + `line2` 描边。
-- 模型 chip 有上限宽 118dp，超长省略（`ellipsis`）；360 宽下继续收缩，不挤压其余项（`ToolMic`/`ToolAttach` 固定 22dp 宽）。
+- 模型 chip 有上限宽 118dp，超长省略（`ellipsis`）；360 宽下继续收缩，不挤压其余项（`ToolMic`/`ToolAttach` 用 `WRAP_CONTENT`、9sp、3dp 水平内边距，实测 360dp 整行完整）。
 
 ### 3.4 模型选择弹层（UI）
 
@@ -201,7 +201,7 @@ QueueCardsView (LinearLayout, vertical, 最大高 ~192dp, 内部 ScrollView)
 |---|---|
 | 输入框 hint | `问账本、问书里的说法` |
 | 输入前缀 | `>` |
-| 工具条 | `＋`、`<模型名> ⌄`、`<档位> ⌄`、`@`、`/`、`MIC`、`⎘` |
+| 工具条 | `＋`、`<模型名> ⌄`、`<档位> ⌄`、`@`、`/`、`MIC`、`ATT` |
 | 占位模型 chip | `选择模型` |
 | 无操作 toast | `即将支持` |
 | 快捷菜单 | `引用书目 @`、`命令 /`、`附件`（行尾 `即将支持`） |
@@ -295,8 +295,8 @@ QueueCardsView (LinearLayout, vertical, 最大高 ~192dp, 内部 ScrollView)
 
 ## 7. 验收标准（可判定）
 
-- **V1** 工具条在 390 与 360 宽下同时显示全部项：`＋`、模型 chip、强度 chip、`@`、`/`、`MIC`、`⎘`、发送键，无换行、无裁切、无横向滚动。
-- **V2** 点 `MIC` 或 `⎘` 弹出 toast `即将支持`，输入框内容、队列、模型/档位均不变。
+- **V1** 工具条在 390 与 360 宽下同时显示全部项：`＋`、模型 chip、强度 chip、`@`、`/`、`MIC`、`ATT`、发送键，无换行、无裁切、无横向滚动。
+- **V2** 点 `MIC` 或 `ATT` 弹出 toast `即将支持`，输入框内容、队列、模型/档位均不变。
 - **V3** 点模型 chip 打开弹层：行数 = 当前生效配置的缓存模型数；当前会话模型行显示 `●` 与选中样式；每行右侧有 ctx 标签；底部有 `[ 拉取模型 ]` 与新会话默认模型说明。
 - **V4** 当前配置无缓存时，模型弹层不显示模型行，而显示空态文案 + `[ 拉取模型 ]`；点按钮触发 D3 拉取，成功后出现列表并 toast `已拉取 N 个模型`，失败 toast 错误且按钮恢复。
 - **V5** 在模型弹层选另一模型：弹层关闭，chip 文案变为新模型；切到其它会话再切回，仍是该模型（D3 持久化）；新建会话后 chip 显示设置里的默认模型。

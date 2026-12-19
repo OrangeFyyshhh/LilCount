@@ -198,8 +198,11 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
     fun setActive(id: String): Boolean {
         val list = readProfiles()
         val p = list.firstOrNull { it.id == id } ?: return false
+        val prev = activeProfile().id
         sp.edit().putString("active", id).apply()
         syncPrefs(p)
+        /* r2-m3：切换生效配置时旧配置下未发出的队列不带过去。 */
+        if (prev != id) clearQueue()
         return true
     }
 

@@ -51,7 +51,7 @@ internal object ClearDataOps {
     val PREFS = listOf("lilcount.fund", "lilcount.ui", "lilcount.data", "lilcount.agent", "agent", "update")
     val TABLES = listOf("ledger", "portfolio", "pref", "memory", "proposal", "proposal_rev",
         "book_index", "book_chunk", "book_vec", "book_fts", "book_progress",
-        "agent_msg", "agent_run", "agent_badge")
+        "agent_msg", "agent_run", "agent_badge", "agent_queue", "agent_session")
 
     fun canConfirm(input: String, elapsedMs: Long, delayMs: Long = DELAY_MS): Boolean =
         elapsedMs >= delayMs && input.trim() == CONFIRM_WORD

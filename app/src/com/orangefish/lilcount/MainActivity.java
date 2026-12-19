@@ -747,6 +747,7 @@ public class MainActivity extends Activity {
     /** M6：根层最后一个满屏容器托管 ConfirmCard，层级在 reader / share / sidebar 之上。 */
     private void mountConfirmCenter(FrameLayout root) {
         FrameLayout layer = new FrameLayout(this);
+        layer.setTag("confirmCenterLayer");
         root.addView(layer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         confirmCenter = new ConfirmCenter(

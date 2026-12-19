@@ -154,6 +154,9 @@ class S3PagesTest : S2ServicesTestBase() {
             db.execSQL("INSERT OR REPLACE INTO memory (id,text,state,source_run,source_turn,created_at,last_hit,hit_count,archived_at) " +
                 "VALUES ('m1','记住','active','',0,1,0,0,NULL)")
             db.execSQL("INSERT OR REPLACE INTO pref (key,value) VALUES ('sound','true')")
+            db.execSQL("INSERT INTO agent_queue (text, created_at) VALUES ('q', 1)")
+            db.execSQL("INSERT OR REPLACE INTO agent_session (id, session_id, profile_id, model, effort, updated_at) " +
+                "VALUES (1, 's1', 'p1', 'm1', 'high', 1)")
         }
         for (name in listOf("lilcount.fund", "lilcount.ui", "lilcount.data", "agent")) {
             appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().putString("k", "v").commit()
@@ -168,8 +171,12 @@ class S3PagesTest : S2ServicesTestBase() {
             assertTrue(appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).all.isEmpty())
         }
         assertFalse(File(appCtx.filesDir, "books").exists())
+        assertEquals(0, count("agent_queue"))
+        assertEquals(0, count("agent_session"))
         assertTrue(ClearDataOps.TABLES.contains("book_fts"))
         assertTrue(ClearDataOps.TABLES.contains("book_progress"))
+        assertTrue(ClearDataOps.TABLES.contains("agent_queue"))
+        assertTrue(ClearDataOps.TABLES.contains("agent_session"))
     }
 
     @Test

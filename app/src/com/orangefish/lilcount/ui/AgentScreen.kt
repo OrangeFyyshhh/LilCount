@@ -1361,6 +1361,13 @@ class AgentScreen @JvmOverloads constructor(
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
     private fun toast(text: String) {
+        if (::promptBar.isInitialized && promptBar.isSheetOpen()) {
+            val content = rootView?.findViewById<View>(android.R.id.content) as? ViewGroup
+            if (content != null) {
+                Toast.show(content, text, promptBar.sheetHeightPx() + c.dp(12f))
+                return
+            }
+        }
         Toast.show(this, text)
     }
     private fun firstLine(s: String): String {

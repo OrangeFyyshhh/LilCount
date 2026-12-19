@@ -238,7 +238,9 @@ class PromptBarView(context: Context) : LinearLayout(context) {
         background = chipBg(c, if (accent) T.color.line else T.color.line2, T.color.highlight, 3f)
         isClickable = true; contentDescription = text0; setOnClickListener { onClick() }
     }
-    fun attachHost(host: FrameLayout) { sheetHost = host; ensureSheetOverlay() }
+    fun attachHost(host: FrameLayout) { sheetHost = host }
+    fun isSheetOpen(): Boolean = sheetOpen
+    fun sheetHeightPx(): Int = sheetPanel?.height ?: 0
     fun focusInput() {
         input.requestFocus(); input.setSelection(input.text.length)
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.showSoftInput(input, 0)
@@ -307,7 +309,13 @@ class PromptBarView(context: Context) : LinearLayout(context) {
             SendMode.DISABLED -> {}
         }
     }
-    private fun showComingSoon() = Toast.show(sheetHost ?: (rootView as? ViewGroup) ?: this, "即将支持")
+    private fun topContainer(): ViewGroup =
+        (rootView?.findViewById<View>(android.R.id.content) as? ViewGroup) ?: this
+    private fun showComingSoon() {
+        val msg = "即将支持"
+        if (sheetOpen) Toast.show(topContainer(), msg, sheetHeightPx() + c.dp(12f))
+        else Toast.show(sheetHost ?: (rootView as? ViewGroup) ?: this, msg)
+    }
     /* 输入 / 触发词（spec §3.6） */
     private fun cursor(): Int = input.selectionStart.let { if (it < 0) input.text?.length ?: 0 else it }
     private fun handleTextChanged(t: String, cur: Int) {
@@ -555,9 +563,16 @@ class PromptBarView(context: Context) : LinearLayout(context) {
             true
         }
     }
+    private fun bottomInsetOf(v: View): Int =
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            v.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())?.bottom ?: 0
+        else @Suppress("DEPRECATION") (v.rootWindowInsets?.systemWindowInsetBottom ?: 0)
+    /** R2-M3：弹层挂到 root（content 的直接子 View）中确认卡层之前，保证确认卡永远在弹层之上。 */
     private fun sheetContainer(host: FrameLayout): ViewGroup {
-        val content = host.rootView?.findViewById<View>(android.R.id.content) as? ViewGroup
-        return content ?: host
+        val content = host.rootView?.findViewById<View>(android.R.id.content) as? ViewGroup ?: return host
+        var v: View = host
+        while (v.parent is ViewGroup && v.parent !== content) v = v.parent as ViewGroup
+        return v as? ViewGroup ?: host
     }
     private fun openSheetOverlay(sheet: PromptSheet, s: PromptUiState) {
         val host = sheetHost ?: return
@@ -568,11 +583,13 @@ class PromptBarView(context: Context) : LinearLayout(context) {
         val container = sheetContainer(host)
         if (ov.parent !== container) {
             (ov.parent as? ViewGroup)?.removeView(ov)
-            container.addView(ov, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            val confirm = container.findViewWithTag<View>("confirmCenterLayer")
+            val at = if (confirm != null && confirm.parent === container) container.indexOfChild(confirm) else container.childCount
+            container.addView(ov, at, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
-        val bottomInset = container.rootWindowInsets?.systemWindowInsetBottom ?: 0
+        val bottomInset = bottomInsetOf(container)
         panel.setPadding(panel.paddingLeft, panel.paddingTop, panel.paddingRight, c.dp(14f) + bottomInset)
-        ov.visibility = View.VISIBLE; ov.bringToFront()
+        ov.visibility = View.VISIBLE
         val wasOpen = sheetOpen
         sheetOpen = true
         if (!wasOpen) TabBarOverlay.sheetShown()
@@ -723,7 +740,13 @@ class PromptBarView(context: Context) : LinearLayout(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         backReg.cancel()
-        if (sheetOpen) { sheetOpen = false; TabBarOverlay.sheetDismissed() }
-        sheetOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        /* R2-B1：不要在此同步对父容器 removeView（Activity recreate 时 content 正在遍历 detach 子 View，
+           会触发 ViewGroup.dispatchDetachedFromWindow NPE）；旧 overlay 随旧 content 销毁，这里只清引用。 */
+        if (sheetOpen) { sheetOpen = false; currentSheet = PromptSheet.NONE; TabBarOverlay.sheetDismissed() }
+        sheetOverlay?.visibility = View.GONE
+        sheetContentType = PromptSheet.NONE
+        sheetOverlay = null; sheetBackdrop = null; sheetPanel = null; sheetTitle = null; sheetSub = null; sheetBody = null
+        modelScroll = null; modelListBox = null; modelEmpty = null; pullBtn = null; modelNote = null
+        effBig = null; effEn = null; effRail = null; effLabels.clear(); lastModelKey = null
     }
 }

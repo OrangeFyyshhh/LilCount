@@ -18,7 +18,8 @@ object Toast {
     private var holdRunnable: Runnable? = null
     private var outRunnable: Runnable? = null
 
-    fun show(container: ViewGroup, message: String) {
+    @JvmOverloads
+    fun show(container: ViewGroup, message: String, bottomOffset: Int = 0) {
         val msg = message.trim()
         if (msg.isEmpty()) return
         val now = android.os.SystemClock.uptimeMillis()
@@ -42,7 +43,7 @@ object Toast {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            bottomMargin = ctx.dp(T.space.l) + container.insetBottom()
+            bottomMargin = ctx.dp(T.space.l) + container.insetBottom() + bottomOffset
             leftMargin = ctx.dp(T.space.l)
             rightMargin = ctx.dp(T.space.l)
         }
