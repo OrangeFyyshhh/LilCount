@@ -1,6 +1,6 @@
 # LilCount · 项目进度与关键信息
 
-> 最后更新：2026-12-20 · 版本 0.41.0（已发版：S0–S3 agent 化 + 原生 View + 黑白单色双主题）
+> 最后更新：2026-12-20 · 版本 0.41.1（已发版：agent 化 + 原生 View + 黑白单色双主题）
 > 新会话接手：先读这份，再动代码。
 
 ---
@@ -175,6 +175,7 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
   0 尺寸图写坏宽高、章尾图片页读不到、首次导入误报空间不足、EPUB 封面 404、压缩炸弹可绕过上限、导入中退出崩溃。
   评审轨迹 S3 r1 `2 blocker / 4 major` → r2 `1 blocker` → r3 `approve`；图片缩放那轮 r1 `1 major`（`inSampleSize` 只降不补）→ r2 `approve`。
 - 0.41.0（2026-12-20 已发版）：**agent 化 + 原生 View + 黑白单色双主题**。
+- 0.41.1（2026-12-20 已发版）：修正 0.41.0 首包 `UiFlags` 默认全关导致新装回旧 WebView 的问题，原生页默认全开。
   - S0（2026-12-16）：构建链路换 Gradle + Kotlin + AGP；`review-s0-20261216.md` approve，用户在模拟器上验收通过。
   - S1（2026-12-16）：`localStorage` → SQLite（`DataStore` / `Schema` / `Migration` / `SqlTool` / `FtsTokenizer`）；
     独立复核 `review-s1-independent-20261216.md` changes-required → 修复 → `review-s1-fix3-20261217.md` approve。
@@ -819,3 +820,8 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - 用户同意发版并升级版本号：`versionCode 43` / `versionName 0.41.0`；`build.ps1 -Version 0.41.0` 构建成功，`out/LilCount-0.41.0.apk`（1,459,837 字节，SHA-256 `f20ba10e29744ca71269ec363f9243138c4ffddf5a32e947144131bb74b47563`，证书 SHA-256 `255f63d8…033d28` 同基线）；`node --check app/assets/app.js` exit 0；模拟器覆盖安装并冷启动确认墨黑主题渲染正常。
 - 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.0.apk`）与 GitHub Release `v0.41.0`（同一个 APK，同一 sha256）。
 - **发错包修正（2026-12-20）**：首版 0.41.0 忘了把 `UiFlags` 五个原生页开关默认值翻成 `true`，新装设备回落到旧 WebView（开发中间态）。修正为默认全开（原生页为默认界面），单测 327 例全绿，重新构建 `out/LilCount-0.41.0.apk`（1,459,841 字节，SHA-256 `1ab5a69bc7dad1267a56769d407f77419145d2c4bf2eb7dc6ccaeda1369ad8f3`），模拟器全新安装确认原生墨黑主题。按 §11.4 覆盖 Gitee `dl/` + `update.json`，GitHub Release 删除旧资源后重传同一修正包（tag `v0.41.0` 不动）。
+
+#### 发版记录（2026-12-20，0.41.1）
+
+- 用户同意升版本号重发：`versionCode 44` / `versionName 0.41.1`（让已装错误 0.41.0 的设备可经应用内更新升级）；`build.ps1 -Version 0.41.1` 构建 `out/LilCount-0.41.1.apk`；`node --check app/assets/app.js` exit 0；模拟器覆盖安装验证 versionCode 44 且直接进入原生墨黑界面。
+- 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.1.apk`）与 GitHub Release `v0.41.1`（同一个 APK，同一 sha256）。
