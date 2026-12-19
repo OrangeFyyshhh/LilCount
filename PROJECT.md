@@ -803,3 +803,12 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
   6. 桌面小组件 / CrashActivity 范围与上一轮主题一致（不改则 spec 写明）；不改版本号 / 包名 / R8 / Gradle 依赖。
   7. `AGENTS.md §10.6` 三条脱敏命令通过。
 - **流程**：pi（需求）→ Codex 设计（`design/bw-theme/spec.md`，预览稿复制进 `design/bw-theme/mock/index.html`）→ Codex 派 pi worker 实现 → 合并后新 Codex 会话只读评审（含 §10.6 G 项）→ 修复直至 approve；不 push，发版前另经用户同意升版本号。
+
+#### 完成记录（2026-12-19，评审 approve）
+
+- **S1 设计（Codex）**：`design/bw-theme/spec.md` + `design/bw-theme/mock/index.html`（与 `.orca-outbox/bw-preview/index.html` 字节一致），提交 `9cdd8bd` / `bcaf42f`；设计者按契约派 pi worker（主路由 `magpie/workbuddy-ai/deepseek-v4.1-flash --effort high`，备选 `magpie/agnes-cn/agnes-3.0-flash`）。
+- **S2 实现（pi worker）**：`OrangeFyyshhh/bw-theme`（`3d59a11`，8 文件 `+200 / −99`：两个 `tokens.xml` 灰阶值表、`Scheme.kt`（`THEME_INK` / `THEME_PAPER`，旧值归一化 `ink`）、`AppearancePage.kt`（「墨黑 / 白」「纸白 / 黑」）、`MainActivity.java`（系统栏按 uiMode 置/清 light flags）、`AsciiThemeTest` / `S4AgentConfigTest` 更新 + 新 `BwThemeTest.kt`）。
+- **合并**：`9c904fb merge(bw-theme)`；合并后 `testDebugUnitTest` → **327 例 / 0 失败**；签名包 `out/LilCount-0.41.0.apk`（1,459,825 字节，SHA-256 `8970A708021FFCEB8F6AB39C8469A69CCCD6B165A2F3870265A906072C882883`；versionCode 42 / versionName 0.40.0 未改，签名证书 SHA-256 `255f63d8…033d28` 同基线）；`node --check app/assets/app.js` exit 0。
+- **S3 评审（Codex 新会话只读）**：`design/bw-theme/review-20261219.md` **approve**（0 blocker / 0 major / 1 minor / 2 nit）；27 个 `t_*` 全灰阶且与 spec 逐项一致，旧 blue/amber 残留零命中，不改范围零 diff，包内 color 与源码 0 差异；§10.6 三条命令 G 项通过（本轮 diff 新增行 0 命中）。
+- **非阻塞记录**：minor — spec 文本多处写「25 个 `t_*`」实为 27（实现/表/测试均为 27，仅叙述笔误）；nit — `AppearancePage.kt:21` 注释空格差异、`BwThemeTest` 对比度断言比 spec 更严。
+- **遗留**：未在模拟器/真机复验两主题切换与系统栏图标（真机验收归用户）；**未 push**，发版前待用户同意升版本号；桌面小组件 / `CrashActivity` 按 spec 例外未改。
