@@ -818,3 +818,4 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 
 - 用户同意发版并升级版本号：`versionCode 43` / `versionName 0.41.0`；`build.ps1 -Version 0.41.0` 构建成功，`out/LilCount-0.41.0.apk`（1,459,837 字节，SHA-256 `f20ba10e29744ca71269ec363f9243138c4ffddf5a32e947144131bb74b47563`，证书 SHA-256 `255f63d8…033d28` 同基线）；`node --check app/assets/app.js` exit 0；模拟器覆盖安装并冷启动确认墨黑主题渲染正常。
 - 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.0.apk`）与 GitHub Release `v0.41.0`（同一个 APK，同一 sha256）。
+- **发错包修正（2026-12-20）**：首版 0.41.0 忘了把 `UiFlags` 五个原生页开关默认值翻成 `true`，新装设备回落到旧 WebView（开发中间态）。修正为默认全开（原生页为默认界面），单测 327 例全绿，重新构建 `out/LilCount-0.41.0.apk`（1,459,841 字节，SHA-256 `1ab5a69bc7dad1267a56769d407f77419145d2c4bf2eb7dc6ccaeda1369ad8f3`），模拟器全新安装确认原生墨黑主题。按 §11.4 覆盖 Gitee `dl/` + `update.json`，GitHub Release 删除旧资源后重传同一修正包（tag `v0.41.0` 不动）。
