@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LilCount · 黑白单色界面方向</title>
+<style>
+  /* ---------- 画板（预览外壳） ---------- */
+  body[data-theme="dark"]{
+    --bg:#050505; --surface:#0C0C0C; --surface2:#141414; --surface3:#1E1E1E;
+    --line:rgba(255,255,255,.34); --line2:rgba(255,255,255,.15); --sep:rgba(255,255,255,.16);
+    --ink:#F2F2F2; --ink2:#B6B6B6; --ink3:#808080;
+    --accent:#FFFFFF; --accent2:#D6D6D6; --onAccent:#050505;
+    --expense:#EDEDED; --income:#A6A6A6; --save:#6F6F6F; --warn:#CFCFCF; --danger:#FFFFFF;
+    --cat1:#F2F2F2; --cat2:#C2C2C2; --cat3:#949494; --cat4:#6A6A6A; --cat5:#454545;
+    --glow:rgba(255,255,255,.22); --wash:rgba(255,255,255,.18);
+    --scan:rgba(255,255,255,.022);
+    --page:#0B0B0B; --page-ink:#EDEDED; --page-ink2:#8A8A8A; --page-ink3:#5C5C5C;
+    --page-line:rgba(255,255,255,.12); --page-card:#111111;
+  }
+  body[data-theme="light"]{
+    --bg:#F5F5F5; --surface:#FFFFFF; --surface2:#ECECEC; --surface3:#E0E0E0;
+    --line:rgba(0,0,0,.34); --line2:rgba(0,0,0,.15); --sep:rgba(0,0,0,.16);
+    --ink:#0A0A0A; --ink2:#4A4A4A; --ink3:#767676;
+    --accent:#0A0A0A; --accent2:#333333; --onAccent:#FFFFFF;
+    --expense:#111111; --income:#5A5A5A; --save:#8A8A8A; --warn:#6E6E6E; --danger:#000000;
+    --cat1:#111111; --cat2:#4A4A4A; --cat3:#757575; --cat4:#9C9C9C; --cat5:#C4C4C4;
+    --glow:rgba(0,0,0,.16); --wash:rgba(0,0,0,.10);
+    --scan:rgba(0,0,0,.025);
+    --page:#EFEFEF; --page-ink:#0A0A0A; --page-ink2:#5C5C5C; --page-ink3:#8A8A8A;
+    --page-line:rgba(0,0,0,.12); --page-card:#FFFFFF;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--page); color:var(--page-ink);
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Cascadia Mono",
+                 "Noto Sans Mono CJK SC", "Microsoft YaHei", monospace;
+    padding:40px 28px 72px; -webkit-font-smoothing:antialiased;
+    transition:background .2s ease,color .2s ease;
+  }
+  .board{max-width:1680px;margin:0 auto}
+  .board-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px 24px;margin-bottom:28px}
+  .board-head .eyebrow{font-size:10px;letter-spacing:.22em;color:var(--page-ink3);text-transform:uppercase}
+  .board-head h1{margin:8px 0 6px;font-size:30px;letter-spacing:-.02em;font-weight:700}
+  .board-head p{margin:0;font-size:12px;line-height:1.8;color:var(--page-ink2);max-width:720px}
+  .spacer{flex:1}
+  .theme-switch{display:flex;gap:6px;border:1px solid var(--page-line);border-radius:6px;padding:4px;background:var(--page-card)}
+  .theme-switch button{
+    font:inherit;font-size:11px;letter-spacing:.08em;color:var(--page-ink2);
+    background:transparent;border:0;border-radius:4px;padding:8px 14px;cursor:pointer;
+  }
+  .theme-switch button.on{background:var(--accent);color:var(--onAccent);font-weight:700}
+  .screens{display:flex;flex-wrap:wrap;gap:32px 28px;align-items:flex-start}
+  .card{width:390px;display:flex;flex-direction:column;gap:12px}
+  .cap{display:flex;align-items:baseline;gap:10px;padding:0 2px}
+  .cap .no{font-size:10px;letter-spacing:.18em;color:var(--page-ink3)}
+  .cap h2{margin:0;font-size:15px;font-weight:700;letter-spacing:.02em}
+  .cap .note{margin-left:auto;font-size:10px;color:var(--page-ink3)}
+
+  /* ---------- 手机框 390×844 ---------- */
+  .phone{
+    position:relative;width:390px;height:844px;flex:none;overflow:hidden;
+    background:var(--bg);color:var(--ink);
+    border:1px solid var(--page-line);border-radius:30px;
+    box-shadow:0 24px 60px rgba(0,0,0,.35);
+    display:flex;flex-direction:column;
+    transition:background .2s ease,color .2s ease;
+  }
+  .phone::before{
+    content:"";position:absolute;left:0;right:0;top:0;height:340px;pointer-events:none;z-index:0;
+    background:radial-gradient(ellipse at 50% 0%, var(--glow), transparent 68%);opacity:.55;
+  }
+  .phone::after{
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:60;
+    background:repeating-linear-gradient(to bottom, transparent 0 2px, var(--scan) 2px 3px);
+  }
+  .phone > *{position:relative;z-index:1}
+
+  .status{flex:none;height:30px;padding:0 20px;display:flex;align-items:center;justify-content:space-between;
+    font-size:10px;color:var(--ink2);letter-spacing:.06em}
+  .status .sig{letter-spacing:.12em}
+
+  /* 通用小件 */
+  .tag{font-size:9px;font-weight:500;letter-spacing:.14em;color:var(--accent)}
+  .chip{display:inline-flex;align-items:center;font-size:10px;line-height:1;padding:5px 7px;border-radius:4px;
+    border:1px solid var(--line);color:var(--accent);background:transparent;white-space:nowrap}
+  .chip.mut{border-color:var(--line2);color:var(--ink2)}
+  .mono-num{font-variant-numeric:tabular-nums}
+
+  /* ---------- 账本页 ---------- */
+  .scr{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  .ledger{padding:6px 20px 0;gap:0}
+  .hero-top{display:flex;flex-direction:column;gap:6px}
+  .seg{display:flex;gap:18px;font-size:13px;color:var(--ink3)}
+  .seg span{position:relative;padding-bottom:5px}
+  .seg .on{color:var(--accent);font-weight:700}
+  .seg .on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:2px;background:var(--accent)}
+  .month-nav{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--ink2)}
+  .month-nav .arr{color:var(--ink2);font-size:15px;padding:0 6px}
+  .month-nav .arr.dim{opacity:.25}
+  .hero-date-row{display:flex;align-items:center;justify-content:space-between;margin-top:2px}
+  .hero-date{font-size:11px;color:var(--ink3)}
+
+  .hero{padding:10px 0 8px}
+  .hero .big{font-size:34px;font-weight:700;line-height:1.15;color:var(--accent);
+    text-shadow:0 0 14px var(--glow);margin-top:4px;font-variant-numeric:tabular-nums}
+  .hero .big small{font-size:15px;font-weight:400;color:var(--ink3);text-shadow:none;margin-right:2px}
+  .hero .delta{margin-top:4px;font-size:11px;color:var(--ink3)}
+  .hero .delta b{color:var(--ink2);font-weight:500}
+
+  .strip{display:flex;border-top:1px solid var(--sep);border-bottom:1px solid var(--sep);padding:8px 0;margin-bottom:10px}
+  .strip > div{flex:1;display:flex;flex-direction:column;gap:3px;padding-left:10px;border-left:1px solid var(--sep)}
+  .strip > div:first-child{padding-left:0;border-left:0}
+  .strip .k{font-size:9px;letter-spacing:.06em;color:var(--ink3)}
+  .strip .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+  .strip .v.income{color:var(--income)} .strip .v.save{color:var(--save)} .strip .v.net{color:var(--ink)}
+
+  .panel{position:relative;background:var(--surface);border:1px solid var(--sep);border-radius:6px;padding:8px 10px 6px;margin-bottom:8px}
+  .panel-cap{position:absolute;top:-6px;right:10px;background:var(--bg);padding:0 4px;font-size:9px;letter-spacing:.14em;color:var(--accent)}
+  .wk{display:flex;align-items:flex-end;gap:2px}
+  .wk-nav{width:18px;text-align:center;font-size:14px;color:var(--ink2);padding-bottom:22px}
+  .wk-nav.dim{opacity:.25}
+  .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px}
+  .bar-col .amt{font-size:11px;color:var(--ink2);min-height:14px;font-variant-numeric:tabular-nums}
+  .bar-col .amt.inc{color:var(--income)} .bar-col .amt.sav{color:var(--save)}
+  .bars{height:58px;display:flex;align-items:flex-end;gap:3px}
+  .bars i{display:block;border-radius:1px 1px 0 0}
+  .bars .e{width:6px;background:var(--expense)}
+  .bars .i{width:4px;background:var(--income);opacity:.55}
+  .bars .s{width:4px;background:var(--save)}
+  .bar-col.sel .e{width:6px;background:var(--accent);box-shadow:0 0 10px var(--glow)}
+  .bar-col .wd{font-size:11px;color:var(--ink3)}
+  .bar-col.sel .wd{color:var(--ink);font-weight:600}
+  .bar-col .md{font-size:9px;color:var(--ink3)}
+  .legend{display:flex;gap:14px;justify-content:center;margin-top:5px;font-size:10px;color:var(--ink3)}
+  .legend span{display:flex;align-items:center;gap:5px}
+  .legend i{display:block;width:16px;height:1px}
+  .legend .le{background:var(--expense)} .legend .li{background:var(--income)} .legend .ls{background:var(--save)}
+
+  .row-action{display:flex;align-items:center;justify-content:space-between;
+    border-top:1px solid var(--sep);border-bottom:1px solid var(--sep);padding:11px 2px;font-size:15px;color:var(--ink)}
+  .row-action .chev{color:var(--ink3)}
+
+  .cat-block{padding:9px 0 4px}
+  .catbar{display:flex;gap:2px;height:8px;margin:6px 0 8px}
+  .catbar i{display:block;height:100%;border-radius:2px}
+  .cat-row{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:12px}
+  .cat-row .dot{width:6px;height:6px;border-radius:50%;flex:none}
+  .cat-row .nm{width:30px;color:var(--ink2);flex:none}
+  .cat-row .pbar{flex:1;font-size:11px;letter-spacing:.02em;white-space:nowrap;overflow:hidden}
+  .cat-row .pbar .full{color:var(--cat1)} .cat-row .pbar .empty{color:var(--surface3)}
+  .cat-row .amt{width:64px;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+  .cat-row .pct{width:34px;text-align:right;font-size:10px;color:var(--ink3)}
+
+  .listhead{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ink3);padding:6px 0 4px}
+  .dayhead{font-size:11px;color:var(--ink3);padding:2px 0 5px;border-bottom:1px solid var(--sep)}
+  .rec{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--sep);font-size:14px}
+  .rec .tm{width:38px;font-size:10px;color:var(--ink3);flex:none;font-variant-numeric:tabular-nums}
+  .rec .nt{flex:1;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rec .ct{font-size:9px;padding:3px 5px;border:1px solid var(--line2);border-radius:4px;color:var(--accent);letter-spacing:.02em}
+  .rec .val{font-size:14px;font-variant-numeric:tabular-nums;width:74px;text-align:right}
+  .rec .val.e{color:var(--expense)} .rec .val.i{color:var(--income)} .rec .val.s{color:var(--save)}
+  .hint{font-size:10px;color:var(--ink3);padding:8px 0 4px}
+
+  /* ---------- 底部三 tab ---------- */
+  .tabbar{position:relative;flex:none;height:76px;padding-bottom:14px;background:var(--surface);
+    border-top:1px solid var(--line);display:flex;z-index:5}
+  .tabbar .blob{position:absolute;top:7px;left:3.67%;width:26%;height:48px;border-radius:4px;
+    background:var(--accent);box-shadow:0 0 18px var(--glow);transition:left .2s cubic-bezier(.22,1,.36,1)}
+  .tabbar[data-on="1"] .blob{left:37%}
+  .tabbar[data-on="2"] .blob{left:70.33%}
+  .tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    padding-bottom:3px;position:relative;z-index:1;font-size:10px;letter-spacing:.1em;color:var(--ink3)}
+  .tab .g{font-size:17px;line-height:1}
+  .tab.on{color:var(--onAccent)}
+
+  /* ---------- 智能体页 ---------- */
+  .agent-top{flex:none;display:flex;align-items:center;gap:8px;padding:6px 16px 8px}
+  .agent-top .ttl{font-size:18px;font-weight:700;letter-spacing:.06em}
+  .agent-top .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--glow)}
+  .agent-top .newchat{margin-left:auto;font-size:11px;padding:6px 10px;border:1px solid var(--line2);border-radius:4px;color:var(--ink2)}
+  .msgs{flex:1;min-height:0;overflow:hidden;padding:6px 16px 0;display:flex;flex-direction:column;gap:12px}
+  .bubble-user{align-self:flex-end;max-width:82%;background:var(--surface2);border:1px solid var(--line2);
+    border-radius:6px;padding:9px 11px;font-size:13px;line-height:1.5;color:var(--ink)}
+  .thought{display:flex;flex-direction:column;gap:4px}
+  .t-head{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2);padding:2px 0}
+  .t-head .t-glyph{color:var(--accent);font-size:13px;text-shadow:0 0 8px var(--glow)}
+  .t-head .t-timer{margin-left:auto;font-size:10px;color:var(--ink3);font-variant-numeric:tabular-nums}
+  .t-head .t-chev{font-size:11px;color:var(--ink3);margin-left:6px}
+  .t-steps{display:flex;flex-direction:column;gap:3px;padding-left:2px}
+  .t-step{display:flex;gap:6px;font-size:11px;line-height:1.5;color:var(--ink2)}
+  .t-step .br{color:var(--line2)}
+  .t-step .mk{width:12px;color:var(--accent)}
+  .t-step .mk.run{color:var(--ink3)}
+  .t-step em{font-style:normal;color:var(--ink3);font-size:10px}
+  .answer{font-size:14px;line-height:1.65;color:var(--ink)}
+  .answer b{color:var(--accent);font-weight:700;text-shadow:0 0 10px var(--glow)}
+  .answer .sub{display:block;margin-top:6px;font-size:11px;color:var(--ink3)}
+  .answer ul{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--ink2)}
+  .answer li{display:flex;justify-content:space-between;border-bottom:1px dashed var(--sep);padding-bottom:3px}
+  .meter{display:flex;align-items:center;gap:8px;font-size:9px;color:var(--ink3);padding:2px 0}
+  .meter .rail{flex:1;height:3px;border-radius:2px;background:var(--surface3);overflow:hidden}
+  .meter .rail i{display:block;width:12%;height:100%;background:var(--accent);box-shadow:0 0 6px var(--glow)}
+  .composer{flex:none;padding:0 12px 8px;display:flex;flex-direction:column;gap:6px}
+  .qcard{background:var(--surface);border:1px solid var(--line2);border-radius:6px;padding:7px 9px;display:flex;flex-direction:column;gap:5px}
+  .qtop{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--ink2)}
+  .qtop .qtag{font-size:9px;letter-spacing:.1em;color:var(--accent)}
+  .qtop .qtxt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink2)}
+  .qacts{display:flex;gap:12px;font-size:10px;color:var(--ink3)}
+  .qacts .go{margin-left:auto;color:var(--accent)}
+  .prompt{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 10px 8px;
+    box-shadow:0 0 22px -8px var(--glow)}
+  .p-input{display:flex;gap:6px;font-size:13px;color:var(--ink3);min-height:22px}
+  .p-input .pfx{color:var(--accent)}
+  .p-tools{display:flex;align-items:center;gap:5px;margin-top:8px;font-size:10px;color:var(--ink2)}
+  .p-tools .tool{padding:3px 5px;border:1px solid var(--line2);border-radius:4px;white-space:nowrap}
+  .p-tools .tool.hot{border-color:var(--line);color:var(--accent)}
+  .p-tools .tool.model{max-width:118px;overflow:hidden;text-overflow:ellipsis}
+  .p-tools .grow{flex:1}
+  .p-tools .micro{font-size:9px;color:var(--ink3);padding:3px 2px}
+  .send{width:32px;height:32px;border-radius:4px;background:var(--accent);color:var(--onAccent);
+    display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;
+    box-shadow:0 0 14px var(--glow);flex:none}
+
+  /* ---------- 菜单浮层 ---------- */
+  .menu-stage{flex:1;min-height:0;position:relative;overflow:hidden}
+  .menu-bg{position:absolute;inset:0;padding:6px 20px 0;display:flex;flex-direction:column}
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);z-index:2}
+  body[data-theme="light"] .scrim{background:rgba(20,20,20,.32)}
+  .menu-panel{position:absolute;right:8px;bottom:8px;width:322px;z-index:3;
+    background:var(--surface);border:1px solid var(--line);border-radius:6px;
+    box-shadow:0 0 28px -6px var(--glow), 0 18px 40px rgba(0,0,0,.45);padding:10px 10px 8px}
+  .menu-head{display:flex;align-items:baseline;gap:8px;border-bottom:1px solid var(--sep);padding-bottom:6px;margin-bottom:6px}
+  .menu-head .mt{font-size:10px;letter-spacing:.18em;color:var(--accent)}
+  .menu-head .mh{margin-left:auto;font-size:9px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .grp{margin-bottom:2px}
+  .g-head{display:flex;align-items:center;gap:6px;height:32px;font-size:11px;color:var(--ink2);letter-spacing:.06em}
+  .g-head .ga{width:10px;text-align:center;font-size:10px;color:var(--accent)}
+  .g-head .gc{margin-left:auto;font-size:9px;color:var(--ink3)}
+  .g-kids{margin-left:14px;padding-left:14px;border-left:1px solid var(--line2);display:flex;flex-direction:column}
+  .kid{position:relative;display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:12px;color:var(--ink2);border-radius:2px}
+  .kid .ki{width:14px;text-align:center;font-size:11px;color:var(--ink3)}
+  .kid::before{content:"├";position:absolute;left:-14px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--line2)}
+  .kid:last-child::before{content:"└"}
+  .kid.sel{background:linear-gradient(90deg, var(--wash), transparent 85%);color:var(--ink)}
+  .kid.sel .ki{color:var(--accent)}
+  .kid.sel::before{color:var(--accent)}
+  .kid .mark{position:absolute;left:-30px;top:50%;transform:translateY(-50%);width:16px;height:16px;border-radius:2px;
+    background:var(--accent);color:var(--onAccent);font-size:10px;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 0 10px var(--glow)}
+
+  /* ---------- 全屏子页（外观） ---------- */
+  .page-top{flex:none;display:flex;align-items:center;gap:10px;padding:8px 16px 10px}
+  .page-top .back{font-size:16px;color:var(--ink2)}
+  .page-top .pt{font-size:15px;font-weight:700;letter-spacing:.04em}
+  .page-body{flex:1;min-height:0;padding:4px 16px 24px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+  .seg2{display:flex;gap:6px}
+  .seg2 .opt{flex:1;text-align:center;font-size:12px;padding:10px 4px;border-radius:4px;
+    background:var(--surface2);color:var(--ink2);border:1px solid transparent}
+  .seg2 .opt.on{background:var(--accent);color:var(--onAccent);font-weight:700;box-shadow:0 0 16px var(--glow)}
+  .card-box{background:var(--surface);border:1px solid var(--sep);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:6px}
+  .card-box .lbl{font-size:11px;color:var(--ink3)}
+  .card-box .amt{font-size:20px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+  .card-box .btn{margin-top:4px;height:44px;border-radius:4px;background:var(--accent);color:var(--onAccent);
+    display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;box-shadow:0 0 16px var(--glow)}
+  .page-note{font-size:11px;color:var(--ink3);line-height:1.6}
+  .token-list{display:flex;flex-direction:column;gap:6px;margin-top:2px}
+  .tk-row{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--ink3)}
+  .tk-row .sw{width:22px;height:14px;border-radius:2px;border:1px solid var(--line2)}
+  .tk-row .nm{width:110px;color:var(--ink2)}
+
+  /* ---------- 记一笔弹层 ---------- */
+  .sheet-stage{flex:1;min-height:0;position:relative;overflow:hidden}
+  .sheet-bg{position:absolute;inset:0;padding:6px 20px 0;display:flex;flex-direction:column}
+  .sheet{position:absolute;left:0;right:0;bottom:0;z-index:3;background:var(--surface);
+    border-top:1px solid var(--line);border-radius:8px 8px 0 0;padding:8px 16px 18px;
+    box-shadow:0 -12px 40px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:10px}
+  .grab{width:34px;height:3px;border-radius:2px;background:var(--line);margin:0 auto}
+  .sheet h3{margin:0;font-size:15px;font-weight:700;letter-spacing:.02em}
+  .sheet .sub{font-size:10px;color:var(--ink3)}
+  .seg3{display:flex;gap:0;border:1px solid var(--line2);border-radius:4px;overflow:hidden}
+  .seg3 .s{flex:1;text-align:center;font-size:12px;padding:8px 0;color:var(--ink3)}
+  .seg3 .s.on{background:var(--accent);color:var(--onAccent);font-weight:700}
+  .amt-row{display:flex;align-items:baseline;gap:4px;border-bottom:1px solid var(--sep);padding:2px 0 8px}
+  .amt-row .cur{font-size:15px;color:var(--ink3)}
+  .amt-row .val{font-size:28px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+  .amt-row .caret{width:2px;height:24px;background:var(--accent);box-shadow:0 0 8px var(--glow);align-self:center}
+  .field-lbl{font-size:9px;letter-spacing:.14em;color:var(--accent)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chips .c{font-size:11px;padding:6px 8px;border:1px solid var(--line2);border-radius:4px;color:var(--ink2)}
+  .chips .c.on{background:var(--accent);color:var(--onAccent);border-color:var(--accent);font-weight:700}
+  .inp{background:var(--surface2);border:1px solid var(--sep);border-radius:4px;height:40px;
+    display:flex;align-items:center;padding:0 10px;font-size:12px;color:var(--ink2);justify-content:space-between}
+  .sheet-actions{display:flex;gap:8px;margin-top:2px}
+  .sheet-actions .save{flex:1;height:46px;border-radius:4px;background:var(--accent);color:var(--onAccent);
+    display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;box-shadow:0 0 16px var(--glow)}
+  .sheet-actions .del{width:74px;height:46px;border-radius:4px;border:1px solid var(--sep);color:var(--ink2);
+    display:flex;align-items:center;justify-content:center;font-size:12px}
+
+  /* ---------- 底部说明 ---------- */
+  .board-foot{margin-top:40px;border-top:1px solid var(--page-line);padding-top:18px;
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px 32px}
+  .foot-col h3{margin:0 0 8px;font-size:11px;letter-spacing:.14em;color:var(--page-ink3);font-weight:500}
+  .foot-col p,.foot-col li{font-size:11px;line-height:1.9;color:var(--page-ink2);margin:0}
+  .foot-col ul{margin:0;padding-left:16px}
+  .swatches{display:flex;flex-wrap:wrap;gap:6px}
+  .swatches span{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:var(--page-ink2);
+    border:1px solid var(--page-line);border-radius:4px;padding:4px 7px}
+  .swatches i{width:10px;height:10px;border-radius:2px;display:block;border:1px solid var(--page-line)}
+</style>
+</head>
+<body data-theme="dark">
+<div class="board">
+  <header class="board-head">
+    <div>
+      <div class="eyebrow">LilCount · UI direction · monochrome</div>
+      <h1>黑白 · 单色界面方向</h1>
+      <p>沿用现有 ASCII 结构（三 tab / 账本 / 智能体 / 菜单浮层 / 全屏页 / 弹层），只把配色收成纯黑、纯白与灰阶：
+         强调 = 纯白，语义区分靠灰阶明度 + 字符标记；两套单色主题「墨黑 / 白」与「纸白 / 黑」互为反相。</p>
+    </div>
+    <div class="spacer"></div>
+    <div class="theme-switch" role="group" aria-label="预览主题">
+      <button type="button" class="on" data-set="dark">墨黑 / 白</button>
+      <button type="button" data-set="light">纸白 / 黑</button>
+    </div>
+  </header>
+
+  <div class="screens">
+
+    <!-- ============ 01 账本 ============ -->
+    <section class="card">
+      <div class="cap"><span class="no">01</span><h2>账本</h2><span class="note">默认落点 · 今日模式</span></div>
+      <div class="phone">
+        <div class="status"><span>9:41</span><span class="sig">▮▮▮ ▰</span></div>
+        <div class="scr ledger">
+          <div class="hero-top">
+            <div class="seg"><span class="on">今日</span><span>本月</span></div>
+            <div class="month-nav"><span class="arr">‹</span><span>2026年12月</span><span class="arr dim">›</span></div>
+            <div class="hero-date-row">
+              <span class="hero-date">12月19日 · 周六</span>
+              <span class="chip">[ 回到今天 ]</span>
+            </div>
+          </div>
+
+          <div class="hero">
+            <div class="tag">:: 今日支出</div>
+            <div class="big"><small>¥</small>128.00</div>
+            <div class="delta">较昨日 <b>+¥12.40</b> · 今日 3 笔</div>
+          </div>
+
+          <div class="strip">
+            <div><span class="k">收入</span><span class="v income">¥8,200.00</span></div>
+            <div><span class="k">存钱</span><span class="v save">¥500.00</span></div>
+            <div><span class="k">结余</span><span class="v net">¥7,572.00</span></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-cap">DAILY</div>
+            <div class="wk">
+              <div class="wk-nav">‹</div>
+              <div class="bar-col">
+                <div class="amt">¥86.00</div>
+                <div class="bars"><i class="e" style="height:34px"></i><i class="i" style="height:0"></i></div>
+                <div class="wd">四</div><div class="md">12/17</div>
+              </div>
+              <div class="bar-col">
+                <div class="amt">¥115.60</div>
+                <div class="bars"><i class="e" style="height:46px"></i></div>
+                <div class="wd">五</div><div class="md">12/18</div>
+              </div>
+              <div class="bar-col sel">
+                <div class="amt">¥128.00</div>
+                <div class="bars"><i class="e" style="height:52px"></i><i class="s" style="height:16px"></i></div>
+                <div class="wd">六</div><div class="md">12/19</div>
+              </div>
+              <div class="bar-col">
+                <div class="amt">¥0.00</div>
+                <div class="bars"><i class="e" style="height:2px;opacity:.5"></i></div>
+                <div class="wd">日</div><div class="md">12/20</div>
+              </div>
+              <div class="bar-col">
+                <div class="amt">¥0.00</div>
+                <div class="bars"><i class="e" style="height:2px;opacity:.5"></i></div>
+                <div class="wd">一</div><div class="md">12/21</div>
+              </div>
+              <div class="wk-nav dim">›</div>
+            </div>
+            <div class="legend">
+              <span><i class="le"></i>支出</span>
+              <span><i class="li"></i>收入</span>
+              <span><i class="ls"></i>存钱</span>
+            </div>
+          </div>
+
+          <div class="row-action"><span>＋ 记一笔</span><span class="chev">›</span></div>
+
+          <div class="cat-block">
+            <div class="tag">:: 今日分类</div>
+            <div class="catbar">
+              <i style="width:53%;background:var(--cat1)"></i>
+              <i style="width:22%;background:var(--cat2)"></i>
+              <i style="width:17%;background:var(--cat3)"></i>
+              <i style="width:8%;background:var(--cat4)"></i>
+            </div>
+            <div class="cat-row">
+              <span class="dot" style="background:var(--cat1)"></span>
+              <span class="nm">餐饮</span>
+              <span class="pbar"><span class="full">▓▓▓▓▓</span><span class="empty">░░░░░</span></span>
+              <span class="amt">¥68.00</span><span class="pct">53%</span>
+            </div>
+            <div class="cat-row">
+              <span class="dot" style="background:var(--cat2)"></span>
+              <span class="nm">交通</span>
+              <span class="pbar" style="color:var(--cat2)"><span class="full" style="color:var(--cat2)">▓▓</span><span class="empty">░░░░░░░░</span></span>
+              <span class="amt">¥28.00</span><span class="pct">22%</span>
+            </div>
+            <div class="cat-row">
+              <span class="dot" style="background:var(--cat3)"></span>
+              <span class="nm">日用</span>
+              <span class="pbar"><span class="full" style="color:var(--cat3)">▓</span><span class="empty">░░░░░░░░░</span></span>
+              <span class="amt">¥32.00</span><span class="pct">25%</span>
+            </div>
+          </div>
+
+          <div class="listhead"><span>// 最近</span><span>今日 3 笔</span></div>
+          <div class="dayhead">12月19日 · 周六</div>
+          <div class="rec">
+            <span class="tm">08:12</span><span class="nt">豆浆油条</span><span class="ct">[餐饮]</span><span class="val e">-¥12.00</span>
+          </div>
+          <div class="rec">
+            <span class="tm">12:30</span><span class="nt">午饭</span><span class="ct">[餐饮]</span><span class="val e">-¥56.00</span>
+          </div>
+          <div class="rec">
+            <span class="tm">19:05</span><span class="nt">超市</span><span class="ct">[日用]</span><span class="val e">-¥60.00</span>
+          </div>
+          <div class="hint">数据只在本机，不会上传。</div>
+        </div>
+        <div class="tabbar" data-on="0">
+          <div class="blob"></div>
+          <div class="tab on"><span class="g">▦</span><span>账本</span></div>
+          <div class="tab"><span class="g">✦</span><span>智能体</span></div>
+          <div class="tab"><span class="g">≡</span><span>菜单</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 02 智能体 ============ -->
+    <section class="card">
+      <div class="cap"><span class="no">02</span><h2>智能体</h2><span class="note">ThoughtLine + PromptBar</span></div>
+      <div class="phone">
+        <div class="status"><span>9:41</span><span class="sig">▮▮▮ ▰</span></div>
+        <div class="agent-top">
+          <span class="ttl">LilCount</span><span class="dot"></span>
+          <span class="newchat">+ 新对话</span>
+        </div>
+        <div class="msgs">
+          <div class="bubble-user">这个月餐饮花了多少？</div>
+
+          <div class="thought">
+            <div class="t-head">
+              <span class="t-glyph">✦</span><span>已思考</span>
+              <span class="t-timer">1.4s</span><span class="t-chev">⌄</span>
+            </div>
+            <div class="t-steps">
+              <div class="t-step"><span class="br">├</span><span class="mk">✓</span><span>查询本月支出 · <em>sql</em></span></div>
+              <div class="t-step"><span class="br">├</span><span class="mk">✓</span><span>按分类聚合 · <em>3 行</em></span></div>
+              <div class="t-step"><span class="br">└</span><span class="mk">✓</span><span>汇总占比 · <em>计算</em></span></div>
+            </div>
+          </div>
+
+          <div class="answer">
+            本月餐饮共 <b>¥486.00</b>，占本月支出的 <b>41%</b>，共 14 笔。
+            <span class="sub">数据来自本机账本 · 2026-12-01 至 12-19</span>
+            <ul>
+              <li><span>[餐饮] 外卖</span><span>¥262.00</span></li>
+              <li><span>[餐饮] 堂食</span><span>¥168.00</span></li>
+              <li><span>[餐饮] 咖啡</span><span>¥56.00</span></li>
+            </ul>
+          </div>
+
+          <div class="meter">
+            <span>上下文 12%</span>
+            <span class="rail"><i></i></span>
+            <span>1,204 tok · 1.4s</span>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="qcard">
+            <div class="qtop"><span class="qtag">排队 01</span><span class="qtxt">那这个月交通呢？</span></div>
+            <div class="qacts"><span>编辑</span><span>撤回</span><span class="go">打断并发送</span></div>
+          </div>
+          <div class="prompt">
+            <div class="p-input"><span class="pfx">&gt;</span><span>问账本、问书里的说法</span></div>
+            <div class="p-tools">
+              <span class="tool">＋</span>
+              <span class="tool hot model">deepseek-v4.1-flash ⌄</span>
+              <span class="tool hot">高 ⌄</span>
+              <span class="tool">@</span>
+              <span class="tool">/</span>
+              <span class="grow"></span>
+              <span class="micro">MIC</span>
+              <span class="micro">ATT</span>
+              <span class="send">↑</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabbar" data-on="1">
+          <div class="blob"></div>
+          <div class="tab"><span class="g">▦</span><span>账本</span></div>
+          <div class="tab on"><span class="g">✦</span><span>智能体</span></div>
+          <div class="tab"><span class="g">≡</span><span>菜单</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 03 菜单浮层 ============ -->
+    <section class="card">
+      <div class="cap"><span class="no">03</span><h2>菜单浮层</h2><span class="note">向上弹出 · 分支树</span></div>
+      <div class="phone">
+        <div class="status"><span>9:41</span><span class="sig">▮▮▮ ▰</span></div>
+        <div class="menu-stage">
+          <!-- 底层：账本（示意） -->
+          <div class="menu-bg">
+            <div class="hero-top">
+              <div class="seg"><span class="on">今日</span><span>本月</span></div>
+              <div class="month-nav"><span class="arr">‹</span><span>2026年12月</span><span class="arr dim">›</span></div>
+              <div class="hero-date-row"><span class="hero-date">12月19日 · 周六</span><span class="chip">[ 回到今天 ]</span></div>
+            </div>
+            <div class="hero">
+              <div class="tag">:: 今日支出</div>
+              <div class="big"><small>¥</small>128.00</div>
+              <div class="delta">较昨日 <b>+¥12.40</b> · 今日 3 笔</div>
+            </div>
+            <div class="strip">
+              <div><span class="k">收入</span><span class="v income">¥8,200.00</span></div>
+              <div><span class="k">存钱</span><span class="v save">¥500.00</span></div>
+              <div><span class="k">结余</span><span class="v net">¥7,572.00</span></div>
+            </div>
+            <div class="row-action"><span>＋ 记一笔</span><span class="chev">›</span></div>
+          </div>
+          <div class="scrim"></div>
+
+          <!-- 菜单面板 -->
+          <div class="menu-panel">
+            <div class="menu-head">
+              <span class="mt">MENU</span>
+              <span class="mh">点外部关闭 · 选中项分支画亮</span>
+            </div>
+
+            <div class="grp">
+              <div class="g-head"><span class="ga">▾</span><span>数据</span><span class="gc">04</span></div>
+              <div class="g-kids">
+                <div class="kid sel"><span class="mark">▮</span><span class="ki">▤</span><span>统计</span></div>
+                <div class="kid"><span class="ki">◈</span><span>查询</span></div>
+                <div class="kid"><span class="ki">▥</span><span>书架</span></div>
+                <div class="kid"><span class="ki">◇</span><span>分享卡</span></div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <div class="g-head"><span class="ga">▾</span><span>智能体</span><span class="gc">03</span></div>
+              <div class="g-kids">
+                <div class="kid"><span class="ki">▣</span><span>方案</span></div>
+                <div class="kid"><span class="ki">◍</span><span>记忆</span></div>
+                <div class="kid"><span class="ki">▤</span><span>知识库</span></div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <div class="g-head"><span class="ga">▾</span><span>系统</span><span class="gc">02</span></div>
+              <div class="g-kids">
+                <div class="kid"><span class="ki">◐</span><span>外观</span></div>
+                <div class="kid"><span class="ki">⚙</span><span>设置</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="tabbar" data-on="2">
+          <div class="blob"></div>
+          <div class="tab"><span class="g">▦</span><span>账本</span></div>
+          <div class="tab"><span class="g">✦</span><span>智能体</span></div>
+          <div class="tab on"><span class="g">≡</span><span>菜单</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 04 外观 ============ -->
+    <section class="card">
+      <div class="cap"><span class="no">04</span><h2>外观</h2><span class="note">两套单色主题互为反相</span></div>
+      <div class="phone">
+        <div class="status"><span>9:41</span><span class="sig">▮▮▮ ▰</span></div>
+        <div class="page-top"><span class="back">←</span><span class="pt">外观</span></div>
+        <div class="page-body">
+          <div class="tag">// THEME</div>
+          <div class="seg2">
+            <span class="opt on">墨黑 / 白</span>
+            <span class="opt">纸白 / 黑</span>
+          </div>
+          <div class="card-box">
+            <div class="tag">:: 预览</div>
+            <div class="lbl">今天花了</div>
+            <div class="amt">¥128.00</div>
+            <div class="btn">主按钮</div>
+          </div>
+          <div class="page-note">主题立即生效，重启保持</div>
+          <div class="page-note">字体大小只在阅读器内生效</div>
+
+          <div class="tag" style="margin-top:6px">// 单色语义</div>
+          <div class="token-list">
+            <div class="tk-row"><span class="sw" style="background:var(--bg)"></span><span class="nm">bg / surface</span><span>底色 · 卡片底</span></div>
+            <div class="tk-row"><span class="sw" style="background:var(--ink)"></span><span class="nm">ink / ink2 / ink3</span><span>白 · 浅灰 · 中灰</span></div>
+            <div class="tk-row"><span class="sw" style="background:var(--accent)"></span><span class="nm">accent / onAccent</span><span>纯白强调 · 黑字</span></div>
+            <div class="tk-row"><span class="sw" style="background:var(--expense)"></span><span class="nm">expense / income / save</span><span>明度三阶 + 柱形</span></div>
+            <div class="tk-row"><span class="sw" style="background:var(--cat1)"></span><span class="sw" style="background:var(--cat2)"></span><span class="sw" style="background:var(--cat3)"></span><span class="sw" style="background:var(--cat4)"></span><span class="sw" style="background:var(--cat5)"></span><span>cat1–5 灰阶</span></div>
+          </div>
+          <div class="page-note" style="margin-top:4px">禁止出现任何色相；区分靠明度、字符与线型。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 05 记一笔弹层 ============ -->
+    <section class="card">
+      <div class="cap"><span class="no">05</span><h2>记一笔</h2><span class="note">底部弹层 · 编辑态</span></div>
+      <div class="phone">
+        <div class="status"><span>9:41</span><span class="sig">▮▮▮ ▰</span></div>
+        <div class="sheet-stage">
+          <div class="sheet-bg">
+            <div class="hero-top">
+              <div class="seg"><span class="on">今日</span><span>本月</span></div>
+              <div class="month-nav"><span class="arr">‹</span><span>2026年12月</span><span class="arr dim">›</span></div>
+            </div>
+            <div class="hero">
+              <div class="tag">:: 今日支出</div>
+              <div class="big"><small>¥</small>128.00</div>
+            </div>
+            <div class="strip">
+              <div><span class="k">收入</span><span class="v income">¥8,200.00</span></div>
+              <div><span class="k">存钱</span><span class="v save">¥500.00</span></div>
+              <div><span class="k">结余</span><span class="v net">¥7,572.00</span></div>
+            </div>
+          </div>
+          <div class="scrim"></div>
+
+          <div class="sheet">
+            <div class="grab"></div>
+            <div style="display:flex;align-items:baseline;gap:8px">
+              <h3>记一笔</h3><span class="sub">2026-12-19 · 周六</span>
+            </div>
+            <div class="seg3">
+              <span class="s on">支出</span><span class="s">收入</span><span class="s">存钱</span>
+            </div>
+            <div class="amt-row">
+              <span class="cur">¥</span><span class="val">56.00</span><span class="caret"></span>
+            </div>
+            <div class="field-lbl">:: 分类</div>
+            <div class="chips">
+              <span class="c on">[餐饮]</span><span class="c">[交通]</span><span class="c">[好玩]</span>
+              <span class="c">[日用]</span><span class="c">[房租]</span>
+            </div>
+            <div class="field-lbl">:: 备注</div>
+            <div class="inp"><span>午饭</span><span style="color:var(--ink3)">12 / 40</span></div>
+            <div class="field-lbl">:: 日期</div>
+            <div class="inp"><span>2026-12-19</span><span style="color:var(--ink3)">▾</span></div>
+            <div class="sheet-actions">
+              <span class="save">保存支出</span>
+              <span class="del">删除</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <footer class="board-foot">
+    <div class="foot-col">
+      <h3>// 方向</h3>
+      <p>纯黑白灰阶，无任何色相。沿用现有 ASCII 等宽字体、扫描线、单色微光、低圆角（2 / 4 / 6 / 8）与全部字符装饰（<code>::</code> <code>//</code> <code>[ ]</code> <code>▓░</code> <code>├└</code> <code>▮</code>）。</p>
+    </div>
+    <div class="foot-col">
+      <h3>// 语义不靠颜色</h3>
+      <ul>
+        <li>强调 / 选中 = 纯白（反相主题为纯黑）+ 微光</li>
+        <li>支出 / 收入 / 存钱 = 明度三阶 + 柱宽 / 文字位置</li>
+        <li>分类 = 5 级灰阶 + 圆点 + <code>[分类]</code> 芯片</li>
+        <li>危险 / 失败 = 最高对比 + 加粗，不使用红色</li>
+      </ul>
+    </div>
+    <div class="foot-col">
+      <h3>// 两套主题</h3>
+      <p>「墨黑 / 白」为默认（近黑底 + 纯白强调）；「纸白 / 黑」为反相（纸白底 + 墨黑强调）。同一版式，只换 token，右上角可切换对比。</p>
+    </div>
+  </footer>
+</div>
+
+<script>
+  const btns = document.querySelectorAll('.theme-switch button');
+  function applyTheme(set) {
+    document.body.dataset.theme = set;
+    btns.forEach(x => x.classList.toggle('on', x.dataset.set === set));
+  }
+  btns.forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.set)));
+  const q = new URLSearchParams(location.search).get('theme');
+  if (q === 'light' || q === 'dark') applyTheme(q);
+</script>
+</body>
+</html>
