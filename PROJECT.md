@@ -1,6 +1,6 @@
 # LilCount · 项目进度与关键信息
 
-> 最后更新：2026-12-18 · 版本 0.40.0（S0–S3 代码阶段完成，agent 落地记录见 §12）
+> 最后更新：2026-12-20 · 版本 0.41.0（已发版：S0–S3 agent 化 + 原生 View + 黑白单色双主题）
 > 新会话接手：先读这份，再动代码。
 
 ---
@@ -174,7 +174,7 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
   竖拍照片按 EXIF 转正（缓存键带代数 `-v2`，旧缓存不命中就重算），封面 `?w=240`。修掉大图采样只降不补（放大后画面糊）、
   0 尺寸图写坏宽高、章尾图片页读不到、首次导入误报空间不足、EPUB 封面 404、压缩炸弹可绕过上限、导入中退出崩溃。
   评审轨迹 S3 r1 `2 blocker / 4 major` → r2 `1 blocker` → r3 `approve`；图片缩放那轮 r1 `1 major`（`inSampleSize` 只降不补）→ r2 `approve`。
-- 0.41（未发版，S0–S3 代码阶段）：**agent 化 + 原生 View**。
+- 0.41.0（2026-12-20 已发版）：**agent 化 + 原生 View + 黑白单色双主题**。
   - S0（2026-12-16）：构建链路换 Gradle + Kotlin + AGP；`review-s0-20261216.md` approve，用户在模拟器上验收通过。
   - S1（2026-12-16）：`localStorage` → SQLite（`DataStore` / `Schema` / `Migration` / `SqlTool` / `FtsTokenizer`）；
     独立复核 `review-s1-independent-20261216.md` changes-required → 修复 → `review-s1-fix3-20261217.md` approve。
@@ -184,6 +184,7 @@ PATH 上的 `java` 可能是 Java 8（跑不了 AGP 8），脚本一律用 `$Jdk
     `review-s3-20261217.md` changes-required（7 major）→ 修复 A/B → `review-s3-r2-20261218.md` changes-required（C1–C3）→
     修复 C → `review-s3-r3-20261218.md` changes-required（C4）→ 修复 D → **`review-s3-r4-20261218.md` approve（S3 可验收）**。
   - 阶段验收方式：用户定「一次性验收」（§12.20）；收尾记录与验收清单见 `design/agent/acceptance-20261218.md`。
+  - 黑白单色双主题（2026-12-19，§12.29）：`design/bw-theme/spec.md` + `review-20261219.md` approve；全 app 零色相、墨黑 / 白 ↔ 纸白 / 黑两套反相单色主题，系统栏 light flags 同源。
 
 ## 9. 安装与验证
 
@@ -811,4 +812,9 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - **合并**：`9c904fb merge(bw-theme)`；合并后 `testDebugUnitTest` → **327 例 / 0 失败**；签名包 `out/LilCount-0.41.0.apk`（1,459,825 字节，SHA-256 `8970A708021FFCEB8F6AB39C8469A69CCCD6B165A2F3870265A906072C882883`；versionCode 42 / versionName 0.40.0 未改，签名证书 SHA-256 `255f63d8…033d28` 同基线）；`node --check app/assets/app.js` exit 0。
 - **S3 评审（Codex 新会话只读）**：`design/bw-theme/review-20261219.md` **approve**（0 blocker / 0 major / 1 minor / 2 nit）；27 个 `t_*` 全灰阶且与 spec 逐项一致，旧 blue/amber 残留零命中，不改范围零 diff，包内 color 与源码 0 差异；§10.6 三条命令 G 项通过（本轮 diff 新增行 0 命中）。
 - **非阻塞记录**：minor — spec 文本多处写「25 个 `t_*`」实为 27（实现/表/测试均为 27，仅叙述笔误）；nit — `AppearancePage.kt:21` 注释空格差异、`BwThemeTest` 对比度断言比 spec 更严。
-- **遗留**：未在模拟器/真机复验两主题切换与系统栏图标（真机验收归用户）；**未 push**，发版前待用户同意升版本号；桌面小组件 / `CrashActivity` 按 spec 例外未改。
+- **遗留**：桌面小组件 / `CrashActivity` 按 spec 例外未改。
+
+#### 发版记录（2026-12-20，0.41.0）
+
+- 用户同意发版并升级版本号：`versionCode 43` / `versionName 0.41.0`；`build.ps1 -Version 0.41.0` 构建成功，`out/LilCount-0.41.0.apk`（1,459,837 字节，SHA-256 `f20ba10e29744ca71269ec363f9243138c4ffddf5a32e947144131bb74b47563`，证书 SHA-256 `255f63d8…033d28` 同基线）；`node --check app/assets/app.js` exit 0；模拟器覆盖安装并冷启动确认墨黑主题渲染正常。
+- 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.0.apk`）与 GitHub Release `v0.41.0`（同一个 APK，同一 sha256）。
