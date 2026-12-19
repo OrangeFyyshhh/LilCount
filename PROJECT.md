@@ -775,3 +775,13 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 6. @ 列书、/ 三条命令可用；麦克风/附件点击 toast「即将支持」。
 7. 流式时输入框可用；空输入发送键为停止、输入后为发送、发送后出现排队卡片；自然结束自动依次发送；编辑放回输入框、撤回移除；打断并发送保留已停止回复并立即发该条；重启后未发出的队列仍在。
 8. 原有 248 例单测全绿 + 新增测试覆盖上述纯逻辑/协议/持久化；签名包可覆盖安装；仪表条、确认卡、降级条行为不回归。
+
+### 12.28 2026-12-19 完成记录：ASCII 双主题与交互改版（S1 5 份 spec → S2 实现 → S3 评审 approve）
+
+- **需求**：`PROJECT.md §12.27`（默认主题用户定为**电子蓝/黑 blue**；两套 ASCII 主题替换旧浅/深/跟随系统）。
+- **S1 设计**：拆 5 个并行 Codex 任务（D1 theme / D2 nav / D3 core / D4 thoughtline / D5 promptbar），specs 收录提交 `9255505`；并行契约 `docs/agent/split/20261218-ascii-redesign.md`；视觉预览 OpenMotion 项目 `4f45d1bb-82df-4538-83fd-3e75a858c413` 与 `.orca-outbox/ascii-theme-req/index.html`。
+- **S2 实现**：pi worker 并发 ≤2，分支按序合并入 main：`0c4e9dc` merge(D1)、`e8544d2` merge(D3)、`14c8a48` merge(D4)、`89cc165` merge(D2)、`b2b308f` merge(D5)。
+- **S3 评审**：R1 `design/ascii-theme/review-20261219.md` changes-required（B1 选中 tab 被盖、M1 可见 agent 文案、M2 MIC/⎘、M3 弹层未隐藏底栏、M4 新会话未清队列、m1–m4）→ 修复 `d7948c3`；R2 `review-20261219-r2.md` changes-required（R2-B1 主题 recreate 崩溃、R2-M1 弹层 toast 被挡、R2-M2 清数据漏队列/会话、R2-M3 确认卡层级、r2-m1–m4）→ 修复 `92ef363`；R3 `review-20261219-r3.md` **approve**（0 blocker / 0 major；非阻塞 r3-m1–m4 记录不阻塞）。§10.6 三条命令 G 项通过（排除 `AGENTS.md` / `design/**` 历史文本与测试假 key 后 0 命中）。
+- **验证**：`\.\gradlew.bat testDebugUnitTest --no-daemon --max-workers=1` → **44 文件 / 324 例 / 0 失败**（基线 248 + 新增 76；已知本机 Gradle/Kotlin daemon 偶发 JVM 崩溃，重试即过）；签名包 `out/LilCount-0.41.0.apk`（1,459,579 字节，SHA-256 `75fab9925e013ac14217f690409f410f1dc09acccbaa38c899fc20622ffd8924`；versionCode 42 / versionName 0.40.0 未改；签名证书 SHA-256 `255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28` 同基线）。
+- **模拟器实测**（Orca emulator / `emulator-5554`，Android API 36，1080×2400）：双主题切换即时生效且重启保持，主题 recreate ×9 无崩溃；三 tab（账本/智能体/菜单）选中态 glyph+label 可见；菜单浮层 9 项（统计/查询/书架/分享卡、方案/记忆/知识库、外观/设置）向上弹出、子页返回回原 tab 并重开浮层；模型/强度弹层全窗遮罩 + 底栏隐藏 + 返回先关；弹层内拉取模型 toast「已拉取 19 个模型」可见且不挡按钮；PromptBar 七工具项（＋/模型/中⌄/@///MIC/ATT/↑）360/411dp 完整；`@` 书目、`/查账 /搜书 /记账`、快捷菜单；设置页默认模型/默认思考档位；`ClearDataOps` 清 `agent_queue`/`agent_session` 与切配置清队列均有单测。
+- **未做 / 留待用户验收**：F7 真机队列流式冒烟（入队/编辑/撤回/打断并发送/自然结束自动发送）需真实模型流式，本轮未实机复现（`QueueEngineTest` / `PromptLogicTest` / `SessionQueueStoreTest` 覆盖）；非阻塞 minor：r3-m1 `deleteProfile` 换 active 时未清队列、r3-m2–m4 提示；真机与真实厂商 key 归用户验收；**未 push**，发版前仍待用户同意升版本号。
