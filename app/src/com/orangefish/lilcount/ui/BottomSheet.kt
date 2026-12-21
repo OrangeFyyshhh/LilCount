@@ -16,6 +16,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+/** 自行隔离手势的嵌套滚动区：弹层拖拽不把它算作「内容可向上回滚」。 */
+internal interface SheetIsolatedScroll
+
 /** nav §3.5 底部弹层：遮罩 scrim、surface + 仅上圆角 sheet、grabber、内容可滚；下滑 >30% 高或速度 > fling 关闭。 */
 class BottomSheet(
     private val host: FrameLayout,
@@ -181,6 +184,7 @@ class BottomSheet(
         }
 
         private fun canScrollUp(v: View): Boolean {
+            if (v is SheetIsolatedScroll) return false
             if (v.canScrollVertically(-1)) return true
             if (v is ViewGroup) {
                 for (i in 0 until v.childCount) if (canScrollUp(v.getChildAt(i))) return true
