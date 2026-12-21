@@ -245,7 +245,7 @@ interface AgentServices {
 | `app/src/com/orangefish/lilcount/ui/AgentScreen.kt` | `prefs = wiring.prefs`；历史按钮；历史弹层与分页；`openHistorySession`；返回栈/清理 |
 | `app/src/com/orangefish/lilcount/ui/AgentUiState.kt` | `HistoryItem`、`parseHistorySessions`、`historyTime`、`resetForHistory` |
 | `app/src/test/java/com/orangefish/lilcount/AgentHistoryTest.kt` | 新增（见 §8.4） |
-| 既有测试最小更新 | `SessionQueueStoreTest.kt`、`AgentPrefsV5Test.kt`、`MigrationV5Test.kt`、`S2MigrationV2Test.kt`、`S2ReconcileTest.kt`、`S3ReaderTest.kt`、`S4MemoryV4Test.kt`（版本断言 5→6；草稿语义相关断言按 §8.5） |
+| 既有测试最小更新 | `SessionQueueStoreTest.kt`、`AgentPrefsV5Test.kt`、`AgentLoopCoreTest.kt`、`MigrationV5Test.kt`、`S2MigrationV2Test.kt`、`S2ReconcileTest.kt`、`S3ReaderTest.kt`、`S4MemoryV4Test.kt`（版本断言 5→6；草稿语义相关断言按 §8.5） |
 
 **不碰**：`ReaderScreen.kt`、`SettingsPage.kt`、`BottomSheet.kt`、`T.kt`、`tokens.xml`、Gradle、`AndroidManifest.xml`、`app/assets/**`、`docs/**`、`PROJECT.md`、版本号、包名、`ClearDataOps`。
 
@@ -276,7 +276,8 @@ interface AgentServices {
 
 ### 8.5 既有测试最小更新说明
 
-- **版本 5 → 6**：`MigrationV5Test`、`S2MigrationV2Test`、`S2ReconcileTest`、`S3ReaderTest`、`S4MemoryV4Test` 中 `userVersion == 5` / `Schema.USER_VERSION == 5` 改为 6；`MigrationV5Test.schema()` 比较排除 `agent_run`（v6 新增列），并加断言 `agent_run` 含 `session_id`。
+- **版本 5 → 6**：`MigrationV5Test`、`S2MigrationV2Test`、`S2ReconcileTest`、`S3ReaderTest`、`S4MemoryV4Test` 中 `userVersion == 5` / `Schema.USER_VERSION == 5` 改为 6；`MigrationV5Test.schema()` 比较排除 `agent_run`（v6 新增列）与 `idx_run_session`（v6 新增索引），并加断言 `agent_run` 含 `session_id`。
+- **单实例 prefs 语义**：`AgentLoopCoreTest.requestUsesSessionModelAndOverrideChangesImmediately` 通过 `runLoop` 内新建 `AgentPrefs` 来模拟同进程，与 D2/D3/D7（新实例 = 冷启动草稿；草稿 override 只改内存）冲突；最小更新为给 `runLoop` 增加可选 `ap: AgentPrefs = AgentPrefs(appCtx, ds)` 参数，该用例传入已设置 override 的同一 `ap`（模拟 `AgentWiring` 唯一实例），其余用例不变。
 - **草稿语义**：`SessionQueueStoreTest.sessionSingleRowNullOverridesRestartAndNewSession` 改为：`ap.session()` 后 `count(agent_session) == 0`；`ap.commitDraft()` 后 `== 1`；其余不变。`AgentPrefsV5Test.sessionOverridesFallbackRestartAndProfileReset` 改为：首行 `val s0 = ap.commitDraft()`；重启后 `re.effectiveModel(s0.sessionId)` / `re.effectiveEffort(s0.sessionId)` 断言 override；`re.effectiveModel()`（新草稿）断言等于 profile 默认。
 - 其余测试不改；`S2AgentLoopTest` / `S2ContextTest` / `S4KbHybridTest` 桩因默认实现保持编译通过。
 
