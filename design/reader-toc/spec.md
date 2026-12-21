@@ -2,7 +2,8 @@
 
 > 阶段：S1 设计（Codex） · 2026-12-22
 > 需求源：`PROJECT.md §12.31 R3`（用户逐条确认）。
-> 基线：main `0bf6e5e`（`versionCode 44` / `versionName 0.41.1`，既有 334 例单测全绿）。
+> S1 基线：main `0bf6e5e`（`versionCode 44` / `versionName 0.41.1`，既有 334 例单测全绿）。
+> S2 合并基线：main `cf7f531`（R2 自动切章 / 预加载已合并，`goToChapter(target, landAtEnd = false)` 为唯一切章入口；347/347 单测全绿）。
 > 本项是既有 `ReaderScreen.openToc()` 的小改：**不出 OpenMotion 视觉稿 / 截图**（仅复用既有 token 的卡片底与反色高亮），
 > **不新增设计 token**。实现以本 spec 为唯一合同。
 > 兄弟 spec：`design/reader-auto-chapter/spec.md`（R2）、`design/reader-theme/spec.md`（R4）、
@@ -22,7 +23,7 @@
 
 ### 0.1 现状（合同背景）
 
-`ReaderScreen.openToc()`（`ui/ReaderScreen.kt:860–894`）：
+`ReaderScreen.openToc()`（`ui/ReaderScreen.kt:953–986`）：
 
 - 建一个 `ScrollView` + 竖向 `LinearLayout`，每章一个 `TextView`（`"{i+1}. {title}"`，当前章后缀 `" · 当前"`）；
 - 当前章只把文字色设成 `T.color.accent`（`#FFFFFF` / `#0A0A0A`），无底色 → 与普通章（`T.color.ink`）差异小；
@@ -86,7 +87,7 @@ ReaderScreen（BottomSheet 的 host，FrameLayout）
 
 ### 3.2 点选章节（既有行为，原样保留）
 
-点任一行 → `sheet?.dismiss()` → `chapter = i` → `loadChapter(0, false)`（跳目标章开头；既有）。
+点任一行 → `sheet?.dismiss()` → `goToChapter(i)`（R2 接缝：唯一切章入口，命中 `chapterCache` 走 `showCached`、否则 `chapter = i; loadChapter(0, false)`；跳目标章开头）。
 当前章卡片也可点（重新加载本章开头，既有行为，不改）。
 
 ### 3.3 长目录 / 长标题
@@ -102,7 +103,7 @@ ReaderScreen（BottomSheet 的 host，FrameLayout）
 |---|---|---|
 | R2 自动切章 | 本项只读 `chapter`（当前章索引）与 `chapters` | R2 更新 `chapter` 后，下次打开目录自动高亮 + 居中到新章；本项不改 `chapter` 的推进逻辑 |
 | R4 白天 / 夜晚 | 本项颜色全部在 `openToc()` 每次新建卡片时经 `context.color(T.color.*)` 现取 | R4 若引入阅读器局部调色板：只需把 `openToc()` 内取色改为阅读器取色函数（**仅 `openToc` 内 4 处取色点**：`applyFont` 色、卡片底、`surface2` 底、`onAccent` 字），结构 / 几何不变；R4 在目录打开时切主题：直接 `sheet?.dismiss(immediate = true)` 后重开即可重新取色，本项不缓存颜色 |
-| R5 翻页格式 / 设置面板 | 本项只用 `chapter` + `loadChapter(0, false)` 跳章（既有接缝），不改顶栏控件、不改 `BottomSheet` | R5 若把翻页改为滚动模式，只需保持「`chapter = i` + `loadChapter(0, false)` 跳章」这条路径可用（或在 `loadChapter` 内部分流）；R5 的设置入口不占用「目录」按钮 |
+| R5 翻页格式 / 设置面板 | 本项只用 `goToChapter(i)` 跳章（R2 接缝），不改顶栏控件、不改 `BottomSheet` | R5 若把翻页改为滚动模式，只需保持 `goToChapter(i)` 这条路径可用（或在 `loadChapter` 内部分流）；R5 的设置入口不占用「目录」按钮 |
 | `BottomSheet.kt` | **不改**（不新增标记接口、不改手势 / 高度 / 动画） | 目录卡片可点、可滚；弹层原有下拉关闭 / 返回键行为不变 |
 
 ## 4. 文案（定稿）
@@ -202,7 +203,7 @@ ReaderScreen（BottomSheet 的 host，FrameLayout）
 4. **几何**：所有卡片 `background` 为 `GradientDrawable`、圆角 `ctx.dp(T.radius.card)`；`minHeight == ctx.dp(T.size.touch)`；
    `paddingLeft/Right == ctx.dp(T.space.m)`、`paddingTop/Bottom == ctx.dp(T.space.s)`；相邻卡片 `bottomMargin == ctx.dp(T.space.s)`，最后一行 0。
 5. **文案**：第 `i` 章卡片文本 == `"{i+1}. {title}"`（当前章追加 ` · 当前`）；标题为空串时 == `"{i+1}. 第 {i+1} 章"`。
-6. **点选跳章（既有行为）**：点第 `i` 行后 `chapter == i`，`sheet.dismiss()` 被调用（目录关闭），`loadChapter(0, false)` 被调用（章节加载路径）。
+6. **点选跳章（既有行为）**：点第 `i` 行后 `chapter == i`（经 `goToChapter(i)`，缓存命中走 `showCached`、未命中走 `loadChapter(0, false)`），`sheet.dismiss()` 被调用（目录关闭）。
 7. **无新增 token / 色值**：`openToc` 段与 `tocCenterScroll` 内无 hex / `0xAARRGGBB` 常量；只出现 `T.color.accent / onAccent / surface2 / ink`；
    `T.kt`、`tokens.xml`、`BottomSheet.kt` 零改动。
 8. **双主题**：ink 与 paper 下 `ctx.color(...)` 分别取 §5.1 表中的值（由既有 token 决定，无需额外代码）。
@@ -223,7 +224,7 @@ ReaderScreen（BottomSheet 的 host，FrameLayout）
 
 | 文件 | 改动 | 归属 |
 |---|---|---|
-| `app/src/com/orangefish/lilcount/ui/ReaderScreen.kt` | ① 重写 `openToc()`（`ui/ReaderScreen.kt:860–894`，§8.3）；② 文件末尾新增顶层 `internal fun tocCenterScroll(...)` 与 `private fun tocScrollAncestor(...)`；③ 只补必要 import（`rounded` / `ScrollView` / `View` / `Gravity` / `max` 已 import；若用 `GradientDrawable` 类型断言则不需在生产代码 import）。 | pi |
+| `app/src/com/orangefish/lilcount/ui/ReaderScreen.kt` | ① 重写 `openToc()`（`ui/ReaderScreen.kt:953–986`，§8.3）；② 文件末尾新增顶层 `internal fun tocCenterScroll(...)` 与 `private fun tocScrollAncestor(...)`；③ 只补必要 import（`rounded` / `ScrollView` / `View` / `Gravity` / `max` 已 import；若用 `GradientDrawable` 类型断言则不需在生产代码 import）。 | pi |
 | `app/src/test/java/com/orangefish/lilcount/ReaderTocTest.kt`（新） | §8.4 的纯函数 + Robolectric 测试（`@Config(sdk = [34])`）。 | pi |
 
 **明确不改**：`ui/BottomSheet.kt`、`ui/T.kt`、`res/values*/tokens.xml`、`ui/Scheme.kt`、`ui/Ui.kt`、`ui/pages/**`、
@@ -284,8 +285,7 @@ private fun openToc() {
             contentDescription = text
             setOnClickListener {
                 sheet?.dismiss()
-                chapter = i
-                loadChapter(0, false)
+                goToChapter(i)
             }
         }
         list.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -346,7 +346,7 @@ private fun openToc() {
 
 ### 8.5 假设（错了就停手，先 `escalation`）
 
-1. 基线 main 为 `0bf6e5e` + 本 spec 提交；worktree 基于含本 spec 的 main；既有 334 例单测全绿。
+1. S1 基线 main 为 `0bf6e5e` + 本 spec 提交；S2 合并基线 main 为 `cf7f531`（R2 已合并，含 `goToChapter(target, landAtEnd = false): Boolean`，`openToc()` 现有行点击已用 `goToChapter(i)`）；worktree 基于 `cf7f531`；既有 347 例单测全绿。
 2. `BottomSheet` 把 `contentView` 放进 `contentHolder`（`MATCH_PARENT × WRAP_CONTENT`），其外层 `ScrollView` 是唯一滚动容器
    （`BottomSheet.kt:45–49, 76–80`）；`ScrollView.getChildAt(0)` 是 `column`；`contentView.parent` 链上第一个 `ScrollView` 就是它。
 3. `View.layout()` 先 `onLayout`（子 View 已布局、`sv.height` 已定）再派发 `OnLayoutChangeListener` → 监听回调里 `sv.height / cur.height / cur.top` 均可读。
