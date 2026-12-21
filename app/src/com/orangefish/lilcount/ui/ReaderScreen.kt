@@ -953,21 +953,21 @@ class ReaderScreen(
     private fun openToc() {
         if (tocOpen) return
         tocOpen = true
-        val scroll = ScrollView(context).apply {
-            overScrollMode = View.OVER_SCROLL_NEVER
-            isVerticalScrollBarEnabled = false
-        }
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        for (i in 0 until chapters.length()) {
+        val radius = context.dp(T.radius.card).toFloat()
+        var current: View? = null
+        val n = chapters.length()
+        for (i in 0 until n) {
             val ch = chapters.optJSONObject(i) ?: continue
             val on = i == chapter
+            val title = ch.optString("title", "").takeIf { it.isNotBlank() } ?: "第 ${i + 1} 章"
             val row = TextView(context).apply {
-                text = ((i + 1).toString() + ". " + ch.optString("title", "第 ${i + 1} 章")) +
-                    if (on) " · 当前" else ""
-                applyFont(T.font.body, if (on) T.color.accent else T.color.ink)
+                text = (i + 1).toString() + ". " + title + if (on) " · 当前" else ""
+                applyFont(T.font.body, if (on) T.color.onAccent else T.color.ink)
+                background = rounded(context.color(if (on) T.color.accent else T.color.surface2), radius)
                 minHeight = context.dp(T.size.touch)
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s))
+                setPadding(context.dp(T.space.m), context.dp(T.space.s), context.dp(T.space.m), context.dp(T.space.s))
                 isClickable = true
                 contentDescription = text
                 setOnClickListener {
@@ -975,10 +975,30 @@ class ReaderScreen(
                     goToChapter(i)
                 }
             }
-            list.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            list.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = context.dp(T.space.s)
+            })
+            if (on) current = row
         }
-        scroll.addView(list)
-        sheet = BottomSheet(this, "目录 · 共 ${chapters.length()} 章", scroll) {
+        if (list.childCount > 0) {
+            (list.getChildAt(list.childCount - 1).layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
+        }
+        list.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                val sv = tocScrollAncestor(v) ?: return
+                if (sv.height <= 0 || v.height <= 0) return
+                v.removeOnLayoutChangeListener(this)
+                val cur = current ?: return
+                var top = 0
+                var p: View? = cur
+                while (p != null && p !== sv) {
+                    top += p.top
+                    p = p.parent as? View
+                }
+                sv.scrollTo(0, tocCenterScroll(top, cur.height, sv.height, sv.getChildAt(0).height))
+            }
+        })
+        sheet = BottomSheet(this, "目录 · 共 ${chapters.length()} 章", list) {
             sheet = null
             tocOpen = false
         }
@@ -1151,4 +1171,20 @@ private class ZoomView(context: Context) : View(context) {
             (height - bmp.height * fit * scale) / 2f + ty)
         canvas.drawBitmap(bmp, draw, null)
     }
+}
+
+/** 当前章卡片中心对齐目录视口中心所需的 scrollY；结果夹在 [0, max(0, contentHeight - viewport)]。 */
+internal fun tocCenterScroll(rowTop: Int, rowHeight: Int, viewport: Int, contentHeight: Int): Int {
+    if (viewport <= 0 || rowHeight <= 0) return 0
+    val maxScroll = max(0, contentHeight - viewport)
+    return (rowTop + rowHeight / 2 - viewport / 2).coerceIn(0, maxScroll)
+}
+
+private fun tocScrollAncestor(v: View): ScrollView? {
+    var p = v.parent
+    while (p is View) {
+        if (p is ScrollView) return p
+        p = p.parent
+    }
+    return null
 }
