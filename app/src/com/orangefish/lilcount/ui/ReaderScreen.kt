@@ -141,6 +141,10 @@ sealed class RdItem {
 
 class RdPage(val start: Int, val end: Int, val items: List<RdItem>)
 
+/** 一章的只读快照（当前排版几何下已分页）。R5 滚动模式可直接读 blocks / imageDims。 */
+internal class RdCached(val chapter: Int, val chars: Int, val blocks: List<RdBlock>,
+                        val imageDims: Map<String, Pair<Int, Int>>, val pages: List<RdPage>)
+
 /**
  * 章节 HTML → 正文块（纯 Kotlin）。标签不计字符，实体算 1，代理对算 1，与 BookStore 的 walk/step 同口径。
  * `<img>` 记成图片块，其余标签只提供换行。
@@ -270,6 +274,7 @@ object RdPaginator {
         height: Int,
         paint: Paint,
         lineHeight: Int,
+        base: Int = 0,
         picHeight: (String) -> Int
     ): List<RdPage> {
         val w = max(1, width)
@@ -283,7 +288,7 @@ object RdPaginator {
 
         fun flush() {
             if (items.isNotEmpty()) {
-                pages.add(RdPage(pageStart, pageEnd, items))
+                pages.add(RdPage(pageStart + base, pageEnd + base, items))
                 items = ArrayList()
                 y = 0
             }
@@ -335,7 +340,7 @@ object RdPaginator {
             }
         }
         flush()
-        if (pages.isEmpty()) pages.add(RdPage(0, 0, ArrayList()))
+        if (pages.isEmpty()) pages.add(RdPage(base, base, ArrayList()))
         return pages
     }
 }
@@ -479,6 +484,10 @@ class ReaderScreen(
     private val imageLoading = HashSet<String>()
     private val failedImages = HashSet<String>()
     private var imageDims: Map<String, Pair<Int, Int>> = emptyMap()
+    private val chapterCache = object : LinkedHashMap<Int, RdCached>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, RdCached>?) = size > CACHE_MAX }
+    private val prefetching: MutableSet<Int> = HashSet()
+    private var prefetchGen = 0
     private var safeTop = 0
     private var safeBottom = 0
     private val saveRun = Runnable { saveProgress() }
@@ -589,6 +598,7 @@ class ReaderScreen(
 
     fun show(bookId: String, chapterIndex: Int) {
         if (opened) close(silent = true)
+        clearChapterCache()
         this.bookId = bookId
         val pos = ReaderProgress.load(store, bookId)
         fontLevel = (pos?.font ?: 1).coerceIn(0, fonts.size - 1)
@@ -622,6 +632,7 @@ class ReaderScreen(
         imageCache.clear()
         imageLoading.clear()
         failedImages.clear()
+        clearChapterCache()
         if (!silent) onClosed()
     }
 
@@ -688,11 +699,13 @@ class ReaderScreen(
         loadChapter(0, resume)
     }
 
-    private fun loadChapter(startOff: Int = 0, resume: Boolean = false) {
+    private fun loadChapter(startOff: Int = 0, resume: Boolean = false, landAtEnd: Boolean = false) {
         val ch = chapters.optJSONObject(chapter) ?: return
         chars = ch.optInt("chars", 0)
         val href = ch.optString("href", "")
         if (href.isEmpty()) {
+            loading = false
+            generation++
             stateHost.showEmpty("这一章是空的", "换个章节试试", null, null)
             stateHost.visibility = View.VISIBLE
             return
@@ -710,16 +723,16 @@ class ReaderScreen(
             } catch (_: Throwable) {
                 null
             }
-            handler.post { if (gen == generation) onChapter(raw, startOff, resume) }
+            handler.post { if (gen == generation) onChapter(raw, startOff, resume, landAtEnd) }
         }, "lilcount-reader").start()
     }
 
-    private fun onChapter(raw: String?, startOff: Int, resume: Boolean) {
+    private fun onChapter(raw: String?, startOff: Int, resume: Boolean, landAtEnd: Boolean) {
         loading = false
         handler.removeCallbacks(bigRun)
         stateHost.visibility = View.GONE
         if (raw == null) {
-            stateHost.showError("这一章读不出来") { loadChapter(startOff, resume) }
+            stateHost.showError("这一章读不出来") { loadChapter(startOff, resume, landAtEnd) }
             stateHost.visibility = View.VISIBLE
             return
         }
@@ -738,10 +751,12 @@ class ReaderScreen(
         }
         val width = pageView.contentWidth
         if (width <= 1 || pageView.contentHeight <= 1) {
-            pageView.post { onChapter(raw, startOff, resume) }
+            pageView.post { onChapter(raw, startOff, resume, landAtEnd) }
             return
         }
-        repaginate(if (resume) ReaderProgress.load(store, bookId)?.off ?: 0 else startOff)
+        segmentStart = json.optInt("start", startOff)
+        val keepOff = if (resume) ReaderProgress.load(store, bookId)?.off ?: 0 else if (landAtEnd) chars else startOff
+        repaginate(keepOff)
     }
 
     private fun parseImages(arr: JSONArray?): Map<String, Pair<Int, Int>> {
@@ -759,14 +774,101 @@ class ReaderScreen(
     private fun repaginate(keepOff: Int) {
         val width = pageView.contentWidth
         val height = pageView.contentHeight
-        pages = RdPaginator.paginate(lastBlocks, width, height, textPaint, pageView.lineHeight) { name ->
-            val d = imageDims[name]
-            val w = if (d == null || d.first <= 0) width else d.first
-            val h = if (d == null || d.second <= 0) width else d.second
-            (width.toFloat() * h / w).roundToInt().coerceAtLeast(1)
+        pages = RdPaginator.paginate(lastBlocks, width, height, textPaint, pageView.lineHeight, segmentStart) { name ->
+            picHeight(name, imageDims, width)
         }
         pageIndex = RdPaginator.pageOf(pages, keepOff).coerceIn(0, max(0, pages.size - 1))
         refreshPage()
+        cacheCurrent()
+        prefetchAdjacent()
+    }
+
+    private fun picHeight(name: String, dims: Map<String, Pair<Int, Int>>, width: Int): Int {
+        val d = dims[name]
+        val iw = if (d == null || d.first <= 0) width else d.first
+        val ih = if (d == null || d.second <= 0) width else d.second
+        return (width.toFloat() * ih / iw).roundToInt().coerceAtLeast(1)
+    }
+    private fun canTurn(): Boolean = !loading && stateHost.visibility != View.VISIBLE
+    private fun cachedChapter(index: Int): RdCached? = chapterCache[index]
+    private fun cacheCurrent() {
+        if (segmentStart == 0) chapterCache[chapter] = RdCached(chapter, chars, lastBlocks, imageDims, pages)
+    }
+    private fun clearChapterCache() { chapterCache.clear(); prefetching.clear(); prefetchGen++ }
+    private fun prefetchAdjacent() {
+        if (!opened) return
+        val w = pageView.contentWidth
+        val h = pageView.contentHeight
+        if (w <= 1 || h <= 1) return
+        val gen = prefetchGen
+        val size = textPaint.textSize
+        val lh = pageView.lineHeight
+        val bid = bookId
+        val n = chapters.length()
+        for (t in intArrayOf(chapter - 1, chapter + 1)) {
+            if (t !in 0 until n) continue
+            if (chapterCache.containsKey(t) || t in prefetching) continue
+            val chObj = chapters.optJSONObject(t)
+            val href = chObj?.optString("href", "") ?: ""
+            if (href.isEmpty()) continue
+            val chChars = chObj?.optInt("chars", 0) ?: 0
+            prefetching.add(t)
+            Thread({
+                val raw = try { readChapter(bid, href, 0, MAX_CHAPTER) } catch (_: Throwable) { null }
+                var data: RdCached? = null
+                if (raw != null) {
+                    try {
+                        val json = JSONObject(raw)
+                        val dims = parseImages(json.optJSONArray("images"))
+                        var blocks = RdHtml.parse(json.optString("text", ""))
+                        if (blocks.isEmpty()) blocks = listOf(RdBlock.Text("这一章是空的", 0))
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; isSubpixelText = true }
+                        val pg = RdPaginator.paginate(blocks, w, h, paint, lh, 0) { name -> picHeight(name, dims, w) }
+                        data = RdCached(t, chChars, blocks, dims, pg)
+                    } catch (_: Throwable) { data = null }
+                }
+                val result = data
+                handler.post {
+                    prefetching.remove(t)
+                    if (result != null && gen == prefetchGen && opened) chapterCache[t] = result
+                }
+            }, "lilcount-reader-prefetch").start()
+        }
+    }
+    private fun goToChapter(target: Int, landAtEnd: Boolean = false): Boolean {
+        if (target < 0 || target >= chapters.length()) return false
+        val cached = chapterCache[target]
+        if (cached != null) {
+            showCached(cached, landAtEnd)
+            return true
+        }
+        chapter = target
+        loadChapter(0, false, landAtEnd)
+        return false
+    }
+    private fun showCached(c: RdCached, landAtEnd: Boolean) {
+        handler.removeCallbacks(bigRun)
+        generation++
+        loading = false
+        stateHost.visibility = View.GONE
+        chapter = c.chapter
+        chars = c.chars
+        lastBlocks = c.blocks
+        imageDims = c.imageDims
+        pages = c.pages
+        segmentStart = 0
+        pageIndex = if (landAtEnd) max(0, pages.size - 1) else RdPaginator.pageOf(pages, 0)
+        refreshPage()
+        prefetchAdjacent()
+    }
+    private fun renderFooter(fraction: Float, pageText: String?) {
+        val n = chapters.length()
+        val f = fraction.coerceIn(0f, 1f)
+        val pct = if (n > 0) (((chapter + f) / n) * 100).roundToInt().coerceIn(0, 100) else 0
+        footerText.text = "第 ${chapter + 1} / $n 章 · $pct%" + (if (pageText != null) " · $pageText" else "")
+        headerTitle.text = if (bookTitle.isEmpty()) chapterTitle() else "$bookTitle · ${chapterTitle()}"
+        footerBarFill.layoutParams = FrameLayout.LayoutParams((footerBar.width * f).roundToInt().coerceAtLeast(0), context.dp(T.size.meter))
+        footerBarFill.requestLayout()
     }
 
     private fun refreshPage() {
@@ -774,17 +876,9 @@ class ReaderScreen(
         pageView.page = pg
         pageView.invalidate()
         for (item in pg.items) if (item is RdItem.Pic) ensureImage(item.name)
-        val n = chapters.length()
         val chChars = chars
         val f = if (chChars > 0) (pg.start.toFloat() / chChars).coerceIn(0f, 1f) else 0f
-        val pct = if (n > 0) (((chapter + f) / n) * 100).roundToInt().coerceIn(0, 100) else 0
-        footerText.text = "第 ${chapter + 1} / $n 章 · $pct% · ${pageIndex + 1}/${pages.size} 页"
-        headerTitle.text = if (bookTitle.isEmpty()) chapterTitle() else "$bookTitle · ${chapterTitle()}"
-        footerBarFill.layoutParams = FrameLayout.LayoutParams(
-            (footerBar.width * f).roundToInt().coerceAtLeast(0),
-            context.dp(T.size.meter)
-        )
-        footerBarFill.requestLayout()
+        renderFooter(f, "${pageIndex + 1}/${pages.size} 页")
         scheduleSave()
     }
 
@@ -802,7 +896,7 @@ class ReaderScreen(
     }
 
     private fun nextPage() {
-        if (pages.isEmpty()) return
+        if (!canTurn() || pages.isEmpty()) return
         if (pageIndex < pages.size - 1) {
             pageIndex++
             refreshPage()
@@ -815,15 +909,14 @@ class ReaderScreen(
             return
         }
         if (chapter < chapters.length() - 1) {
-            chapter++
-            loadChapter(0, false)
+            if (goToChapter(chapter + 1, landAtEnd = false)) turnEffect(true)
         } else {
             Toast.show(this, "已经是最后一页")
         }
     }
 
     private fun prevPage() {
-        if (pages.isEmpty()) return
+        if (!canTurn() || pages.isEmpty()) return
         if (pageIndex > 0) {
             pageIndex--
             refreshPage()
@@ -835,8 +928,7 @@ class ReaderScreen(
             return
         }
         if (chapter > 0) {
-            chapter--
-            loadChapter(0, false)
+            if (goToChapter(chapter - 1, landAtEnd = true)) turnEffect(false)
         } else {
             Toast.show(this, "已经是第一页")
         }
@@ -846,6 +938,7 @@ class ReaderScreen(
         val keep = pages.getOrNull(pageIndex)?.start ?: 0
         fontLevel = (fontLevel + 1) % fonts.size
         applyFont()
+        clearChapterCache()
         repaginate(keep)
         Toast.show(this, "字号 ${fonts[fontLevel].sizeSp.toInt()}")
     }
@@ -879,8 +972,7 @@ class ReaderScreen(
                 contentDescription = text
                 setOnClickListener {
                     sheet?.dismiss()
-                    chapter = i
-                    loadChapter(0, false)
+                    goToChapter(i)
                 }
             }
             list.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -977,6 +1069,7 @@ class ReaderScreen(
         super.onSizeChanged(w, h, oldw, oldh)
         if (opened && pages.isNotEmpty() && (w != oldw || h != oldh)) {
             val keep = pages.getOrNull(pageIndex)?.start ?: 0
+            clearChapterCache()
             repaginate(keep)
         }
     }
@@ -988,6 +1081,7 @@ class ReaderScreen(
         back = null
         for (b in imageCache.values) if (!b.isRecycled) b.recycle()
         imageCache.clear()
+        clearChapterCache()
     }
 
     companion object {
@@ -995,6 +1089,8 @@ class ReaderScreen(
         const val MAX_CHAPTER = 200000
         /** 行距是排版比例（不是色值 / 圆角 token）；T 里没有行距 token。 */
         const val LINE_SPACING = 1.45f
+        /** 章节缓存上限（LRU）。 */
+        const val CACHE_MAX = 3
     }
 }
 
