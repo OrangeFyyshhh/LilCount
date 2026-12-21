@@ -79,11 +79,17 @@ class ModelListScrollTest {
 
     private class RecordingCanvas : Canvas() {
         val rects = ArrayList<RR>()
+        private var ty = 0f
+        private val saved = HashMap<Int, Float>().apply { put(1, 0f) }
+        override fun save(): Int = super.save().also { saved[it] = ty }
+        override fun restore() { super.restore(); saved[getSaveCount()]?.let { ty = it } }
+        override fun restoreToCount(saveCount: Int) { super.restoreToCount(saveCount); saved[saveCount]?.let { ty = it } }
+        override fun translate(dx: Float, dy: Float) { super.translate(dx, dy); ty += dy }
         override fun drawRoundRect(
             left: Float, top: Float, right: Float, bottom: Float,
             rx: Float, ry: Float, paint: Paint
         ) {
-            rects.add(RR(left, top, right, bottom, rx, ry, paint.color))
+            rects.add(RR(left, top + ty, right, bottom + ty, rx, ry, paint.color))
         }
     }
 
@@ -186,6 +192,39 @@ class ModelListScrollTest {
         val shortCanvas = RecordingCanvas()
         shortList.drawScrollbar(shortCanvas)
         assertEquals(0, shortCanvas.rects.size)
+    }
+
+    @Test
+    fun scrollbarStaysInViewportAfterListScrolled() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val w = ctx.dp(300f)
+        val h = ctx.dp(240f)
+        val inset = ctx.dp(T.space.xs)
+        val barW = ctx.dp(T.size.meter)
+        val left = (w - inset - barW).toFloat()
+        val parent = FrameLayout(ctx)
+        val list = ModelListScrollView(ctx)
+        val rows = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        repeat(19) { rows.addView(View(ctx), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(44f))) }
+        list.addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        parent.addView(list, FrameLayout.LayoutParams(w, h))
+        layout(parent, w, h)
+        list.scrollTo(0, ctx.dp(44f) * 8)
+        assertTrue(list.scrollY > 0)
+
+        val canvas = RecordingCanvas()
+        parent.draw(canvas)
+        assertEquals(2, canvas.rects.size)
+        val track = canvas.rects[0]
+        assertEquals(left, track.left, 0.001f)
+        assertEquals(inset.toFloat(), track.top, 0.001f)
+        assertEquals((h - inset).toFloat(), track.bottom, 0.001f)
+        val thumb = canvas.rects[1]
+        assertEquals(left, thumb.left, 0.001f)
+        val thumbGeom = modelListThumb(h, rows.height, list.scrollY, (h - 2 * inset).toFloat(), ctx.dp(T.space.xl).toFloat())!!
+        assertEquals((inset + thumbGeom.top), thumb.top, 0.001f)
+        assertEquals((inset + thumbGeom.top + thumbGeom.height), thumb.bottom, 0.001f)
+        assertTrue(thumb.top >= inset && thumb.bottom <= h - inset)
     }
 
     @Test
