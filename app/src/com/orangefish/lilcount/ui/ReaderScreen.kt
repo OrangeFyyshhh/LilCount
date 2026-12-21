@@ -1,14 +1,17 @@
 package com.orangefish.lilcount.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -16,6 +19,7 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -183,7 +187,7 @@ class RdPage(val start: Int, val end: Int, val items: List<RdItem>)
 
 /** 一章的只读快照（当前排版几何下已分页）。R5 滚动模式可直接读 blocks / imageDims。 */
 internal class RdCached(val chapter: Int, val chars: Int, val blocks: List<RdBlock>,
-                        val imageDims: Map<String, Pair<Int, Int>>, val pages: List<RdPage>)
+                        val imageDims: Map<String, Pair<Int, Int>>, val pages: List<RdPage>, val segChars: Int = chars)
 
 /**
  * 章节 HTML → 正文块（纯 Kotlin）。标签不计字符，实体算 1，代理对算 1，与 BookStore 的 walk/step 同口径。
@@ -385,9 +389,125 @@ object RdPaginator {
     }
 }
 
+/** R5：阅读器全局设置（pref 表两键，缺省与坏值回落默认，不删旧键）。 */
+object ReaderSettings {
+    const val KEY_FORMAT = "reader.format"; const val KEY_STYLE = "reader.style"; const val FORMAT_PAGE = "page"; const val FORMAT_SCROLL = "scroll"
+    const val STYLE_SMOOTH = "smooth"; const val STYLE_PAPER = "paper"
+    data class Prefs(val format: String = FORMAT_PAGE, val style: String = STYLE_SMOOTH)
+    fun normFormat(raw: String?): String = if (raw == FORMAT_SCROLL) FORMAT_SCROLL else FORMAT_PAGE
+    fun normStyle(raw: String?): String = if (raw == STYLE_PAPER) STYLE_PAPER else STYLE_SMOOTH
+    fun load(store: DataStore?): Prefs = try {
+        val m = store?.withDb { db -> val out = HashMap<String, String>(); db.rawQuery("SELECT key, value FROM pref WHERE key IN (?,?)", arrayOf(KEY_FORMAT, KEY_STYLE)).use { c -> while (c.moveToNext()) { val raw = c.getString(1); out[c.getString(0)] = if (raw.length >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) try { JSONArray("[$raw]").getString(0) } catch (_: Throwable) { raw } else raw } }; out } ?: emptyMap()
+        Prefs(normFormat(m[KEY_FORMAT]), normStyle(m[KEY_STYLE]))
+    } catch (_: Throwable) { Prefs() }
+    fun save(store: DataStore?, prefs: Prefs): Boolean = try {
+        if (store == null) false else { val op = JSONObject().put("op", "prefs.set").put("prefs", JSONObject().put(KEY_FORMAT, normFormat(prefs.format)).put(KEY_STYLE, normStyle(prefs.style))).toString(); val r = store.dataApply(op); r == "ok" || r == "queued" }
+    } catch (_: Throwable) { false }
+}
+/** 翻页手势松手判定（纯函数，便于单测）。 */
+object ReaderTurn {
+    const val COMPLETE = 0.30f
+    fun progress(dxPx: Float, widthPx: Int): Float = (abs(dxPx) / max(1, widthPx)).coerceIn(0f, 1f)
+    fun shouldComplete(progress: Float, vx: Float, dir: Int, flingPx: Float): Boolean = progress >= COMPLETE || vx * dir <= -flingPx
+}
+/** 滚动格式的连续排版：行 / 图 + 顶部 y + 段内源偏移（与 RdPaginator 同断行口径，不持 Context）。 */
+sealed class RdFlowItem {
+    abstract val srcOff: Int; abstract val y: Int; abstract val h: Int
+    class Line(val text: String, override val srcOff: Int, val srcLen: Int, override val y: Int, override val h: Int) : RdFlowItem()
+    class Pic(val name: String, override val srcOff: Int, override val y: Int, override val h: Int) : RdFlowItem() { val srcLen: Int get() = 1 }
+}
+class RdFlow(val items: List<RdFlowItem>, val height: Int) {
+    fun indexAt(y: Int): Int { var lo = 0; var hi = items.size - 1; var hit = 0; while (lo <= hi) { val mid = (lo + hi) ushr 1; if (items[mid].y <= y) { hit = mid; lo = mid + 1 } else hi = mid - 1 }; return hit }
+    private fun srcLen(it: RdFlowItem): Int = if (it is RdFlowItem.Line) it.srcLen else 1
+    fun yAt(off: Int): Int { if (items.isEmpty()) return 0; var i = 0; for (k in items.indices) { if (items[k].srcOff <= off) i = k else break }; val it = items[i]; val len = srcLen(it); if (off < it.srcOff) return it.y; val f = if (len <= 0) 1f else ((off - it.srcOff).toFloat() / len).coerceIn(0f, 1f); return (it.y + it.h * f).roundToInt().coerceIn(0, height) }
+    fun offAt(y: Int): Int { if (items.isEmpty()) return 0; val it = items[indexAt(y)]; val len = srcLen(it); val f = if (it.h <= 0) 1f else ((y - it.y).toFloat() / it.h).coerceIn(0f, 1f); return it.srcOff + (len * f).roundToInt() }
+    companion object {
+        fun layout(blocks: List<RdBlock>, width: Int, paint: Paint, lineHeight: Int, picHeight: (String) -> Int): RdFlow {
+            if (blocks.isEmpty()) return RdFlow(emptyList(), 0)
+            val w = max(1, width); val lh = max(1, lineHeight); val out = ArrayList<RdFlowItem>(); var y = 0
+            for (b in blocks) when (b) {
+                is RdBlock.Pic -> { val ph = max(1, picHeight(b.name)); out.add(RdFlowItem.Pic(b.name, b.srcStart, y, ph)); y += ph }
+                is RdBlock.Text -> { val t = b.text; var idx = 0; while (idx < t.length) { if (t[idx] == '\n') { idx++; continue }; val nl = t.indexOf('\n', idx).let { if (it < 0) t.length else it }; var p = idx; while (p < nl) { val n = try { paint.breakText(t, p, nl, true, w.toFloat(), null) } catch (_: Throwable) { 1 }; val end = min(nl, p + max(1, if (n <= 0) 1 else n)); val line = t.substring(p, end); if (line.isNotBlank()) { out.add(RdFlowItem.Line(line, b.srcStart + p, end - p, y, lh)); y += lh }; p = end }; idx = nl } }
+            }
+            return RdFlow(out, if (out.isEmpty()) 0 else out.last().y + out.last().h)
+        }
+    }
+}
+/** 滚动格式正文：单层自绘 + OverScroller；只画视口内行；滚动不重排。 */
+class ReaderScrollView(context: Context) : View(context) {
+    var paint: Paint? = null; var lineHeight: Int = 1; var bitmapFor: (String) -> Bitmap? = { null }; var isFailed: (String) -> Boolean = { false }
+    var placeholderBg: Int = context.color(T.color.surface2); var placeholderInk: Int = context.color(T.color.ink3)
+    val contentWidth: Int get() = max(1, width - paddingLeft - paddingRight); val contentHeight: Int get() = max(1, height - paddingTop - paddingBottom)
+    var onNeedImage: (String) -> Unit = {}; var onImageTap: (String, Boolean) -> Unit = { _, _ -> }; var onToggleControls: () -> Unit = {}
+    var onScroll: () -> Unit = {}; var onNeedNext: () -> Unit = {}; var onNeedPrev: () -> Unit = {}
+    private var flow: RdFlow? = null; private var top = 0; private var maxScroll = 0; private var velocity: VelocityTracker? = null
+    private val scroller = android.widget.OverScroller(context); private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG); private val hits = ArrayList<Pair<RectF, RdFlowItem.Pic>>()
+    private var downX = 0f; private var downY = 0f; private var dragTop = 0; private var dragging = false; private var horizontal = false
+    private var nextFired = false; private var prevFired = false; private var pendingNext = false; private var stale = false
+    fun setFlow(flow: RdFlow, anchorOff: Int = 0) { this.flow = flow; maxScroll = max(0, flow.height - contentHeight); top = if (anchorOff == Int.MAX_VALUE) maxScroll else flow.yAt(anchorOff).coerceIn(0, maxScroll); nextFired = false; prevFired = false; pendingNext = false; dragging = false; horizontal = false; stale = true; recycleVel(); scroller.forceFinished(true); invalidate(); onScroll() }
+    fun position(): Int = flow?.offAt(top) ?: 0
+    fun cancelMotion() { scroller.forceFinished(true); pendingNext = false; dragging = false; horizontal = false; recycleVel(); invalidate() }
+    private fun recycleVel() { velocity?.recycle(); velocity = null }
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { scroller.forceFinished(true); pendingNext = false; stale = false; downX = event.x; downY = event.y; dragTop = top; dragging = false; horizontal = false; nextFired = false; prevFired = false; recycleVel(); velocity = VelocityTracker.obtain(); velocity?.addMovement(event); return true }
+            MotionEvent.ACTION_POINTER_DOWN -> { dragging = false; horizontal = true; recycleVel(); return true }
+            MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(event); if (event.pointerCount > 1) { dragging = false; horizontal = true; return true }
+                val dx = event.x - downX; val dy = event.y - downY
+                if (!dragging && !horizontal && !stale) { if (abs(dx) > context.dp(T.gesture.slop) && abs(dx) > abs(dy)) horizontal = true else if (abs(dy) > context.dp(T.gesture.slop) && abs(dy) >= abs(dx)) dragging = true }
+                if (dragging) {
+                    maxScroll = max(0, (flow?.height ?: 0) - contentHeight); val want = dragTop - dy; val clamped = want.roundToInt().coerceIn(0, maxScroll); val over = want - clamped
+                    if (clamped != top) { top = clamped; invalidate(); onScroll() }
+                    if (clamped <= 0 && over < 0 && !prevFired && -over >= context.dp(T.space.xxl)) { prevFired = true; onNeedPrev() }
+                    if (clamped >= maxScroll && over > 0 && !nextFired && over >= context.dp(T.space.l)) { nextFired = true; onNeedNext() }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                velocity?.addMovement(event); if (horizontal || stale) { recycleVel(); return true }
+                if (dragging) { val vy = try { velocity?.computeCurrentVelocity(1000); velocity?.yVelocity ?: 0f } catch (_: Throwable) { 0f }; recycleVel(); dragging = false; if (abs(vy) > context.dp(T.gesture.fling)) startFling(-vy); return true }
+                recycleVel(); if (abs(event.x - downX) <= context.dp(T.gesture.slop) && abs(event.y - downY) <= context.dp(T.gesture.slop)) tap(event.x, event.y); return true
+            }
+            MotionEvent.ACTION_CANCEL -> { recycleVel(); dragging = false; horizontal = false; return true }
+        }
+        return super.onTouchEvent(event)
+    }
+    private fun tap(x: Float, y: Float) {
+        for ((rect, pic) in hits) if (rect.contains(x, y)) { onImageTap(pic.name, isFailed(pic.name)); return }
+        maxScroll = max(0, (flow?.height ?: 0) - contentHeight)
+        when { x < width / 3f -> if (top <= 0) onNeedPrev() else startScroll(-(contentHeight * 0.85f).roundToInt()); x > width * 2f / 3f -> if (top >= maxScroll) onNeedNext() else startScroll((contentHeight * 0.85f).roundToInt()); else -> onToggleControls() }
+    }
+    private fun startScroll(delta: Int) { maxScroll = max(0, (flow?.height ?: 0) - contentHeight); val target = (top + delta).coerceIn(0, maxScroll); if (target == top) return; scroller.startScroll(0, top, 0, target - top, context.motionDuration(T.motion.base).toInt()); invalidate() }
+    private fun startFling(vTop: Float) { maxScroll = max(0, (flow?.height ?: 0) - contentHeight); val v = vTop.roundToInt(); scroller.fling(0, top, 0, v, 0, 0, 0, maxScroll); pendingNext = v > 0 && top < maxScroll && scroller.finalY >= maxScroll; invalidate() }
+    override fun computeScroll() {
+        if (!scroller.computeScrollOffset()) return
+        val y = scroller.currY.coerceIn(0, maxScroll); if (y != top) { top = y; invalidate(); onScroll() }
+        if (pendingNext && top >= maxScroll) { pendingNext = false; scroller.forceFinished(true); if (!nextFired) { nextFired = true; onNeedNext() }; return }
+        if (!scroller.isFinished) postInvalidateOnAnimation()
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas); val f = flow ?: return; val p = paint ?: return; hits.clear(); canvas.save(); canvas.clipRect(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom); canvas.translate(paddingLeft.toFloat(), (paddingTop - top).toFloat())
+        val cw = contentWidth; val fmTop = p.fontMetrics.top; val bottomY = top + contentHeight; val start = f.indexAt(top)
+        for (i in start until f.items.size) {
+            val it = f.items[i]; if (it.y > bottomY) break; if (it.y + it.h < top) continue
+            when (it) {
+                is RdFlowItem.Line -> canvas.drawText(it.text, 0f, it.y - fmTop, p)
+                is RdFlowItem.Pic -> {
+                    val rect = RectF(0f, it.y.toFloat(), cw.toFloat(), (it.y + it.h).toFloat()); val bmp = bitmapFor(it.name)
+                    if (bmp != null) canvas.drawBitmap(bmp, null, rect, imagePaint) else { fillPaint.color = placeholderBg; canvas.drawRoundRect(rect, context.dp(T.radius.chip).toFloat(), context.dp(T.radius.chip).toFloat(), fillPaint); placeholderPaint.color = placeholderInk; placeholderPaint.textSize = context.sp(T.font.caption); val label = if (isFailed(it.name)) "图片没加载出来 · 点一下重试" else "图片加载中…"; canvas.drawText(label, rect.centerX(), rect.centerY() - placeholderPaint.fontMetrics.top / 2, placeholderPaint); if (!isFailed(it.name)) onNeedImage(it.name) }
+                    val vTop = paddingTop + it.y - top; val vr = RectF(paddingLeft.toFloat(), vTop.toFloat(), (width - paddingRight).toFloat(), (vTop + it.h).toFloat()); if (vr.bottom > paddingTop && vr.top < height - paddingBottom) hits.add(vr to it)
+                }
+            }
+        }
+        canvas.restore()
+    }
+}
 /** 一页的绘制与点击分区：左 1/3 上一页、右 1/3 下一页、中间 1/3 呼出控制层。 */
 class ReaderPageView(context: Context) : View(context) {
-    var page: RdPage? = null
+    @JvmField var page: RdPage? = null
     var paint: Paint? = null
     var lineHeight: Int = 1
     var bitmapFor: (String) -> Bitmap? = { null }
@@ -398,85 +518,104 @@ class ReaderPageView(context: Context) : View(context) {
     var onToggleControls: () -> Unit = {}
     var placeholderBg: Int = context.color(T.color.surface2)
     var placeholderInk: Int = context.color(T.color.ink3)
+    var style: String = ReaderSettings.STYLE_SMOOTH; var neighbor: (Int) -> RdPage? = { null }
+    var curlBack: Int = context.color(T.color.surface3); var curlBack2: Int = context.color(T.color.surface2)
+    var curlEdge: Int = context.color(T.color.sep); var curlShadow: Int = context.color(T.color.scrim)
 
     private val imageHits = ArrayList<Pair<RectF, RdItem.Pic>>()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val curlPath = android.graphics.Path(); private val bandPath = android.graphics.Path()
+    private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = context.hairline().toFloat() }
     private var downX = 0f
     private var downY = 0f
+    private var grabY = 0f; private var turnDir = 0; private var turnP = 0f; private var turnPage: RdPage? = null
+    private var dragging = false; private var swallow = false; private var anim: ValueAnimator? = null; private var animComplete = false; private var velocity: VelocityTracker? = null
 
     val contentWidth: Int get() = max(1, width - paddingLeft - paddingRight)
     val contentHeight: Int get() = max(1, height - paddingTop - paddingBottom)
-
+    companion object { const val CURL_BOW = 0.06f; const val CURL_BAND = 0.045f; const val CURL_SHADOW = 0.06f }
+    fun setPage(pg: RdPage?) { cancelTurn(); page = pg; invalidate() }
+    fun cancelTurn() { val a = anim; anim = null; a?.cancel(); turnP = 0f; turnPage = null; turnDir = 0; dragging = false; swallow = false; recycleVel(); invalidate() }
+    private fun recycleVel() { velocity?.recycle(); velocity = null }
+    private fun resetTurn() { turnP = 0f; turnPage = null; turnDir = 0; dragging = false; invalidate() }
+    private fun commitTurn(dir: Int) { resetTurn(); if (dir > 0) onNext() else onPrev(); invalidate() }
+    private fun startTurn(dir: Int, target: RdPage, from: Float, to: Float, complete: Boolean) {
+        anim?.cancel(); anim = null; turnDir = dir; turnPage = target; animComplete = complete; if (from != turnP) turnP = from
+        val dur = context.motionDuration(when { !complete -> T.motion.base; style == ReaderSettings.STYLE_PAPER -> T.motion.slow; else -> T.motion.base })
+        if (dur <= 0L || from == to) { turnP = to; if (complete) commitTurn(dir) else resetTurn(); invalidate(); return }
+        val a = ValueAnimator.ofFloat(from, to); a.duration = dur; a.interpolator = android.view.animation.PathInterpolator(T.motion.ease.x1, T.motion.ease.y1, T.motion.ease.x2, T.motion.ease.y2)
+        a.addUpdateListener { turnP = it.animatedValue as Float; invalidate() }
+        a.addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(animation: android.animation.Animator) { if (anim !== animation) return; anim = null; if (animComplete) commitTurn(turnDir) else resetTurn() } })
+        anim = a; a.start()
+    }
+    private fun tapTurn(dir: Int) { val nb = neighbor(dir); if (nb == null) { if (dir > 0) onNext() else onPrev(); return }; if (grabY <= 0f) grabY = height / 2f; startTurn(dir, nb, 0f, 1f, true) }
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val pg = page ?: return
-        val p = paint ?: return
-        imageHits.clear()
-        var y = paddingTop.toFloat()
-        for (item in pg.items) {
-            when (item) {
-                is RdItem.Line -> {
-                    canvas.drawText(item.text, paddingLeft.toFloat(), y - p.fontMetrics.top, p)
-                    y += lineHeight
-                }
-                is RdItem.Pic -> {
-                    val left = paddingLeft.toFloat()
-                    val right = (width - paddingRight).toFloat()
-                    val rect = RectF(left, y, right, y + item.height)
-                    val bmp = bitmapFor(item.name)
-                    if (bmp != null) {
-                        canvas.drawBitmap(bmp, null, rect, imagePaint)
-                    } else {
-                        fillPaint.color = placeholderBg
-                        canvas.drawRoundRect(rect, context.dp(T.radius.chip).toFloat(),
-                            context.dp(T.radius.chip).toFloat(), fillPaint)
-                        placeholderPaint.color = placeholderInk
-                        placeholderPaint.textSize = context.sp(T.font.caption)
-                        val label = if (isFailed(item.name)) "图片没加载出来 · 点一下重试" else "图片加载中…"
-                        canvas.drawText(label, rect.centerX(),
-                            rect.centerY() - placeholderPaint.fontMetrics.top / 2, placeholderPaint)
-                    }
-                    imageHits.add(rect to item)
-                    y += item.height
-                }
+        super.onDraw(canvas); paint ?: return; imageHits.clear(); val tp = turnPage
+        if (tp != null && turnP > 0f) { if (turnP >= 1f) drawPage(canvas, tp, false) else drawTurn(canvas, turnP, turnDir, tp) } else { val pg = page ?: return; drawPage(canvas, pg, true) }
+    }
+    private fun drawPage(canvas: Canvas, pg: RdPage, recordHits: Boolean) {
+        val p = paint ?: return; var y = paddingTop.toFloat()
+        for (item in pg.items) when (item) {
+            is RdItem.Line -> { canvas.drawText(item.text, paddingLeft.toFloat(), y - p.fontMetrics.top, p); y += lineHeight }
+            is RdItem.Pic -> {
+                val rect = RectF(paddingLeft.toFloat(), y, (width - paddingRight).toFloat(), y + item.height); val bmp = bitmapFor(item.name)
+                if (bmp != null) canvas.drawBitmap(bmp, null, rect, imagePaint) else { fillPaint.color = placeholderBg; canvas.drawRoundRect(rect, context.dp(T.radius.chip).toFloat(), context.dp(T.radius.chip).toFloat(), fillPaint); placeholderPaint.color = placeholderInk; placeholderPaint.textSize = context.sp(T.font.caption); val label = if (isFailed(item.name)) "图片没加载出来 · 点一下重试" else "图片加载中…"; canvas.drawText(label, rect.centerX(), rect.centerY() - placeholderPaint.fontMetrics.top / 2, placeholderPaint) }
+                if (recordHits) imageHits.add(rect to item); y += item.height
             }
         }
     }
-
+    private fun drawTurn(canvas: Canvas, prog: Float, dir: Int, target: RdPage) {
+        val cur = page ?: return; val wView = width.toFloat()
+        if (style != ReaderSettings.STYLE_PAPER) {
+            val dxCur = if (dir > 0) -prog * wView else prog * wView; val dxTgt = if (dir > 0) (1f - prog) * wView else -(1f - prog) * wView
+            canvas.save(); canvas.translate(dxCur, 0f); drawPage(canvas, cur, false); canvas.restore(); canvas.save(); canvas.translate(dxTgt, 0f); drawPage(canvas, target, false); canvas.restore(); return
+        }
+        drawPage(canvas, target, false)
+        val L = paddingLeft.toFloat(); val R = (width - paddingRight).toFloat(); val T = paddingTop.toFloat(); val B = (height - paddingBottom).toFloat()
+        val w = max(1f, R - L); val h = max(1f, B - T); val c = if (dir > 0) R - prog * w else L + prog * w; val s = kotlin.math.sin((kotlin.math.PI * prog).toFloat()); val bow = h * CURL_BOW * s; val gy = grabY.coerceIn(T, B)
+        val topX = if (dir > 0) c + 0.35f * bow else c - 0.35f * bow; val ctrlX = if (dir > 0) c - 1.7f * bow else c + 1.7f * bow; val botX = if (dir > 0) c - 0.35f * bow else c + 0.35f * bow; val edgeX = if (dir > 0) L else R
+        curlPath.reset(); curlPath.moveTo(edgeX, T); curlPath.lineTo(topX, T); curlPath.quadTo(ctrlX, gy, botX, B); curlPath.lineTo(edgeX, B); curlPath.close()
+        canvas.save(); canvas.clipPath(curlPath); drawPage(canvas, cur, false); canvas.restore()
+        val sgn = if (dir > 0) 1f else -1f; val bw = w * CURL_BAND * s
+        if (bw > 0.5f) { makeBand(topX, ctrlX, botX, T, B, gy, bw * sgn); shaderPaint.shader = LinearGradient(c, T, c + bw * sgn, T, intArrayOf(curlBack2, curlBack), null, Shader.TileMode.CLAMP); canvas.drawPath(bandPath, shaderPaint) }
+        curlPath.reset(); curlPath.moveTo(topX, T); curlPath.quadTo(ctrlX, gy, botX, B); edgePaint.color = curlEdge; canvas.drawPath(curlPath, edgePaint)
+        val sw = w * CURL_SHADOW * s
+        if (sw > 0.5f) { makeBand(topX, ctrlX, botX, T, B, gy, sw * sgn); shaderPaint.shader = LinearGradient(c, T, c + sw * sgn, T, intArrayOf(curlShadow, Color.argb(0, Color.red(curlShadow), Color.green(curlShadow), Color.blue(curlShadow))), null, Shader.TileMode.CLAMP); canvas.drawPath(bandPath, shaderPaint) }
+        shaderPaint.shader = null
+    }
+    private fun makeBand(tx: Float, cx: Float, bx: Float, T: Float, B: Float, gy: Float, shift: Float) { bandPath.reset(); bandPath.moveTo(tx, T); bandPath.quadTo(cx, gy, bx, B); bandPath.lineTo(bx + shift, B); bandPath.quadTo(cx + shift, gy, tx + shift, T); bandPath.close() }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
+                if (anim != null) { val complete = animComplete; val d = turnDir; val a = anim; anim = null; a?.cancel(); if (complete) commitTurn(d) else resetTurn(); swallow = true; recycleVel(); return true }
+                swallow = false; dragging = false; turnP = 0f; turnPage = null; turnDir = 0; downX = event.x; downY = event.y; grabY = event.y; recycleVel(); velocity = VelocityTracker.obtain(); velocity?.addMovement(event); return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> { if (dragging || turnP > 0f) resetTurn(); swallow = true; recycleVel(); return true }
+            MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(event); if (swallow) return true; if (event.pointerCount > 1) { resetTurn(); swallow = true; return true }
+                val dx = event.x - downX; val dy = event.y - downY
+                if (!dragging && turnDir == 0 && abs(dx) > context.dp(T.gesture.slop) && abs(dx) > abs(dy)) { val d = if (dx < 0) 1 else -1; val nb = neighbor(d); turnDir = d; if (nb != null) { turnPage = nb; dragging = true } }
+                if (dragging) { turnP = ReaderTurn.progress(dx, width); invalidate() }
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                val dx = event.x - downX
-                val dy = event.y - downY
-                if (abs(dx) > context.dp(T.gesture.slop) && abs(dx) > abs(dy)) {
-                    if (dx < 0) onNext() else onPrev()
-                    return true
-                }
-                for ((rect, pic) in imageHits) {
-                    if (rect.contains(event.x, event.y)) {
-                        onImageTap(pic.name, isFailed(pic.name))
-                        return true
-                    }
-                }
-                when {
-                    event.x < width / 3f -> onPrev()
-                    event.x > width * 2f / 3f -> onNext()
-                    else -> onToggleControls()
-                }
+                velocity?.addMovement(event); if (swallow) { swallow = false; recycleVel(); return true }
+                val vx = try { velocity?.computeCurrentVelocity(1000); velocity?.xVelocity ?: 0f } catch (_: Throwable) { 0f }; recycleVel()
+                if (dragging) { val complete = ReaderTurn.shouldComplete(turnP, vx, turnDir, context.dp(T.gesture.fling).toFloat()); dragging = false; val tp = turnPage; val d = turnDir; if (tp != null) startTurn(d, tp, turnP, if (complete) 1f else 0f, complete) else resetTurn(); return true }
+                val dx = event.x - downX; val dy = event.y - downY
+                if (abs(dx) > context.dp(T.gesture.slop) && abs(dx) > abs(dy)) { if (dx < 0) onNext() else onPrev(); return true }
+                for ((rect, pic) in imageHits) if (rect.contains(event.x, event.y)) { onImageTap(pic.name, isFailed(pic.name)); return true }
+                when { event.x < width / 3f -> tapTurn(-1); event.x > width * 2f / 3f -> tapTurn(1); else -> onToggleControls() }
                 return true
             }
+            MotionEvent.ACTION_CANCEL -> { recycleVel(); swallow = false; dragging = false; resetTurn(); return true }
         }
         return super.onTouchEvent(event)
     }
 }
-
 /**
  * 全屏阅读器（spec-s3-ui-sidebar §10）：分页正文、中央控制层、目录抽屉、字号、进度。
  * 由 MainActivity 挂到根容器，书目 / 章节 / 图片文件都由壳转发（ui 包不碰 BookStore）。
@@ -497,6 +636,7 @@ class ReaderScreen(
     private var readerNight = ReaderTheme.resolve(ReaderTheme.load(context), context.isNight()) == ReaderTheme.NIGHT
     private val themed = ArrayList<Pair<TextView, Int>>()
     private val pageView = ReaderPageView(context)
+    private val scrollView = ReaderScrollView(context)
     private val stateHost = StateView(context)
     private val topBar = LinearLayout(context)
     private val headerTitle = TextView(context)
@@ -517,6 +657,10 @@ class ReaderScreen(
     private var lastBlocks: List<RdBlock> = emptyList()
     private var chars = 0
     private var segmentStart = 0
+    private var segChars = 0
+    private var format = ReaderSettings.FORMAT_PAGE
+    private var style = ReaderSettings.STYLE_SMOOTH
+    private var flow: RdFlow? = null
     private var controlsOn = false
     private var opened = false
     private var loading = false
@@ -524,6 +668,7 @@ class ReaderScreen(
     private var back: BackDispatcher.Registration? = null
     private var sheet: BottomSheet? = null
     private var tocOpen = false
+    private var settingsOpen = false
     private var zoom: FrameLayout? = null
     private val imageCache = HashMap<String, Bitmap>()
     private val imageLoading = HashSet<String>()
@@ -536,6 +681,8 @@ class ReaderScreen(
     private var safeTop = 0
     private var safeBottom = 0
     private val saveRun = Runnable { saveProgress() }
+    private var lastChromeAt = 0L
+    private val scrollUi = Runnable { lastChromeAt = System.currentTimeMillis(); refreshChrome() }
     private val bigRun = Runnable {
         if (loading) stateHost.showEmpty("这本书有点大，再等等", "正在排版…", null, null)
     }
@@ -556,6 +703,23 @@ class ReaderScreen(
         pageView.bitmapFor = { name -> imageCache[name] }
         pageView.isFailed = { name -> failedImages.contains(name) }
         addView(pageView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        scrollView.paint = textPaint
+        scrollView.visibility = View.INVISIBLE
+        scrollView.placeholderBg = readerColor(T.color.surface2)
+        scrollView.placeholderInk = readerColor(T.color.ink3)
+        scrollView.bitmapFor = { name -> imageCache[name] }
+        scrollView.isFailed = { name -> failedImages.contains(name) }
+        scrollView.onNeedImage = { ensureImage(it) }
+        scrollView.onImageTap = { name, failed -> if (failed) retryImage(name) else openImage(name) }
+        scrollView.onToggleControls = { toggleControls() }
+        scrollView.onScroll = { onScrollChanged() }
+        scrollView.onNeedNext = { scrollNext() }
+        scrollView.onNeedPrev = { scrollPrev() }
+        pageView.curlBack = readerColor(T.color.surface3); pageView.curlBack2 = readerColor(T.color.surface2)
+        pageView.curlEdge = readerColor(T.color.sep); pageView.curlShadow = readerColor(T.color.scrim)
+        pageView.style = style
+        pageView.neighbor = { dir -> pages.getOrNull(pageIndex + dir) }
+        addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         buildFooter()
         buildTopBar()
         addView(stateHost, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -596,6 +760,7 @@ class ReaderScreen(
         topBar.addView(headerTitle, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         topBar.addView(action("目录") { openToc() })
         topBar.addView(action("Aa") { cycleFont() })
+        topBar.addView(action("设置") { openSettings() })
         addView(topBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP
         })
@@ -638,7 +803,10 @@ class ReaderScreen(
 
     private fun applyMetrics() {
         val h = context.dp(T.space.l)
-        pageView.setPadding(h, safeTop + context.dp(T.space.l), h, safeBottom + context.dp(T.space.xxl + T.space.l))
+        val top = safeTop + context.dp(T.space.l)
+        val bottom = safeBottom + context.dp(T.space.xxl + T.space.l)
+        pageView.setPadding(h, top, h, bottom)
+        scrollView.setPadding(h, top, h, bottom)
         topBar.setPadding(h, safeTop + context.dp(T.space.s), h, context.dp(T.space.s))
         footer.setPadding(h, 0, h, safeBottom + context.dp(T.space.m))
     }
@@ -647,7 +815,9 @@ class ReaderScreen(
         textPaint.color = readerColor(T.color.ink)
         textPaint.textSize = context.sp(fonts[fontLevel.coerceIn(0, fonts.size - 1)])
         textPaint.isSubpixelText = true
-        pageView.lineHeight = max(1, (textPaint.textSize * LINE_SPACING).roundToInt())
+        val lh = max(1, (textPaint.textSize * LINE_SPACING).roundToInt())
+        pageView.lineHeight = lh
+        scrollView.lineHeight = lh
     }
 
     /* ---------------- 阅读主题（R4） ---------------- */
@@ -676,10 +846,15 @@ class ReaderScreen(
         textPaint.color = readerColor(T.color.ink)
         pageView.placeholderBg = readerColor(T.color.surface2)
         pageView.placeholderInk = readerColor(T.color.ink3)
+        scrollView.placeholderBg = readerColor(T.color.surface2)
+        scrollView.placeholderInk = readerColor(T.color.ink3)
+        pageView.curlBack = readerColor(T.color.surface3); pageView.curlBack2 = readerColor(T.color.surface2)
+        pageView.curlEdge = readerColor(T.color.sep); pageView.curlShadow = readerColor(T.color.scrim)
         for ((tv, res) in themed) tv.setTextColor(readerColor(res))
         sheet?.colorOf = { readerColor(it) }
         zoom?.setBackgroundColor(readerColor(T.color.scrim))
         pageView.invalidate()
+        scrollView.invalidate()
         stateHost.invalidate()
         invalidate()
     }
@@ -692,6 +867,10 @@ class ReaderScreen(
         readerNight = ReaderTheme.resolve(ReaderTheme.load(context), context.isNight()) == ReaderTheme.NIGHT
         applyReaderTheme()
         if (opened) close(silent = true)
+        val sp = ReaderSettings.load(store)
+        format = sp.format; style = sp.style; pageView.style = style
+        settingsOpen = false
+        scrollView.cancelMotion(); pageView.cancelTurn()
         clearChapterCache()
         this.bookId = bookId
         val pos = ReaderProgress.load(store, bookId)
@@ -715,6 +894,9 @@ class ReaderScreen(
         generation++
         opened = false
         loading = false
+        handler.removeCallbacks(scrollUi)
+        scrollView.cancelMotion(); pageView.cancelTurn()
+        settingsOpen = false
         sheet?.dismiss(immediate = true)
         sheet = null
         tocOpen = false
@@ -735,7 +917,7 @@ class ReaderScreen(
             closeZoom()
             return true
         }
-        if (tocOpen) {
+        if (tocOpen || settingsOpen) {
             sheet?.dismiss()
             return true
         }
@@ -775,7 +957,7 @@ class ReaderScreen(
                 close()
             }
             stateHost.visibility = View.VISIBLE
-            pageView.visibility = View.GONE
+            pageView.visibility = View.INVISIBLE; scrollView.visibility = View.INVISIBLE
             return
         }
         bookTitle = d.optString("title", "未命名")
@@ -783,10 +965,10 @@ class ReaderScreen(
         if (chapters.length() == 0) {
             stateHost.showEmpty("这本书是空的", "没有可读的章节", null, null)
             stateHost.visibility = View.VISIBLE
-            pageView.visibility = View.GONE
+            pageView.visibility = View.INVISIBLE; scrollView.visibility = View.INVISIBLE
             return
         }
-        pageView.visibility = View.VISIBLE
+        showActiveView()
         val pos = if (resume) ReaderProgress.load(store, bookId) else null
         chapter = (pos?.chapter ?: chapter).coerceIn(0, chapters.length() - 1)
         /* 总是从章首读全章再定位：改字号 / 恢复进度都按字符偏移，不按页码。 */
@@ -849,6 +1031,7 @@ class ReaderScreen(
             return
         }
         segmentStart = json.optInt("start", startOff)
+        segChars = json.optInt("chars", 0)
         val keepOff = if (resume) ReaderProgress.load(store, bookId)?.off ?: 0 else if (landAtEnd) chars else startOff
         repaginate(keepOff)
     }
@@ -866,6 +1049,13 @@ class ReaderScreen(
     }
 
     private fun repaginate(keepOff: Int) {
+        if (format == ReaderSettings.FORMAT_SCROLL) {
+            pages = emptyList(); pageIndex = 0
+            flow = buildFlow()
+            scrollView.setFlow(flow!!, (keepOff - segmentStart).coerceIn(0, max(0, segChars)))
+            cacheCurrent(); prefetchAdjacent(); refreshChrome(); scheduleSave()
+            return
+        }
         val width = pageView.contentWidth
         val height = pageView.contentHeight
         pages = RdPaginator.paginate(lastBlocks, width, height, textPaint, pageView.lineHeight, segmentStart) { name ->
@@ -886,7 +1076,7 @@ class ReaderScreen(
     private fun canTurn(): Boolean = !loading && stateHost.visibility != View.VISIBLE
     private fun cachedChapter(index: Int): RdCached? = chapterCache[index]
     private fun cacheCurrent() {
-        if (segmentStart == 0) chapterCache[chapter] = RdCached(chapter, chars, lastBlocks, imageDims, pages)
+        if (segmentStart == 0) chapterCache[chapter] = RdCached(chapter, chars, lastBlocks, imageDims, pages, segChars)
     }
     private fun clearChapterCache() { chapterCache.clear(); prefetching.clear(); prefetchGen++ }
     private fun prefetchAdjacent() {
@@ -918,7 +1108,7 @@ class ReaderScreen(
                         if (blocks.isEmpty()) blocks = listOf(RdBlock.Text("这一章是空的", 0))
                         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; isSubpixelText = true }
                         val pg = RdPaginator.paginate(blocks, w, h, paint, lh, 0) { name -> picHeight(name, dims, w) }
-                        data = RdCached(t, chChars, blocks, dims, pg)
+                        data = RdCached(t, chChars, blocks, dims, pg, json.optInt("chars", 0))
                     } catch (_: Throwable) { data = null }
                 }
                 val result = data
@@ -949,11 +1139,19 @@ class ReaderScreen(
         chars = c.chars
         lastBlocks = c.blocks
         imageDims = c.imageDims
-        pages = c.pages
-        segmentStart = 0
-        pageIndex = if (landAtEnd) max(0, pages.size - 1) else RdPaginator.pageOf(pages, 0)
-        refreshPage()
-        prefetchAdjacent()
+        segmentStart = 0; segChars = c.segChars
+        if (format == ReaderSettings.FORMAT_SCROLL) {
+            pages = emptyList(); pageIndex = 0
+            flow = buildFlow()
+            scrollView.setFlow(flow!!, if (landAtEnd) Int.MAX_VALUE else 0)
+            cacheCurrent(); prefetchAdjacent(); refreshChrome(); scheduleSave()
+        } else if (c.pages.isEmpty()) {
+            repaginate(if (landAtEnd) chars else 0)
+        } else {
+            pages = c.pages
+            pageIndex = if (landAtEnd) max(0, pages.size - 1) else RdPaginator.pageOf(pages, 0)
+            refreshPage(); prefetchAdjacent()
+        }
     }
     private fun renderFooter(fraction: Float, pageText: String?) {
         val n = chapters.length()
@@ -967,7 +1165,7 @@ class ReaderScreen(
 
     private fun refreshPage() {
         val pg = pages.getOrNull(pageIndex) ?: return
-        pageView.page = pg
+        pageView.setPage(pg)
         pageView.invalidate()
         for (item in pg.items) if (item is RdItem.Pic) ensureImage(item.name)
         val chChars = chars
@@ -978,62 +1176,90 @@ class ReaderScreen(
 
     /* ---------------- 翻页 / 字号 ---------------- */
 
+    private fun currentPosition(): Pair<Int, Int> { val off = if (format == ReaderSettings.FORMAT_SCROLL) segmentStart + scrollView.position() else pages.getOrNull(pageIndex)?.start ?: 0; return chapter to off }
+    private fun refreshChrome() { val off = currentPosition().second; val f = if (chars > 0) (off.toFloat() / chars).coerceIn(0f, 1f) else 0f; renderFooter(f, if (format == ReaderSettings.FORMAT_SCROLL) null else "${pageIndex + 1}/${pages.size} 页"); scheduleSave() }
+    private fun onScrollChanged() { scheduleSave(); val now = System.currentTimeMillis(); if (now - lastChromeAt >= 100L) { lastChromeAt = now; refreshChrome() } else { handler.removeCallbacks(scrollUi); handler.postDelayed(scrollUi, 120L) } }
+    private fun buildFlow(): RdFlow { val w = scrollView.contentWidth; val cap = max(1, scrollView.contentHeight); return RdFlow.layout(lastBlocks, w, textPaint, scrollView.lineHeight) { name -> min(picHeight(name, imageDims, w), cap) } }
+    private fun showActiveView() { val page = format == ReaderSettings.FORMAT_PAGE; pageView.visibility = if (page) View.VISIBLE else View.INVISIBLE; scrollView.visibility = if (page) View.INVISIBLE else View.VISIBLE }
+    private fun applyFormat(next: String) {
+        val target = ReaderSettings.normFormat(next); if (target == format) return
+        val keep = currentPosition().second; pageView.cancelTurn(); scrollView.cancelMotion(); format = target
+        if (lastBlocks.isNotEmpty() && !loading) { if (format == ReaderSettings.FORMAT_SCROLL) { pages = emptyList(); pageIndex = 0; flow = buildFlow(); scrollView.setFlow(flow!!, (keep - segmentStart).coerceIn(0, max(0, segChars))) } else repaginate(keep) }
+        showActiveView(); refreshChrome()
+    }
+    private fun applyStyle(next: String) { val target = ReaderSettings.normStyle(next); if (target == style) return; style = target; pageView.style = target; pageView.cancelTurn(); pageView.invalidate() }
+    private fun scrollNext() { if (!canTurn()) return; if (segmentStart + segChars < chars) { loadChapter(min(chars, segmentStart + segChars), false); return }; if (chapter < chapters.length() - 1) goToChapter(chapter + 1, landAtEnd = false) else Toast.show(this, "已经是最后一页") }
+    private fun scrollPrev() { if (!canTurn()) return; if (segmentStart > 0) { loadChapter(max(0, segmentStart - MAX_CHAPTER), false); return }; if (chapter > 0) goToChapter(chapter - 1, landAtEnd = true) else Toast.show(this, "已经是第一页") }
+    private fun openSettings() {
+        if (tocOpen || settingsOpen || sheet != null) return
+        settingsOpen = true; scrollView.cancelMotion(); pageView.cancelTurn()
+        sheet = BottomSheet(this, "阅读设置", buildSettingsContent(), colorOf = { readerColor(it) }) { sheet = null; settingsOpen = false }
+        sheet?.show()
+    }
+    private fun addLabel(box: LinearLayout, text: String, top: Float, bottom: Float): TextView {
+        val tv = TextView(context).apply { this.text = text; applyFont(T.font.micro, null); setTextColor(readerColor(T.color.ink3)) }
+        box.addView(tv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(top); bottomMargin = context.dp(bottom) })
+        return tv
+    }
+    private fun addSeg(box: LinearLayout, seg: LinearLayout) { box.addView(seg, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+    private fun buildSettingsContent(): LinearLayout {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        addLabel(box, "阅读模式", 0f, T.space.s)
+        val mode = if (readerMode() == ReaderTheme.NIGHT) 1 else 0
+        addSeg(box, readerSeg(listOf("白天", "夜晚"), mode, true) { i -> if (!setReaderMode(if (i == 0) ReaderTheme.DAY else ReaderTheme.NIGHT)) Toast.show(this, "设置写不进去"); sheet?.setContent("阅读设置", buildSettingsContent()) })
+        addLabel(box, "翻页格式", T.space.l, T.space.s)
+        val fmtSel = if (format == ReaderSettings.FORMAT_SCROLL) 0 else 1
+        addSeg(box, readerSeg(listOf("滚动", "左右翻页"), fmtSel, true) { i -> val next = if (i == 0) ReaderSettings.FORMAT_SCROLL else ReaderSettings.FORMAT_PAGE; if (next != format) { if (!ReaderSettings.save(store, ReaderSettings.Prefs(next, style))) Toast.show(this, "设置写不进去"); applyFormat(next); sheet?.setContent("阅读设置", buildSettingsContent()) } })
+        addLabel(box, "翻页风格", T.space.l, T.space.s)
+        val styleEnabled = format == ReaderSettings.FORMAT_PAGE; val stSel = if (style == ReaderSettings.STYLE_PAPER) 0 else 1
+        addSeg(box, readerSeg(listOf("仿真书卷", "平滑"), stSel, styleEnabled) { i -> val next = if (i == 0) ReaderSettings.STYLE_PAPER else ReaderSettings.STYLE_SMOOTH; if (styleEnabled && next != style) { if (!ReaderSettings.save(store, ReaderSettings.Prefs(format, next))) Toast.show(this, "设置写不进去"); applyStyle(next); sheet?.setContent("阅读设置", buildSettingsContent()) } })
+        val hint = addLabel(box, "仅左右翻页时生效", T.space.xs, 0f); hint.visibility = if (styleEnabled) View.GONE else View.VISIBLE
+        return box
+    }
+    private fun readerSeg(labels: List<String>, selected: Int, enabled: Boolean, onSelect: (Int) -> Unit): LinearLayout {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setBackground(rounded(readerColor(T.color.surface2), context.dp(T.radius.chip).toFloat())); setPadding(context.dp(T.space.xs), context.dp(T.space.xs), context.dp(T.space.xs), context.dp(T.space.xs)) }
+        for (i in labels.indices) {
+            val on = i == selected
+            val bg = when { !enabled -> if (on) T.color.surface3 else T.color.surface2; on -> T.color.accent; else -> T.color.surface2 }
+            val fg = when { !enabled -> T.color.ink3; on -> T.color.onAccent; else -> T.color.ink2 }
+            val tv = TextView(context).apply { text = labels[i]; applyFont(T.font.caption, null); setTextColor(readerColor(fg)); gravity = Gravity.CENTER; minHeight = context.dp(T.size.touch - T.space.s); setBackground(rounded(readerColor(bg), context.dp(T.radius.chip).toFloat())); contentDescription = labels[i]; isClickable = enabled; isEnabled = enabled; alpha = 1f; if (enabled) setOnClickListener { onSelect(i) } }
+            box.addView(tv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return box
+    }
     private fun chapterTitle(): String =
         chapters.optJSONObject(chapter)?.optString("title", "")?.takeIf { it.isNotBlank() }
             ?: "第 ${chapter + 1} 章"
 
-    private fun turnEffect(forward: Boolean) {
-        pageView.alpha = 0f
-        pageView.translationX = context.dp(T.space.m).toFloat() * if (forward) 1f else -1f
-        pageView.animate().alpha(1f).translationX(0f)
-            .setDuration(context.motionDuration(T.motion.fast)).start()
-    }
-
     private fun nextPage() {
         if (!canTurn() || pages.isEmpty()) return
-        if (pageIndex < pages.size - 1) {
-            pageIndex++
-            refreshPage()
-            turnEffect(true)
-            return
-        }
+        if (pageIndex < pages.size - 1) { pageIndex++; refreshPage(); return }
         val end = pages.last().end
-        if (end < chars) {
-            loadChapter(end, false)
-            return
-        }
-        if (chapter < chapters.length() - 1) {
-            if (goToChapter(chapter + 1, landAtEnd = false)) turnEffect(true)
-        } else {
-            Toast.show(this, "已经是最后一页")
-        }
+        if (end < chars) { loadChapter(end, false); return }
+        if (chapter < chapters.length() - 1) goToChapter(chapter + 1, landAtEnd = false)
+        else Toast.show(this, "已经是最后一页")
     }
 
     private fun prevPage() {
         if (!canTurn() || pages.isEmpty()) return
-        if (pageIndex > 0) {
-            pageIndex--
-            refreshPage()
-            turnEffect(false)
-            return
-        }
-        if (segmentStart > 0) {
-            loadChapter(max(0, segmentStart - MAX_CHAPTER), false)
-            return
-        }
-        if (chapter > 0) {
-            if (goToChapter(chapter - 1, landAtEnd = true)) turnEffect(false)
-        } else {
-            Toast.show(this, "已经是第一页")
-        }
+        if (pageIndex > 0) { pageIndex--; refreshPage(); return }
+        if (segmentStart > 0) { loadChapter(max(0, segmentStart - MAX_CHAPTER), false); return }
+        if (chapter > 0) goToChapter(chapter - 1, landAtEnd = true)
+        else Toast.show(this, "已经是第一页")
     }
 
     private fun cycleFont() {
-        val keep = pages.getOrNull(pageIndex)?.start ?: 0
+        val keep = currentPosition().second
         fontLevel = (fontLevel + 1) % fonts.size
         applyFont()
         clearChapterCache()
-        repaginate(keep)
+        if (format == ReaderSettings.FORMAT_SCROLL) {
+            scrollView.cancelMotion(); pages = emptyList(); pageIndex = 0
+            flow = buildFlow()
+            scrollView.setFlow(flow!!, (keep - segmentStart).coerceIn(0, max(0, segChars)))
+            refreshChrome(); cacheCurrent(); prefetchAdjacent()
+        } else repaginate(keep)
+        saveProgress()
         Toast.show(this, "字号 ${fonts[fontLevel].sizeSp.toInt()}")
     }
 
@@ -1045,8 +1271,9 @@ class ReaderScreen(
     /* ---------------- 目录 ---------------- */
 
     private fun openToc() {
-        if (tocOpen) return
+        if (tocOpen || settingsOpen || sheet != null) return
         tocOpen = true
+        scrollView.cancelMotion(); pageView.cancelTurn()
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val radius = context.dp(T.radius.card).toFloat()
         var current: View? = null
@@ -1123,7 +1350,7 @@ class ReaderScreen(
                 } else {
                     failedImages.add(name)
                 }
-                pageView.invalidate()
+                pageView.invalidate(); scrollView.invalidate()
             }
         }, "lilcount-reader-img").start()
     }
@@ -1133,7 +1360,7 @@ class ReaderScreen(
         failedImages.remove(name)
         imageLoading.remove(name)
         ensureImage(name)
-        pageView.invalidate()
+        pageView.invalidate(); scrollView.invalidate()
     }
 
     private fun decode(f: File, maxWidth: Int): Bitmap? {
@@ -1174,24 +1401,26 @@ class ReaderScreen(
 
     private fun saveProgress() {
         if (bookId.isEmpty() || !opened) return
-        val pg = pages.getOrNull(pageIndex)
-        ReaderProgress.save(store, bookId, ReaderProgress.Pos(
-            chapter, pg?.start ?: 0, chars, fontLevel, System.currentTimeMillis()
-        ))
+        ReaderProgress.save(store, bookId, ReaderProgress.Pos(chapter, currentPosition().second, chars, fontLevel, System.currentTimeMillis()))
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (opened && pages.isNotEmpty() && (w != oldw || h != oldh)) {
-            val keep = pages.getOrNull(pageIndex)?.start ?: 0
-            clearChapterCache()
-            repaginate(keep)
-        }
+        if (!opened || (lastBlocks.isEmpty() && pages.isEmpty()) || (w == oldw && h == oldh)) return
+        val keep = currentPosition().second
+        clearChapterCache()
+        if (format == ReaderSettings.FORMAT_SCROLL) {
+            scrollView.cancelMotion(); flow = buildFlow()
+            scrollView.setFlow(flow!!, (keep - segmentStart).coerceIn(0, max(0, segChars)))
+            refreshChrome(); cacheCurrent(); prefetchAdjacent()
+        } else repaginate(keep)
+        saveProgress()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         handler.removeCallbacksAndMessages(null)
+        scrollView.cancelMotion(); pageView.cancelTurn()
         back?.cancel()
         back = null
         for (b in imageCache.values) if (!b.isRecycled) b.recycle()
