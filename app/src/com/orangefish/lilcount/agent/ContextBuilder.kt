@@ -34,10 +34,12 @@ internal class ContextBuilder(private val svc: AgentServices) {
         return sb.append("\n回答优先引用这些书并注明章节").toString()
     }
 
-    /** 历史消息（`agent_msg` 最近 limit 条，升序）：只取 user / assistant 的文本轮次。 */
-    fun history(limit: Int = 40): List<Turn> {
+    /** 历史消息（`agent_msg` 最近 limit 条，升序）：只取 user / assistant 的文本轮次；sessionId 非空时按会话过滤。 */
+    fun history(limit: Int = 40, sessionId: String? = null): List<Turn> {
         val out = ArrayList<Turn>()
-        val raw = try { JSONObject(svc.recentMessages(limit)) } catch (_: Exception) { return out }
+        val raw = try {
+            JSONObject(if (sessionId != null) svc.recentMessages(limit, sessionId) else svc.recentMessages(limit))
+        } catch (_: Exception) { return out }
         val arr = raw.optJSONArray("messages") ?: return out
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue

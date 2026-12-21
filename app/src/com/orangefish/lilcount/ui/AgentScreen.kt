@@ -28,10 +28,8 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
-import com.orangefish.lilcount.DataStore
 import com.orangefish.lilcount.R
 import com.orangefish.lilcount.agent.AgentModels
-import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.agent.AgentWiring
 import com.orangefish.lilcount.agent.BookCatalog
 import com.orangefish.lilcount.agent.CachedModel
@@ -60,12 +58,13 @@ class AgentScreen @JvmOverloads constructor(
         fun delete(bookId: String): Boolean
     }
     private var state: AgentUiState = takeRetained()
-    private val prefs by lazy { AgentPrefs(context.applicationContext ?: context, DataStore.agentHost()) }
+    private val prefs by lazy { wiring.prefs }
     private val queueEngine = QueueEngine()
     private val main = Handler(Looper.getMainLooper())
     private val c: Context get() = context
     private lateinit var topBar: LinearLayout
     private lateinit var statusDot: View
+    private lateinit var historyBtn: TextView
     private lateinit var newChatBtn: TextView
     private lateinit var meter: RoundMeter
     private lateinit var listArea: FrameLayout
@@ -93,6 +92,12 @@ class AgentScreen @JvmOverloads constructor(
     private var ignoredRunId: String? = null
     private var activeConfirm: ConfirmCard? = null
     private var meterSheet: BottomSheet? = null
+    private var historySheet: BottomSheet? = null
+    private var historyHost: LinearLayout? = null
+    private var historyItems: List<HistoryItem> = emptyList()
+    private var historyTotal = 0
+    private var historyOffset = 0
+    private var historyLoading = false
     private var regOverlay: BackDispatcher.Registration? = null
     private var regStream: BackDispatcher.Registration? = null
     private var regTab: BackDispatcher.Registration? = null
@@ -175,6 +180,7 @@ class AgentScreen @JvmOverloads constructor(
         historyGen++
         settingsGen++
         loadingHistory = false
+        historyLoading = false
         stopTicker()
         retained = state
     }
@@ -183,6 +189,11 @@ class AgentScreen @JvmOverloads constructor(
         historyGen++
         settingsGen++
         loadingHistory = false
+        historyLoading = false
+        historySheet?.dismiss(immediate = true)
+        historySheet = null
+        historyHost = null
+        historyItems = emptyList()
         val rid = state.runId
         ignoredRunId = if (state.busy) rid else null
         if (state.busy && !rid.isNullOrEmpty()) runCatching { wiring.cancel(rid) }
@@ -317,11 +328,26 @@ class AgentScreen @JvmOverloads constructor(
             contentDescription = "新对话"
             setOnClickListener { newConversation() }
         }
+        historyBtn = TextView(c).apply {
+            text = "历史"
+            applyFont(T.font.caption, T.color.ink2)
+            gravity = Gravity.CENTER
+            val ph = c.dp(T.space.m)
+            val pv = c.dp(T.space.s)
+            setPadding(ph, pv, ph, pv)
+            setBackground(rounded(c.color(T.color.surface2), c.dp(T.radius.pill).toFloat()))
+            isClickable = true
+            contentDescription = "历史"
+            setOnClickListener { openHistorySheet() }
+        }
         topBar.addView(title)
         topBar.addView(statusDot, LinearLayout.LayoutParams(c.dp(T.space.s), c.dp(T.space.s)).apply {
             marginStart = c.dp(T.space.s)
         })
         topBar.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
+        topBar.addView(historyBtn, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = c.dp(T.space.s)
+        })
         topBar.addView(newChatBtn, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         root.addView(topBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         meter = RoundMeter(c).apply {
@@ -496,6 +522,10 @@ class AgentScreen @JvmOverloads constructor(
             val cc = activeConfirm
             when {
                 cc != null && cc.isOpen -> cc.onBack()
+                historySheet?.isOpen == true -> {
+                    closeHistorySheet()
+                    true
+                }
                 meterSheet?.isOpen == true -> {
                     meterSheet?.dismiss()
                     true
@@ -1105,21 +1135,155 @@ class AgentScreen @JvmOverloads constructor(
         meterSheet = sheet
         sheet.show()
     }
+    /* ---------------- 历史会话（agent-history §3.2） ---------------- */
+    private fun openHistorySheet() {
+        if (activeConfirm?.isOpen == true) return
+        historyItems = emptyList()
+        historyTotal = 0
+        historyOffset = 0
+        historyLoading = false
+        val host = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        historyHost = host
+        var sheet: BottomSheet? = null
+        val created = BottomSheet(this, "历史", host) {
+            if (historySheet === sheet) {
+                historySheet = null
+                historyHost = null
+                historyLoading = false
+                historyGen++
+            }
+        }
+        sheet = created
+        historySheet = created
+        created.show()
+        renderHistoryList()
+        loadHistorySessions(reset = true)
+    }
+    private fun closeHistorySheet() {
+        val sheet = historySheet
+        historySheet = null
+        historyHost = null
+        historyLoading = false
+        sheet?.dismiss()
+        historyGen++
+    }
+    private fun loadHistorySessions(reset: Boolean) {
+        if (historyLoading) return
+        historyLoading = true
+        val gen = historyGen
+        val offset = if (reset) 0 else historyOffset
+        renderHistoryList()
+        Thread {
+            val raw = runCatching { wiring.historySessions(HISTORY_PAGE, offset) }.getOrNull()
+            main.post {
+                if (gen != historyGen || historySheet?.isOpen != true) return@post
+                historyLoading = false
+                val o = try { if (raw.isNullOrBlank()) null else JSONObject(raw) } catch (_: Exception) { null }
+                val parsed = if (raw != null) parseHistorySessions(raw) else emptyList()
+                val rawTotal = o?.optInt("total", parsed.size) ?: parsed.size
+                if (reset) {
+                    historyItems = parsed
+                    historyTotal = maxOf(rawTotal, parsed.size)
+                } else {
+                    val seen = historyItems.map { it.sessionId }.toSet()
+                    historyItems = historyItems + parsed.filter { it.sessionId !in seen }
+                    if (rawTotal >= historyItems.size) historyTotal = rawTotal
+                }
+                historyOffset = historyItems.size
+                renderHistoryList()
+            }
+        }.apply { isDaemon = true }.start()
+    }
+    private fun renderHistoryList() {
+        val host = historyHost ?: return
+        host.removeAllViews()
+        val now = System.currentTimeMillis()
+        for (item in historyItems) {
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = c.dp(T.size.touch)
+                setPadding(c.dp(T.space.xs), c.dp(T.space.s), c.dp(T.space.xs), c.dp(T.space.s))
+                isClickable = true
+                contentDescription = item.title
+                setOnClickListener { openHistorySession(item.sessionId) }
+            }
+            row.addView(TextView(c).apply {
+                text = item.title
+                applyFont(T.font.body, T.color.ink)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            row.addView(TextView(c).apply {
+                text = historyTime(item.updatedAt, now)
+                applyFont(T.font.micro, T.color.ink3)
+                setPadding(0, c.dp(T.space.xs), 0, 0)
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            host.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        if (historyLoading) {
+            host.addView(TextView(c).apply {
+                text = "正在加载…"
+                applyFont(T.font.caption, T.color.ink3)
+                gravity = Gravity.CENTER
+                minimumHeight = c.dp(T.size.touch)
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        } else if (historyItems.isEmpty()) {
+            host.addView(TextView(c).apply {
+                text = "还没有历史对话"
+                applyFont(T.font.caption, T.color.ink3)
+                gravity = Gravity.CENTER
+                setPadding(c.dp(T.space.xl), c.dp(T.space.xl), c.dp(T.space.xl), c.dp(T.space.xl))
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        } else if (historyItems.size < historyTotal) {
+            host.addView(TextView(c).apply {
+                text = "加载更多"
+                applyFont(T.font.caption, T.color.accent)
+                gravity = Gravity.CENTER
+                minimumHeight = c.dp(T.size.touch)
+                isClickable = true
+                contentDescription = "加载更多"
+                setOnClickListener { loadHistorySessions(reset = false) }
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+    }
+    private fun openHistorySession(sessionId: String) {
+        if (state.busy) {
+            toast("先停止这一轮")
+            return
+        }
+        closeHistorySheet()
+        historyPage = 1
+        loadingHistory = false
+        val s = prefs.openSession(sessionId)
+        state.applySession(s, prefs.effectiveModel(s.sessionId), prefs.effectiveEffort(s.sessionId))
+        state.resetForHistory()
+        expandedRuns.clear()
+        collapsedRuns.clear()
+        expandedSteps.clear()
+        followBottom = true
+        renderAll()
+        loadHistory(1, older = false)
+        scrollToBottom()
+    }
     /* ---------------- 新对话 ---------------- */
     private fun newConversation() {
         if (state.busy) {
             toast("先停止这一轮")
             return
         }
-        prefs.newSession()
+        val s = prefs.newSession()
         prefs.clearQueue()
-        state.applySession(prefs.session(), prefs.effectiveModel(), prefs.effectiveEffort())
+        state.applySession(s, prefs.effectiveModel(s.sessionId), prefs.effectiveEffort(s.sessionId))
         state.setQueue(emptyList())
         if (!state.newConversation()) return
         expandedRuns.clear()
         collapsedRuns.clear()
         expandedSteps.clear()
         followBottom = true
+        historyPage = 1
+        historyGen++
+        loadingHistory = false
         renderAll()
         clearComposer()
         scrollToBottom()
@@ -1378,6 +1542,7 @@ class AgentScreen @JvmOverloads constructor(
     companion object {
         private const val TAG_LIVE = "agent_live_body"
         private const val TAG_THOUGHT = "agent_thought_line"
+        private const val HISTORY_PAGE = 20
         @Volatile private var retained: AgentUiState? = null
         private fun takeRetained(): AgentUiState {
             val s = retained
@@ -1395,6 +1560,10 @@ class AgentScreen @JvmOverloads constructor(
         activeConfirm = null
         meterSheet?.dismiss(immediate = true)
         meterSheet = null
+        historySheet?.dismiss(immediate = true)
+        historySheet = null
+        historyHost = null
+        historyGen++
     }
 }
 /** Markdown 子集：粗体 / 列表 / 行内代码 / 表格（core §2.3）。工具结果永不进来（防注入）。 */

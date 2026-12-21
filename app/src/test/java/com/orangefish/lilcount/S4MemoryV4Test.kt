@@ -43,7 +43,7 @@ class S4MemoryV4Test : S2ServicesTestBase() {
     @Test fun t1NewDbHasUpdatedAtColumn() {
         openStore(EMPTY)
         rawDbUse { db ->
-            assertEquals(5, userVersion(db))
+            assertEquals(6, userVersion(db))
             var found = false
             db.rawQuery("PRAGMA table_info(memory)", null).use { c ->
                 while (c.moveToNext()) if (c.getString(1) == "updated_at") {
@@ -52,7 +52,7 @@ class S4MemoryV4Test : S2ServicesTestBase() {
             }
             assertTrue("新库 memory 缺 updated_at 列", found)
         }
-        assertEquals(5, Schema.USER_VERSION)
+        assertEquals(6, Schema.USER_VERSION)
     }
     /* T2 v3 → v4 原地迁移：旧行 updated_at == created_at，其余 9 列与行数不变 */
     @Test fun t2MigratesV3ToV4InPlace() {
@@ -74,7 +74,7 @@ class S4MemoryV4Test : S2ServicesTestBase() {
         val before = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { rows9(it) }
         openStore(EMPTY)
         rawDbUse { db ->
-            assertEquals(5, userVersion(db)); assertTrue("升级后缺 updated_at", cols(db).contains("updated_at"))
+            assertEquals(6, userVersion(db)); assertTrue("升级后缺 updated_at", cols(db).contains("updated_at"))
             assertEquals("旧字段与行数必须不变", before, rows9(db)); assertEquals(2, before.size)
             assertEquals(listOf(1000L, 2000L), updated(db))
         }

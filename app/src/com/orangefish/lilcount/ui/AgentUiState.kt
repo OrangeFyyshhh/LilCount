@@ -4,11 +4,38 @@ import com.orangefish.lilcount.agent.QueuedMessage
 import com.orangefish.lilcount.agent.SessionState
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
 /**
  * agent 对话页唯一状态源（core §2.2）：消息、流式、确认卡队列、降级、仪表、key 状态、错误。
  * 只由 `__agentDelta` / `__agentDone` / `__agentConfirm` / `__agentDegraded` 驱动；本地输入不改写消息列表。
  * 纯 Kotlin（无 Android 依赖），便于 JVM 单测。
  */
+data class HistoryItem(val sessionId: String, val title: String, val updatedAt: Long, val count: Int)
+fun parseHistorySessions(json: String): List<HistoryItem> {
+    val out = ArrayList<HistoryItem>()
+    val arr = try { JSONObject(json).optJSONArray("sessions") } catch (_: Exception) { null } ?: return out
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val sid = o.optString("sessionId", "")
+        if (sid.isEmpty()) continue
+        val title = o.optString("title", "").ifEmpty { "新对话" }
+        out.add(HistoryItem(sid, title, o.optLong("updatedAt", 0L), o.optInt("count", 0)))
+    }
+    return out
+}
+fun historyTime(ts: Long, now: Long): String {
+    val c = Calendar.getInstance().apply { timeInMillis = ts }
+    val n = Calendar.getInstance().apply { timeInMillis = now }
+    val hhmm = String.format(Locale.US, "%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+    val sameYear = c.get(Calendar.YEAR) == n.get(Calendar.YEAR)
+    if (sameYear && c.get(Calendar.DAY_OF_YEAR) == n.get(Calendar.DAY_OF_YEAR)) return hhmm
+    val y = Calendar.getInstance().apply { timeInMillis = now; add(Calendar.DAY_OF_YEAR, -1) }
+    if (c.get(Calendar.YEAR) == y.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == y.get(Calendar.DAY_OF_YEAR))
+        return "昨天 $hhmm"
+    if (sameYear) return String.format(Locale.US, "%02d-%02d", c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+}
 enum class PromptSheet { NONE, MODEL, EFFORT, AT, SLASH, QUICK }
 enum class SendMode { DISABLED, SEND, STOP, QUEUE }
 enum class QuickKind { AT, SLASH, ATTACH }
@@ -617,6 +644,22 @@ class AgentUiState(private val clock: () -> Long = { System.currentTimeMillis() 
         runId = null
         stopRequested = false
         historyEmpty = false
+        return true
+    }
+    /** 切到历史会话前清空对话内存态（agent-history §2.6）；busy 时拒绝且不动状态。 */
+    fun resetForHistory(): Boolean {
+        if (busy) return false
+        messages.clear()
+        seenHistory.clear()
+        historyLoaded = false
+        historyEmpty = true
+        meter = null
+        degraded = null
+        error = null
+        streaming = null
+        runId = null
+        stopRequested = false
+        rowsGen++
         return true
     }
     /** 清空所有数据（C1）：把内存里的会话 / 仪表 / 降级 / 错误 / 流式 / 待确认队列一起归零。 */

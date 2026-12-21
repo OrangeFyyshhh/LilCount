@@ -19,9 +19,11 @@ class SessionQueueStoreTest : S2TestBase() {
         openStore(EMPTY)
         val ap = AgentPrefs(appCtx, ds)
         val s = ap.session()
-        assertEquals(1, count("agent_session")); assertTrue(s.sessionId.startsWith("s"))
+        assertEquals(0, count("agent_session")); assertTrue(s.sessionId.startsWith("s"))
         assertNull(s.modelOverride); assertNull(s.effortOverride)
         assertNull(ap.sessionModel(s.sessionId)); assertNull(ap.sessionEffort(s.sessionId)); assertEquals(s.sessionId, ap.currentSessionId())
+        val committed = ap.commitDraft()
+        assertEquals(s.sessionId, committed.sessionId); assertEquals(1, count("agent_session"))
         rawDb().use { db -> db.rawQuery("SELECT session_id, model, effort FROM agent_session WHERE id=1", null).use { c ->
             assertTrue(c.moveToFirst()); assertEquals(s.sessionId, c.getString(0)); assertTrue(c.isNull(1)); assertTrue(c.isNull(2))
         } }

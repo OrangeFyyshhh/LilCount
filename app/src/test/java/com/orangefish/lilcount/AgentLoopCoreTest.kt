@@ -68,8 +68,8 @@ class AgentLoopCoreTest : S2ServicesTestBase() {
             .putString("profiles", profiles.toString()).putString("active", "chat").commit()
         putPref("agent.allowLan", "true")
     }
-    private fun runLoop(text: String, s: Sink): JSONObject {
-        val loop = AgentLoop(AgentPrefs(appCtx, ds), svc, AgentHttp("test"), s)
+    private fun runLoop(text: String, s: Sink, ap: AgentPrefs = AgentPrefs(appCtx, ds)): JSONObject {
+        val loop = AgentLoop(ap, svc, AgentHttp("test"), s)
         val raw = loop.send(text); assertFalse("send failed: $raw", raw.startsWith("ERROR"))
         assertTrue("wait done timeout", s.latch.await(10, TimeUnit.SECONDS))
         return JSONObject(s.done.get())
@@ -86,12 +86,12 @@ class AgentLoopCoreTest : S2ServicesTestBase() {
             val ap = AgentPrefs(appCtx, ds)
             ap.setSessionModel("session-m"); ap.setSessionEffort("max")
             assertEquals("session-m", ap.effectiveModel()); assertEquals("max", ap.effectiveEffort())
-            assertEquals("done", runLoop("hi", Sink()).getString("stop"))
+            assertEquals("done", runLoop("hi", Sink(), ap).getString("stop"))
             val b1 = JSONObject(m.bodies[0]); assertEquals("session-m", b1.getString("model"))
             assertFalse("non-whitelist host must not carry reasoning_effort", b1.has("reasoning_effort"))
             ap.setSessionModel(null); ap.setSessionEffort("low")
             assertEquals("def-model", ap.effectiveModel()); assertEquals("low", ap.effectiveEffort())
-            assertEquals("done", runLoop("hi2", Sink()).getString("stop"))
+            assertEquals("done", runLoop("hi2", Sink(), ap).getString("stop"))
             val b2 = JSONObject(m.bodies[1]); assertEquals("def-model", b2.getString("model")); assertFalse(b2.has("reasoning_effort"))
         }
     }

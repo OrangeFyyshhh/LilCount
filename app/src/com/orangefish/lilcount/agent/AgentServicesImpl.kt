@@ -58,6 +58,9 @@ internal class AgentServicesImpl(
 
     override fun sessionStart(runId: String, at: Long) = session.start(runId, at)
 
+    override fun sessionStart(runId: String, at: Long, sessionId: String?) =
+        session.start(runId, at, sessionId ?: "legacy")
+
     override fun sessionEnd(runId: String, stop: String, inTok: Int, outTok: Int, ctxTok: Int, toolsJson: String) =
         session.end(runId, stop, inTok, outTok, ctxTok, toolsJson)
 
@@ -65,6 +68,10 @@ internal class AgentServicesImpl(
         session.append(runId, role, content, toolJson, at)
 
     override fun recentMessages(limit: Int): String = session.recent(limit)
+
+    override fun recentMessages(limit: Int, sessionId: String?): String = session.recent(limit, sessionId)
+
+    override fun historySessions(limit: Int, offset: Int): String = session.sessions(limit, offset)
 
     /* ---------------- 工具（§6） ---------------- */
 

@@ -7,9 +7,12 @@ package com.orangefish.lilcount.agent
 interface AgentServices {
     // 会话（spec §5.4）
     fun sessionStart(runId: String, at: Long)
+    fun sessionStart(runId: String, at: Long, sessionId: String?) = sessionStart(runId, at)
     fun sessionEnd(runId: String, stop: String, inTok: Int, outTok: Int, ctxTok: Int, toolsJson: String)
     fun appendMessage(runId: String, role: String, content: String, toolJson: String?, at: Long)
     fun recentMessages(limit: Int): String
+    fun recentMessages(limit: Int, sessionId: String?): String = recentMessages(limit)
+    fun historySessions(limit: Int, offset: Int): String = "{\"sessions\":[],\"total\":0}"
 
     // 工具（spec §6）
     fun sql(query: String): String

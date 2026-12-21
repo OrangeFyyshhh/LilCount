@@ -278,7 +278,10 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         sp.edit().putString("models.$profileId", json).apply()
     }
 
-    /* ---------------- 会话 / 缓存 / 排队 / 书目（ascii-core D3） ---------------- */
+    /* ---------------- 会话 / 缓存 / 排队 / 书目（ascii-core D3 + agent-history D2/D3/D7） ---------------- */
+    private class Cur(val state: SessionState, val draft: Boolean)
+    private val lock = Any()
+    @Volatile private var cur: Cur? = null
     private fun newSessionId(): String = "s" + UUID.randomUUID().toString().replace("-", "")
     private fun fresh(profileId: String) = SessionState(newSessionId(), profileId, null, null)
     private fun normSession(s: SessionState): SessionState {
@@ -286,44 +289,80 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
         val effort = s.effortOverride?.let { EffortLevel.parse(it)?.key }
         return if (model == s.modelOverride && effort == s.effortOverride) s else s.copy(modelOverride = model, effortOverride = effort)
     }
-    fun session(): SessionState {
+    private fun textOrNull(key: String): String? = text(key, "").takeIf { it.isNotBlank() }
+    private fun modelKey(id: String) = "agent.sess.model.$id"
+    private fun effortKey(id: String) = "agent.sess.effort.$id"
+    private fun putOverrides(s: SessionState) {
+        put(JSONObject().put(modelKey(s.sessionId), s.modelOverride ?: "").put(effortKey(s.sessionId), s.effortOverride ?: ""))
+    }
+    fun session(): SessionState = synchronized(lock) {
         val active = activeProfile()
-        val row = store.getSession()
-        if (row == null || row.profileId != active.id) {
-            val f = fresh(active.id); store.putSession(f); return f
+        val c = cur
+        if (c != null && c.state.profileId == active.id) {
+            val n = normSession(c.state)
+            if (n != c.state) cur = Cur(n, c.draft)
+            return n
         }
-        val norm = normSession(row)
-        if (norm != row) store.putSession(norm)
-        return norm
+        val f = fresh(active.id)
+        cur = Cur(f, true)
+        f
     }
     fun currentSessionId(): String = session().sessionId
-    private fun rowFor(sessionId: String): SessionState? {
-        val row = store.getSession() ?: return null
-        if (row.sessionId != sessionId || row.profileId != activeProfile().id) return null
-        return normSession(row)
+    fun isDraft(): Boolean = cur?.draft == true
+    fun newSession(): SessionState = synchronized(lock) {
+        val f = fresh(activeProfile().id)
+        cur = Cur(f, true)
+        f
     }
-    fun sessionModel(sessionId: String = currentSessionId()): String? = rowFor(sessionId)?.modelOverride
-    fun sessionEffort(sessionId: String = currentSessionId()): String? = rowFor(sessionId)?.effortOverride
+    fun commitDraft(): SessionState = synchronized(lock) {
+        val c = cur
+        val active = activeProfile()
+        val draft = c == null || c.state.profileId != active.id || c.draft
+        val s = if (c != null && c.state.profileId == active.id) normSession(c.state) else fresh(active.id)
+        if (draft) {
+            store.putSession(s)
+            putOverrides(s)
+            cur = Cur(s, false)
+        } else if (c != null && s != c.state) cur = Cur(s, false)
+        s
+    }
+    fun openSession(sessionId: String): SessionState = synchronized(lock) {
+        val m = textOrNull(modelKey(sessionId))
+        val e = textOrNull(effortKey(sessionId))?.let { EffortLevel.parse(it)?.key }
+        val s = normSession(SessionState(sessionId, activeProfile().id, m, e))
+        store.putSession(s)
+        cur = Cur(s, false)
+        s
+    }
+    fun resetSession() { synchronized(lock) { cur = null } }
+    fun sessionModel(sessionId: String = currentSessionId()): String? =
+        if (sessionId == currentSessionId()) session().modelOverride else textOrNull(modelKey(sessionId))?.trim()?.takeIf { it.isNotEmpty() }
+    fun sessionEffort(sessionId: String = currentSessionId()): String? =
+        if (sessionId == currentSessionId()) session().effortOverride else textOrNull(effortKey(sessionId))?.let { EffortLevel.parse(it)?.key }
     fun effectiveModel(sessionId: String = currentSessionId()): String = sessionModel(sessionId)?.takeIf { it.isNotBlank() } ?: defaultModel()
     fun effectiveEffort(sessionId: String = currentSessionId()): String = sessionEffort(sessionId)?.takeIf { EffortLevel.parse(it) != null } ?: defaultEffort()
     fun defaultModel(): String = activeProfile().model
     fun defaultEffort(): String = EffortLevel.keyOr(activeProfile().defaultEffort)
-    fun setSessionModel(model: String?): SessionState {
-        val next = session().copy(modelOverride = model?.trim()?.takeIf { it.isNotEmpty() })
-        store.putSession(next); return next
+    private fun saveCurrent(next: SessionState): SessionState = synchronized(lock) {
+        val draft = cur?.draft ?: true
+        if (!draft) {
+            store.putSession(next)
+            putOverrides(next)
+        }
+        cur = Cur(next, draft)
+        next
     }
-    fun setSessionEffort(effort: String?): SessionState {
-        val cur = session()
-        if (effort != null && EffortLevel.parse(effort) == null) return cur
-        val next = cur.copy(effortOverride = effort?.let { EffortLevel.parse(it)?.key })
-        store.putSession(next); return next
+    fun setSessionModel(model: String?): SessionState = synchronized(lock) {
+        val next = normSession(session().copy(modelOverride = model?.trim()?.takeIf { it.isNotEmpty() }))
+        saveCurrent(next)
     }
-    fun clearSessionOverrides(): SessionState {
-        val next = session().copy(modelOverride = null, effortOverride = null)
-        store.putSession(next); return next
+    fun setSessionEffort(effort: String?): SessionState = synchronized(lock) {
+        val base = session()
+        if (effort != null && EffortLevel.parse(effort) == null) return base
+        saveCurrent(base.copy(effortOverride = effort?.let { EffortLevel.parse(it)?.key }))
     }
-    fun newSession(): SessionState {
-        val next = fresh(activeProfile().id); store.putSession(next); return next
+    fun clearSessionOverrides(): SessionState = synchronized(lock) {
+        saveCurrent(session().copy(modelOverride = null, effortOverride = null))
     }
     fun cachedModels(profileId: String = activeProfile().id): List<CachedModel> {
         val raw = modelsCache(profileId); if (raw.isBlank()) return emptyList()

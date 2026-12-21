@@ -14,7 +14,7 @@ class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
 
     /* 应用级 Context：主题切换 recreate 时运行时可跨 Activity 保留，避免持有已销毁的 Activity。 */
     private val appCtx: Context = ctx.applicationContext ?: ctx
-    private val prefs = AgentPrefs(appCtx, ds)
+    val prefs = AgentPrefs(appCtx, ds)
     private val http = AgentHttp("LilCount/" + versionName(appCtx))
 
     /** embedder 走 W1 的 `/embeddings`（split §2：W2 不自己发请求）。 */
@@ -111,11 +111,18 @@ class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
         agentError("E_DENY", e.message ?: "数据层未就绪")
     }
 
-    /** 网页重载后从 `agent_msg` 恢复对话（spec §15「重载后从 agent_msg 恢复」）。 */
+    /** 网页重载后从 `agent_msg` 恢复当前会话对话（spec §15；agent-history D10 按会话过滤）。 */
     fun history(limit: Int): String = try {
-        svc.recentMessages(if (limit <= 0) 40 else limit)
+        svc.recentMessages(if (limit <= 0) 40 else limit, prefs.currentSessionId())
     } catch (e: Exception) {
         "{\"messages\":[]}"
+    }
+
+    /** 会话历史列表（agent-history §2.6）。 */
+    fun historySessions(limit: Int, offset: Int): String = try {
+        svc.historySessions(limit, offset)
+    } catch (e: Exception) {
+        "{\"sessions\":[],\"total\":0}"
     }
 
     /** 书籍删除确认卡（split §8 S2-2）：`app.js` 的删书入口先要一张卡。 */
