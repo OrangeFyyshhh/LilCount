@@ -12,6 +12,7 @@ import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.agent.AgentSink
 import com.orangefish.lilcount.agent.AgentWiring
 import com.orangefish.lilcount.agent.createForTest
+import com.orangefish.lilcount.agent.sessionTitle
 import com.orangefish.lilcount.ui.AgentScreen
 import com.orangefish.lilcount.ui.AgentUiState
 import com.orangefish.lilcount.ui.HistoryItem
@@ -131,6 +132,56 @@ class AgentHistoryTest : S2TestBase() {
         assertTrue(none.session().sessionId.startsWith("s"))
         assertEquals(0, JSONObject(createForTest(appCtx, null).historySessions(20, 0)).getInt("total"))
         assertTrue(contents(createForTest(appCtx, null).recentMessages(10, "x")).isEmpty())
+    }
+
+    /* R1-S4 C1：resetSession 回冷启动草稿；AgentScreen.resetAll 确实调用它 */
+    @Test fun resetSessionAndScreenResetAllReturnToColdStartDraft() {
+        openStore(EMPTY)
+        sp().edit().putString("profiles", profiles("def-model")).putString("active", "chat").commit()
+        val ap = AgentPrefs(appCtx, ds)
+        val d = ap.session()
+        ap.setSessionModel("old-m"); ap.setSessionEffort("low")
+        ap.commitDraft()
+        assertFalse(ap.isDraft()); assertEquals("old-m", ap.effectiveModel()); assertEquals("low", ap.effectiveEffort())
+        ap.resetSession()
+        val fresh = ap.session()
+        assertTrue(ap.isDraft()); assertTrue(fresh.sessionId.startsWith("s")); assertTrue(fresh.sessionId != d.sessionId)
+        assertNull(fresh.modelOverride); assertNull(fresh.effortOverride)
+        assertEquals("def-model", ap.effectiveModel()); assertEquals("high", ap.effectiveEffort())
+        val noop = object : AgentSink {
+            override fun delta(json: String) {}; override fun done(json: String) {}
+            override fun confirm(json: String) {}; override fun degraded(json: String) {}
+        }
+        val wiring = AgentWiring(appCtx, ds, noop)
+        val screen = AgentScreen(appCtx, wiring)
+        wiring.prefs.setSessionModel("old2")
+        val old = wiring.prefs.commitDraft()
+        assertFalse(wiring.prefs.isDraft())
+        screen.resetAll()
+        val after = wiring.prefs.session()
+        assertTrue(wiring.prefs.isDraft()); assertTrue(after.sessionId != old.sessionId); assertNull(after.modelOverride)
+    }
+
+    /* R1-S4 测试缺口：已有 agent_session 旧指针 + 新 AgentPrefs 仍冷启动草稿 */
+    @Test fun coldStartIgnoresPersistedSessionPointer() {
+        openStore(EMPTY)
+        rawDb().use { db ->
+            db.execSQL("INSERT OR REPLACE INTO agent_session (id, session_id, profile_id, model, effort, updated_at) VALUES (1,'s_old','chat','old-m','high',1)")
+        }
+        val re = AgentPrefs(appCtx, ds)
+        val s = re.session()
+        assertTrue(re.isDraft()); assertTrue(s.sessionId.startsWith("s")); assertTrue(s.sessionId != "s_old")
+        assertNull(s.modelOverride); assertNull(s.effortOverride)
+    }
+
+    /* nit：标题 30 字按 code point 截断，不切半个代理对 */
+    @Test fun sessionTitleTruncatesByCodePoint() {
+        val emoji = "😀"
+        val exact = "a".repeat(28) + emoji + "b"
+        assertEquals(exact, sessionTitle(exact))
+        val over = "字".repeat(29) + emoji + "尾"
+        assertEquals("字".repeat(29) + emoji + "…", sessionTitle(over))
+        assertEquals(exact, sessionTitle("  " + exact + "\n"))
     }
 
     /* A3：草稿 override 只在内存，commitDraft 落库并写 override 键；历史标题 D5 */
@@ -271,6 +322,14 @@ class AgentHistoryTest : S2TestBase() {
             assertEquals(1, h2.getInt("total"))
             assertEquals(sid, h2.getJSONArray("sessions").getJSONObject(0).getString("sessionId"))
             assertEquals(4, h2.getJSONArray("sessions").getJSONObject(0).getInt("count"))
+            val oldId = "s_history_old"
+            ap.openSession(oldId)
+            sendAndWait(loop, sink, "旧会话续聊")
+            rawDb().use { db ->
+                db.rawQuery("SELECT COUNT(*) FROM agent_run WHERE session_id=?", arrayOf(oldId)).use { c ->
+                    assertTrue(c.moveToFirst()); assertEquals(1, c.getInt(0))
+                }
+            }
         } finally { ss.close() }
     }
 

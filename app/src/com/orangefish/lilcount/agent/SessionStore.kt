@@ -15,7 +15,8 @@ data class SessionSummary(val sessionId: String, val title: String, val updatedA
 internal fun sessionTitle(firstUser: String?): String {
     val s = firstUser?.trim()?.replace(Regex("\\s+"), " ") ?: ""
     if (s.isEmpty()) return "新对话"
-    return if (s.length <= 30) s else s.substring(0, 30) + "…"
+    return if (s.codePointCount(0, s.length) <= 30) s
+    else s.substring(0, s.offsetByCodePoints(0, 30)) + "…"
 }
 
 /** 排队中的一条用户消息（spec ascii-core §2.3）。 */
