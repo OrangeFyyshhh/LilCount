@@ -1,6 +1,7 @@
 package com.orangefish.lilcount.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -30,6 +31,45 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** R4：阅读器独立的白天 / 夜晚主题状态与存储（`lilcount.ui / reader.theme`）。 */
+object ReaderTheme {
+    const val PREFS = "lilcount.ui"
+    const val KEY = "reader.theme"
+    const val DAY = "day"
+    const val NIGHT = "night"
+
+    fun normalize(raw: String?): String? = if (raw == DAY || raw == NIGHT) raw else null
+
+    fun resolve(saved: String?, appIsNight: Boolean): String =
+        normalize(saved) ?: if (appIsNight) DAY else NIGHT
+
+    fun load(ctx: Context): String? = try {
+        normalize(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
+    } catch (_: Throwable) {
+        null
+    }
+
+    fun save(ctx: Context, mode: String): Boolean = try {
+        val m = normalize(mode) ?: return false
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, m).commit()
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+/** R4：用两份 ConfigurationContext 解析既有 tokens.xml，不复制色值、不受 app 主题影响。 */
+class ReaderSkin(context: Context) {
+    private val app = context.applicationContext ?: context
+    private val dayCtx = app.createConfigurationContext(Configuration(app.resources.configuration).apply {
+        uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+    })
+    private val nightCtx = app.createConfigurationContext(Configuration(app.resources.configuration).apply {
+        uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+    })
+
+    fun color(night: Boolean, colorRes: Int): Int = (if (night) nightCtx else dayCtx).getColor(colorRes)
+}
 
 /**
  * 阅读进度（C4）：`book_progress` 表（`user_version` 2 → 3，Schema.DDL_V3）。
@@ -356,6 +396,8 @@ class ReaderPageView(context: Context) : View(context) {
     var onPrev: () -> Unit = {}
     var onNext: () -> Unit = {}
     var onToggleControls: () -> Unit = {}
+    var placeholderBg: Int = context.color(T.color.surface2)
+    var placeholderInk: Int = context.color(T.color.ink3)
 
     private val imageHits = ArrayList<Pair<RectF, RdItem.Pic>>()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -387,10 +429,10 @@ class ReaderPageView(context: Context) : View(context) {
                     if (bmp != null) {
                         canvas.drawBitmap(bmp, null, rect, imagePaint)
                     } else {
-                        fillPaint.color = context.color(T.color.surface2)
+                        fillPaint.color = placeholderBg
                         canvas.drawRoundRect(rect, context.dp(T.radius.chip).toFloat(),
                             context.dp(T.radius.chip).toFloat(), fillPaint)
-                        placeholderPaint.color = context.color(T.color.ink3)
+                        placeholderPaint.color = placeholderInk
                         placeholderPaint.textSize = context.sp(T.font.caption)
                         val label = if (isFailed(item.name)) "图片没加载出来 · 点一下重试" else "图片加载中…"
                         canvas.drawText(label, rect.centerX(),
@@ -451,6 +493,9 @@ class ReaderScreen(
 ) : FrameLayout(context) {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val skin = ReaderSkin(context)
+    private var readerNight = ReaderTheme.resolve(ReaderTheme.load(context), context.isNight()) == ReaderTheme.NIGHT
+    private val themed = ArrayList<Pair<TextView, Int>>()
     private val pageView = ReaderPageView(context)
     private val stateHost = StateView(context)
     private val topBar = LinearLayout(context)
@@ -496,7 +541,10 @@ class ReaderScreen(
     }
 
     init {
-        setBackgroundColor(context.color(T.color.bg))
+        setBackgroundColor(readerColor(T.color.bg))
+        pageView.placeholderBg = readerColor(T.color.surface2)
+        pageView.placeholderInk = readerColor(T.color.ink3)
+        stateHost.colorOf = { readerColor(it) }
         visibility = View.GONE
         pageView.paint = textPaint
         pageView.onPrev = { prevPage() }
@@ -525,11 +573,13 @@ class ReaderScreen(
     private fun buildTopBar() {
         topBar.orientation = LinearLayout.HORIZONTAL
         topBar.gravity = Gravity.CENTER_VERTICAL
-        topBar.setBackgroundColor(context.color(T.color.bg))
+        topBar.setBackgroundColor(readerColor(T.color.bg))
         topBar.visibility = View.INVISIBLE
         val backBtn = TextView(context).apply {
             text = "‹"
-            applyFont(T.font.title, T.color.ink2)
+            applyFont(T.font.title, null)
+            setTextColor(readerColor(T.color.ink2))
+            themed.add(this to T.color.ink2)
             gravity = Gravity.CENTER
             contentDescription = "返回"
             isClickable = true
@@ -537,7 +587,9 @@ class ReaderScreen(
         }
         topBar.addView(backBtn, LinearLayout.LayoutParams(context.dp(T.size.touch), context.dp(T.size.touch)))
         headerTitle.apply {
-            applyFont(T.font.body, T.color.ink)
+            applyFont(T.font.body, null)
+            setTextColor(readerColor(T.color.ink))
+            themed.add(this to T.color.ink)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -551,7 +603,9 @@ class ReaderScreen(
 
     private fun action(label: String, onClick: () -> Unit): TextView = TextView(context).apply {
         text = label
-        applyFont(T.font.body, T.color.ink2)
+        applyFont(T.font.body, null)
+        setTextColor(readerColor(T.color.ink2))
+        themed.add(this to T.color.ink2)
         gravity = Gravity.CENTER
         minimumWidth = context.dp(T.size.touch)
         setPadding(context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s))
@@ -562,12 +616,16 @@ class ReaderScreen(
 
     private fun buildFooter() {
         footer.orientation = LinearLayout.VERTICAL
-        footerText.apply { applyFont(T.font.micro, T.color.ink3) }
+        footerText.apply {
+            applyFont(T.font.micro, null)
+            setTextColor(readerColor(T.color.ink3))
+            themed.add(this to T.color.ink3)
+        }
         footer.addView(footerText, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val track = FrameLayout(context).apply {
-            setBackgroundColor(context.color(T.color.surface2))
+            setBackgroundColor(readerColor(T.color.surface2))
         }
-        footerBarFill.setBackgroundColor(context.color(T.color.accent))
+        footerBarFill.setBackgroundColor(readerColor(T.color.accent))
         track.addView(footerBarFill, FrameLayout.LayoutParams(0, context.dp(T.size.meter)))
         footer.addView(track, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dp(T.size.meter)).apply {
             topMargin = context.dp(T.space.xs)
@@ -586,10 +644,44 @@ class ReaderScreen(
     }
 
     private fun applyFont() {
-        textPaint.color = context.color(T.color.ink)
+        textPaint.color = readerColor(T.color.ink)
         textPaint.textSize = context.sp(fonts[fontLevel.coerceIn(0, fonts.size - 1)])
         textPaint.isSubpixelText = true
         pageView.lineHeight = max(1, (textPaint.textSize * LINE_SPACING).roundToInt())
+    }
+
+    /* ---------------- 阅读主题（R4） ---------------- */
+
+    internal fun readerColor(colorRes: Int): Int = skin.color(readerNight, colorRes)
+
+    fun readerMode(): String = if (readerNight) ReaderTheme.NIGHT else ReaderTheme.DAY
+
+    fun setReaderMode(mode: String): Boolean {
+        val m = ReaderTheme.normalize(mode) ?: return false
+        if (m == readerMode()) return true
+        if (!ReaderTheme.save(context, m)) {
+            Toast.show(this, "设置写不进去")
+            return false
+        }
+        readerNight = m == ReaderTheme.NIGHT
+        applyReaderTheme()
+        return true
+    }
+
+    private fun applyReaderTheme() {
+        setBackgroundColor(readerColor(T.color.bg))
+        topBar.setBackgroundColor(readerColor(T.color.bg))
+        footerBar.setBackgroundColor(readerColor(T.color.surface2))
+        footerBarFill.setBackgroundColor(readerColor(T.color.accent))
+        textPaint.color = readerColor(T.color.ink)
+        pageView.placeholderBg = readerColor(T.color.surface2)
+        pageView.placeholderInk = readerColor(T.color.ink3)
+        for ((tv, res) in themed) tv.setTextColor(readerColor(res))
+        sheet?.colorOf = { readerColor(it) }
+        zoom?.setBackgroundColor(readerColor(T.color.scrim))
+        pageView.invalidate()
+        stateHost.invalidate()
+        invalidate()
     }
 
     /* ---------------- 打开 / 关闭 ---------------- */
@@ -597,6 +689,8 @@ class ReaderScreen(
     fun isReaderOpen(): Boolean = opened
 
     fun show(bookId: String, chapterIndex: Int) {
+        readerNight = ReaderTheme.resolve(ReaderTheme.load(context), context.isNight()) == ReaderTheme.NIGHT
+        applyReaderTheme()
         if (opened) close(silent = true)
         clearChapterCache()
         this.bookId = bookId
@@ -963,8 +1057,9 @@ class ReaderScreen(
             val title = ch.optString("title", "").takeIf { it.isNotBlank() } ?: "第 ${i + 1} 章"
             val row = TextView(context).apply {
                 text = (i + 1).toString() + ". " + title + if (on) " · 当前" else ""
-                applyFont(T.font.body, if (on) T.color.onAccent else T.color.ink)
-                background = rounded(context.color(if (on) T.color.accent else T.color.surface2), radius)
+                applyFont(T.font.body, null)
+                setTextColor(readerColor(if (on) T.color.onAccent else T.color.ink))
+                background = rounded(readerColor(if (on) T.color.accent else T.color.surface2), radius)
                 minHeight = context.dp(T.size.touch)
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(context.dp(T.space.m), context.dp(T.space.s), context.dp(T.space.m), context.dp(T.space.s))
@@ -998,7 +1093,7 @@ class ReaderScreen(
                 sv.scrollTo(0, tocCenterScroll(top, cur.height, sv.height, sv.getChildAt(0).height))
             }
         })
-        sheet = BottomSheet(this, "目录 · 共 ${chapters.length()} 章", list) {
+        sheet = BottomSheet(this, "目录 · 共 ${chapters.length()} 章", list, colorOf = { readerColor(it) }) {
             sheet = null
             tocOpen = false
         }
@@ -1054,7 +1149,7 @@ class ReaderScreen(
     private fun openImage(name: String) {
         val bmp = imageCache[name] ?: return
         closeZoom()
-        val host = FrameLayout(context).apply { setBackgroundColor(context.color(T.color.scrim)) }
+        val host = FrameLayout(context).apply { setBackgroundColor(readerColor(T.color.scrim)) }
         val zv = ZoomView(context).apply {
             bitmap = bmp
             onClose = { closeZoom() }

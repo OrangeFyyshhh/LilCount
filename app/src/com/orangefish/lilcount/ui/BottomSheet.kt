@@ -24,6 +24,7 @@ class BottomSheet(
     private val host: FrameLayout,
     titleText: String,
     contentView: View,
+    colorOf: (Int) -> Int = { host.context.color(it) },
     private val onClosed: () -> Unit
 ) {
     private val ctx: Context = host.context
@@ -31,7 +32,14 @@ class BottomSheet(
     private val panel = SheetPanel(ctx)
     private val titleView = TextView(ctx)
     private val contentHolder = FrameLayout(ctx)
+    private val grabber = View(ctx)
     private var closedFired = false
+
+    var colorOf: (Int) -> Int = colorOf
+        set(value) {
+            field = value
+            applyColors()
+        }
     private var closing = false
     private var shown = false
 
@@ -40,7 +48,6 @@ class BottomSheet(
     val isClosing: Boolean get() = closing
 
     init {
-        backdrop.setBackgroundColor(ctx.color(T.color.scrim))
         backdrop.alpha = 0f
         backdrop.contentDescription = "关闭弹层"
         backdrop.setOnClickListener { dismiss() }
@@ -54,9 +61,6 @@ class BottomSheet(
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dp(T.space.l), 0, ctx.dp(T.space.l), ctx.dp(T.space.l))
         }
-        val grabber = View(ctx).apply {
-            setBackground(rounded(ctx.color(T.color.sep), ctx.dp(T.radius.pill).toFloat()))
-        }
         column.addView(grabber, LinearLayout.LayoutParams(
             ctx.dp(T.space.xxl + T.space.xs), ctx.dp(T.space.xs)
         ).apply {
@@ -65,7 +69,7 @@ class BottomSheet(
             bottomMargin = ctx.dp(T.space.s)
         })
         titleView.text = titleText
-        titleView.applyFont(T.font.title, T.color.ink)
+        titleView.applyFont(T.font.title, null)
         titleView.gravity = Gravity.START
         column.addView(titleView, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -83,9 +87,16 @@ class BottomSheet(
         panel.addView(scroll, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
-        panel.setBackground(rounded(ctx.color(T.color.surface), ctx.dp(T.radius.sheet).toFloat(), topOnly = true))
         panel.contentDescription = titleText
         panel.onDismissRequest = { dismiss() }
+        applyColors()
+    }
+
+    private fun applyColors() {
+        backdrop.setBackgroundColor(colorOf(T.color.scrim))
+        grabber.setBackground(rounded(colorOf(T.color.sep), ctx.dp(T.radius.pill).toFloat()))
+        titleView.setTextColor(colorOf(T.color.ink))
+        panel.setBackground(rounded(colorOf(T.color.surface), ctx.dp(T.radius.sheet).toFloat(), topOnly = true))
     }
 
     private fun addContent(view: View) {
