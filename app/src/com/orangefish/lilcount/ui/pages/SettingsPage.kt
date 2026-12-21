@@ -1006,7 +1006,10 @@ internal class ModelListScrollView(context: Context) : ScrollView(context), Shee
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        canvas.save()
+        canvas.translate(scrollX.toFloat(), scrollY.toFloat())
         drawScrollbar(canvas)
+        canvas.restore()
     }
 
     internal fun drawScrollbar(canvas: Canvas) {
