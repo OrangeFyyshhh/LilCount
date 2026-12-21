@@ -23,6 +23,8 @@ class StateView(context: Context) : LinearLayout(context) {
         if (loadingPending) renderLoading()
     }
 
+    var colorOf: (Int) -> Int = { context.color(it) }
+
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
@@ -47,10 +49,11 @@ class StateView(context: Context) : LinearLayout(context) {
         if (actionText != null && onAction != null) {
             val btn = TextView(context).apply {
                 text = actionText
-                applyFont(T.font.body, T.color.onAccent)
+                applyFont(T.font.body, null)
+                setTextColor(colorOf(T.color.onAccent))
                 gravity = Gravity.CENTER
                 contentDescription = actionText
-                setBackground(rounded(context.color(T.color.accent), context.dp(T.radius.pill).toFloat()))
+                setBackground(rounded(colorOf(T.color.accent), context.dp(T.radius.pill).toFloat()))
                 val ph = context.dp(T.space.xl)
                 val pv = context.dp(T.space.m)
                 setPadding(ph, pv, ph, pv)
@@ -72,10 +75,11 @@ class StateView(context: Context) : LinearLayout(context) {
         addText(reason, T.font.caption, T.color.ink3)
         val btn = TextView(context).apply {
             text = "重试"
-            applyFont(T.font.body, T.color.onAccent)
+            applyFont(T.font.body, null)
+            setTextColor(colorOf(T.color.onAccent))
             gravity = Gravity.CENTER
             contentDescription = "重试"
-            setBackground(rounded(context.color(T.color.accent), context.dp(T.radius.pill).toFloat()))
+            setBackground(rounded(colorOf(T.color.accent), context.dp(T.radius.pill).toFloat()))
             val ph = context.dp(T.space.xl)
             val pv = context.dp(T.space.m)
             setPadding(ph, pv, ph, pv)
@@ -99,7 +103,7 @@ class StateView(context: Context) : LinearLayout(context) {
         val box = FrameLayout(context)
         val img = ImageView(context).apply {
             setImageResource(drawableRes)
-            setColorFilter(PorterDuffColorFilter(context.color(colorRes), PorterDuff.Mode.SRC_IN))
+            setColorFilter(PorterDuffColorFilter(colorOf(colorRes), PorterDuff.Mode.SRC_IN))
             contentDescription = null
         }
         box.addView(img, FrameLayout.LayoutParams(context.dp(T.size.icon * 2), context.dp(T.size.icon * 2), Gravity.CENTER))
@@ -109,7 +113,8 @@ class StateView(context: Context) : LinearLayout(context) {
     private fun addText(text: String, font: FontToken, colorRes: Int) {
         val tv = TextView(context).apply {
             this.text = text
-            applyFont(font, colorRes)
+            applyFont(font, null)
+            setTextColor(colorOf(colorRes))
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.5f)
             maxLines = 3
@@ -134,7 +139,7 @@ class StateView(context: Context) : LinearLayout(context) {
         val h = context.dp(T.space.m)
         for (ratio in widths) {
             val row = View(context).apply {
-                setBackground(rounded(context.color(T.color.surface2), h / 2f))
+                setBackground(rounded(colorOf(T.color.surface2), h / 2f))
             }
             val lp = LayoutParams(0, h)
             val rowWrap = FrameLayout(context)
