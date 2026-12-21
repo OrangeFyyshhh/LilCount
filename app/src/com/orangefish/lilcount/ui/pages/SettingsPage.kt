@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -14,6 +16,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -29,6 +32,7 @@ import com.orangefish.lilcount.agent.EffortLevel
 import com.orangefish.lilcount.agent.ModelInfo
 import com.orangefish.lilcount.ui.BottomSheet
 import com.orangefish.lilcount.ui.LedgerScreen
+import com.orangefish.lilcount.ui.SheetIsolatedScroll
 import com.orangefish.lilcount.ui.T
 import com.orangefish.lilcount.ui.UiFlags
 import com.orangefish.lilcount.ui.applyFont
@@ -793,7 +797,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         root.addView(statRow)
         root.addView(editField("搜索模型", "搜索模型", modelSearch) { modelSearch = it; updateModelResults() },
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(T.space.xs) })
-        val scroll = ScrollView(c).apply { overScrollMode = View.OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false }
+        val scroll = ModelListScrollView(c)
         val rows = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, c.dp(240f)).apply { topMargin = c.dp(T.space.xs) })
@@ -969,4 +973,55 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         return false
     }
     companion object { const val REQ_EXPORT = 4401 }
+}
+
+internal data class ModelScrollThumb(val top: Float, val height: Float)
+internal fun modelListThumb(
+    viewportPx: Int, contentPx: Int, scrollPx: Int, trackPx: Float, minThumbPx: Float
+): ModelScrollThumb? {
+    if (viewportPx <= 0 || contentPx <= viewportPx || trackPx <= 0f) return null
+    val range = contentPx - viewportPx
+    val y = scrollPx.coerceIn(0, range)
+    val h = (trackPx * viewportPx / contentPx).coerceIn(minOf(minThumbPx, trackPx), trackPx)
+    val top = (trackPx - h) * y / range
+    return ModelScrollThumb(top, h)
+}
+internal class ModelListScrollView(context: Context) : ScrollView(context), SheetIsolatedScroll {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        overScrollMode = View.OVER_SCROLL_NEVER
+        isVerticalScrollBarEnabled = false
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        invalidate()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        drawScrollbar(canvas)
+    }
+
+    internal fun drawScrollbar(canvas: Canvas) {
+        val content = getChildAt(0) ?: return
+        val viewport = height - paddingTop - paddingBottom
+        val inset = context.dp(T.space.xs)
+        val barW = context.dp(T.size.meter)
+        val trackTop = paddingTop + inset
+        val trackPx = viewport - 2 * inset
+        val thumb = modelListThumb(viewport, content.height, scrollY, trackPx.toFloat(), context.dp(T.space.xl).toFloat()) ?: return
+        val left = (width - paddingRight - inset - barW).toFloat()
+        val r = barW / 2f
+        paint.color = context.color(T.color.sep)
+        canvas.drawRoundRect(left, trackTop.toFloat(), left + barW, (trackTop + trackPx).toFloat(), r, r, paint)
+        paint.color = context.color(T.color.ink2)
+        canvas.drawRoundRect(left, trackTop + thumb.top, left + barW, trackTop + thumb.top + thumb.height, r, r, paint)
+    }
 }
