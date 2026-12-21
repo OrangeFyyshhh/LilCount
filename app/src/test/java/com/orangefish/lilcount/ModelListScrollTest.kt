@@ -1,5 +1,6 @@
 package com.orangefish.lilcount
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -11,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.orangefish.lilcount.agent.AgentPrefs
 import com.orangefish.lilcount.ui.BottomSheet
-import com.orangefish.lilcount.ui.SheetIsolatedScroll
 import com.orangefish.lilcount.ui.T
 import com.orangefish.lilcount.ui.color
 import com.orangefish.lilcount.ui.dp
@@ -31,9 +31,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -91,6 +93,28 @@ class ModelListScrollTest {
         return null
     }
 
+    private fun pointInPanel(panel: View, v: View, x: Float, y: Float): Pair<Float, Float> {
+        var px = x
+        var py = y
+        var cur: View = v
+        while (cur !== panel) {
+            px += cur.left
+            py += cur.top
+            cur = cur.parent as View
+        }
+        return px to py
+    }
+
+    private fun dragInPanel(panel: View, x: Float, fromY: Float, toY: Float) {
+        val t = SystemClock.uptimeMillis()
+        panel.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, fromY, 0))
+        for (i in 1..8) {
+            val y = fromY + (toY - fromY) * i / 8
+            panel.dispatchTouchEvent(MotionEvent.obtain(t, t + i * 20L, MotionEvent.ACTION_MOVE, x, y, 0))
+        }
+        panel.dispatchTouchEvent(MotionEvent.obtain(t, t + 500L, MotionEvent.ACTION_UP, x, toY, 0))
+    }
+
     @Test
     fun thumbGeometryIsExactAndClamped() {
         assertNull(modelListThumb(0, 836, 0, 232f, 24f))
@@ -122,7 +146,6 @@ class ModelListScrollTest {
         val t = SystemClock.uptimeMillis()
         list.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 20f, 20f, 0))
         assertEquals(true, parent.disallow)
-        assertTrue(list is SheetIsolatedScroll)
     }
 
     @Test
@@ -194,6 +217,73 @@ class ModelListScrollTest {
         panel.dispatchTouchEvent(MotionEvent.obtain(t, t + 10, MotionEvent.ACTION_MOVE, x, y2, 0))
         panel.dispatchTouchEvent(MotionEvent.obtain(t, t + 20, MotionEvent.ACTION_MOVE, x, y2, 0))
         assertTrue(panel.translationY > 0f)
+        sheet.dismiss(immediate = true)
+    }
+
+    @Test
+    fun nestedListDragsOnlyListAndKeepsSheetStill() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val host = FrameLayout(ctx)
+        val list = ModelListScrollView(ctx)
+        val rows = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        var rowClicks = 0
+        repeat(19) { i ->
+            rows.addView(View(ctx).apply {
+                if (i == 0) setOnClickListener { rowClicks++ }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(44f)))
+        }
+        list.addView(rows, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val content = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(View(ctx), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(80f)))
+        content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(240f)))
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setContentView(host)
+        val sheet = BottomSheet(host, "模型配置", content) {}
+        sheet.show()
+        val w = ctx.dp(390f)
+        layout(host, w, ctx.dp(844f))
+        ShadowLooper.idleMainLooper()
+        layout(host, w, ctx.dp(844f))
+        val panel = (0 until host.childCount).map { host.getChildAt(it) }.first { it.contentDescription == "模型配置" }
+        panel.animate().cancel()
+        panel.translationY = 0f
+        assertTrue(rows.height > list.height)
+        val x = ctx.dp(195f).toFloat()
+        val listTop = pointInPanel(panel, list, 0f, 0f).second
+        val row0 = rows.getChildAt(0)
+        val (rx, ry) = pointInPanel(panel, row0, row0.width / 2f, row0.height / 2f)
+
+        val clickT = SystemClock.uptimeMillis()
+        panel.dispatchTouchEvent(MotionEvent.obtain(clickT, clickT, MotionEvent.ACTION_DOWN, rx, ry, 0))
+        panel.dispatchTouchEvent(MotionEvent.obtain(clickT, clickT + 20, MotionEvent.ACTION_MOVE, rx, ry + ctx.dp(2f), 0))
+        panel.dispatchTouchEvent(MotionEvent.obtain(clickT, clickT + 40, MotionEvent.ACTION_UP, rx, ry + ctx.dp(2f), 0))
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, rowClicks)
+        assertEquals(0, list.scrollY)
+        assertEquals(0f, panel.translationY)
+
+        val upStart = listTop + ctx.dp(220f)
+        val upEnd = listTop + ctx.dp(40f)
+        dragInPanel(panel, x, upStart, upEnd)
+        assertTrue(list.scrollY > 0)
+        assertEquals(0f, panel.translationY)
+
+        dragInPanel(panel, x, listTop + ctx.dp(10f), listTop + ctx.dp(235f))
+        assertEquals(0, list.scrollY)
+        assertEquals(0f, panel.translationY)
+
+        val maxScroll = rows.height - list.height
+        repeat(5) { dragInPanel(panel, x, upStart, upEnd) }
+        assertEquals(maxScroll, list.scrollY)
+        assertEquals(0f, panel.translationY)
+
+        dragInPanel(panel, x, upStart, upEnd)
+        assertEquals(maxScroll, list.scrollY)
+        assertEquals(0f, panel.translationY)
+
+        dragInPanel(panel, x, listTop + ctx.dp(40f), listTop + ctx.dp(160f))
+        assertTrue(list.scrollY in 1 until maxScroll)
+        assertEquals(0f, panel.translationY)
         sheet.dismiss(immediate = true)
     }
 
