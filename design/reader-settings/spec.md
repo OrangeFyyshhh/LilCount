@@ -220,7 +220,7 @@ var curlShadow: Int = context.color(T.color.scrim)
 | 松手惯性 | `VelocityTracker` y 速度绝对值 > `dp(T.gesture.fling)` → `OverScroller.fling(…, 0, maxScroll)`；自然减速；过程中同样做边界判定 |
 | 点击（位移 < `T.gesture.slop` 且未拖动） | 先判图片命中（当前可视 `hits`）→ `onImageTap`；否则左 1/3 = 上滚一屏、右 1/3 = 下滚一屏（`OverScroller.startScroll`，时长 `T.motion.base`，位移 = `0.85 × contentHeight`）、中央 1/3 = `onToggleControls()` |
 | 横向滑动 | **不翻页、不滚动、不呼出控制层**（滚动格式无横滑翻页） |
-| 向下滚到底后继续上滑 | 在 `scrollY == maxScroll` 后累计继续上滑 ≥ `T.space.l`(16dp) → 触发一次 `onNeedNext()`（每手势至多一次；`setFlow` 后重置）；触发后本次手势保持可继续（新内容就绪则从新内容顶部继续滚） |
+| 向下滚到底后继续上滑 | 在 `scrollY == maxScroll` 后累计继续上滑 ≥ `T.space.l`(16dp) → 触发一次 `onNeedNext()`（每手势至多一次）；`setFlow` 换内容时结束当前拖动手势（`dragging=false`、回收 `VelocityTracker`），新内容从顶部开始，需再次手势继续滚动，防止同一手势跨章连跳 |
 | 惯性 / 屏滚动画到达底部 | 触底且仍有剩余滚动 → 触发一次 `onNeedNext()` 并 `forceFinished(true)`（防止一次 fling 连跳多章） |
 | 顶部继续下拉 | 仅 `scrollY == 0` 时累计下拉；≥ `T.space.xxl`(32dp) → 触发一次 `onNeedPrev()`（每手势至多一次；`setFlow` 后重置）；内容不产生 overscroll 位移（不回弹、不露底）；`< 32dp` 松手无动作 |
 | 非顶部下拉 / 非底部上滑 | = 普通滚动（回看上文 / 继续向下），不触发边界回调 |
@@ -242,7 +242,7 @@ var curlShadow: Int = context.color(T.color.scrim)
 | 加载中再次越界 | `loading == true` 时忽略；`generation` 过期回调丢弃（既有机制） |
 | 加载失败（`raw == null` / 坏 JSON） | 沿用 R2 既有 `stateHost` 错误态与重试入口（不另造错误 UI）；滚动格式立即恢复 `canTurn()`，不进入死循环 |
 
-**与 R2 的接缝（基线 `5656545` 已提供，直接复用）**：翻页格式边界沿用既有 `nextPage()` / `prevPage()`（含 `goToChapter(chapter + 1)` / `goToChapter(chapter - 1, landAtEnd = true)` / 同章 `loadChapter`）；滚动格式的 `scrollNext()` / `scrollPrev()` 只做「`canTurn()` 守卫 + 同章分段 `loadChapter` + 章边界 `goToChapter` + 首末章 toast」，**不重复实现 `chapterCache` / `prefetchAdjacent` / `clearChapterCache` / `canTurn`**；现状字段 `chapter` / `chars` / `lastBlocks` / `segmentStart` / `loading` 与 R2 共用同一份，不复制。R5 新增的 `segChars = json.optInt("chars", 0)` 记录当前段长度用于滚到底判断，不改变 R2 的 `chars`（整章总字符数）。
+**与 R2 的接缝（基线 `5656545` 已提供，直接复用）**：翻页格式边界沿用既有 `nextPage()` / `prevPage()`（含 `goToChapter(chapter + 1)` / `goToChapter(chapter - 1, landAtEnd = true)` / 同章 `loadChapter`）；滚动格式的 `scrollNext()` / `scrollPrev()` 只做「`canTurn()` 守卫 + 同章分段 `loadChapter` + 章边界 `goToChapter` + 首末章 toast」，**不重复实现 `chapterCache` / `prefetchAdjacent` / `clearChapterCache` / `canTurn`**；现状字段 `chapter` / `chars` / `lastBlocks` / `segmentStart` / `loading` 与 R2 共用同一份，不复制。R5 新增的 `segChars = json.optInt("chars", 0)` 记录当前段长度用于滚到底判断，不改变 R2 的 `chars`（整章总字符数）；`RdCached` 增可选 `segChars: Int = chars`（R2 两处构造点传入实际段长），保证 > `MAX_CHAPTER` 章在滚动缓存命中时仍能判断下一段而非误跳下一章。
 
 ### 3.5 位置、页码与进度
 
@@ -420,6 +420,7 @@ git diff --numstat <base> -- app/src/com/orangefish/lilcount/ui/ReaderScreen.kt 
 ### 8.2 `ReaderScreen.kt` 修改点（逐函数）
 
 - **新增顶层**：`ReaderSettings`（~25 行）、`ReaderTurn`（~8 行）、`RdFlowItem` / `RdFlow`（~55 行）、`ReaderScrollView`（~100–120 行，紧凑实现，遵守 §8.6 上限）。
+- **`RdCached`**（基线 `:185`，R2 类）：增可选 `segChars: Int = chars`；`cacheCurrent()` 传当前 `segChars`，`prefetchAdjacent()` 传响应 `json.optInt("chars", 0)`；`showCached()` 用 `c.segChars` 初始化滚动段长，分页逻辑不变。
 - **`ReaderPageView`**（基线 `ReaderScreen.kt:389`）：新增 `style` / `neighbor` / `setPage` / `cancelTurn`、`curlBack/curlBack2/curlEdge/curlShadow` 与过渡态（`turnDir`、`turnP`、`grabY`、`anim`、`dragDir`、`VelocityTracker`）；`onDraw` 拆出 `drawPage(canvas, pg, recordHits)` 并新增 `drawTurn()`（`平滑` 平移 / `仿真书卷` 裁剪 + 卷边 + 投影，颜色字段由 `applyReaderTheme` 写入）；`onTouchEvent` 改为「拖动跟手 / 点按带风格动画 / 边界直通」（保留图片点击命中与中央控制层），不再在 UP 即翻转（除边界直通）；`page` 仍保留为当前页（`setPage` 同步）。
 - **`ReaderScreen`**（基线 `ReaderScreen.kt:484`）：
   - 字段：`scrollView`、`format`、`style`、`settingsOpen`、`flow`、`segChars`、`scrollUi` 节流 `Runnable`。
@@ -436,12 +437,12 @@ git diff --numstat <base> -- app/src/com/orangefish/lilcount/ui/ReaderScreen.kt 
   - `renderFooter(fraction, pageText)`（:958）：不改公式；scroll 调 `renderFooter(f, null)`，page 调 `renderFooter(f, "${pageIndex+1}/${pages.size} 页")`。
   - `refreshPage()`（:968）：`pageView.setPage(pg)` 替代直接赋值; 分页保留 `ensureImage` + `renderFooter` + `scheduleSave`；另加 `refreshChrome()`（scroll：`off = segmentStart + scrollView.position()` → `renderFooter(f, null)` → `scheduleSave()`）。
   - `nextPage()`（:992）/ `prevPage()`（:1012）：删除 `turnEffect(...)` 调用，其余保持 R2 的 `goToChapter` / `loadChapter` 逻辑。
-  - `cycleFont()`（:1031）：`keepOff = currentPosition().second`（绝对）；page → `repaginate(keepOff)`；scroll → `scrollView.cancelMotion()` + 重排 flow + `setFlow(flow, keepOff - segmentStart)`；`applyFont()` 同步 `scrollView.lineHeight`；立即 `saveProgress()`。
+  - `cycleFont()`（:1031）：`keepOff = currentPosition().second`（绝对）；page → `repaginate(keepOff)`；scroll → `scrollView.cancelMotion()` + 重排 flow + `setFlow(flow, keepOff - segmentStart)` + `cacheCurrent()` + `prefetchAdjacent()`；`applyFont()` 同步 `scrollView.lineHeight`；立即 `saveProgress()`。
   - 新增：`openSettings()` / `buildSettingsContent()` / `readerSeg(...)`（~45 行，含 R4 阅读模式行）；`applyFormat(next)` / `applyStyle(next)`；`showActiveView()`；`currentPosition()` / `refreshChrome()`；`scrollNext()` / `scrollPrev()` + `scrollUi` 节流刷新。
   - `openToc()`（:1047）：加 `if (tocOpen || settingsOpen || sheet != null) return` 与 `scrollView.cancelMotion()`；R3 的卡片 / 居中 / `goToChapter(i)` 原样保留。
   - `ensureImage()`（:1105）/ `retryImage()`（:1131）：完成 / 重试后 `invalidate` `pageView` 与 `scrollView`；`scrollView.onNeedImage = { ensureImage(it) }`。
   - `saveProgress()`（:1175）：page 用 `pages[pageIndex]?.start ?: 0`（已绝对）；scroll 用 `segmentStart + scrollView.position()`。
-  - `onSizeChanged()`（:1183）：page 沿用 `repaginate(keepOff)`；scroll 用新尺寸重排 flow 并 `setFlow(flow, keepOff - segmentStart)`；`clearChapterCache()` 保持。
+  - `onSizeChanged()`（:1183）：page 沿用 `repaginate(keepOff)`；scroll 用新尺寸重排 flow 并 `setFlow(flow, keepOff - segmentStart)` + `cacheCurrent()` + `prefetchAdjacent()`；`clearChapterCache()` 保持。
   - `onDetachedFromWindow()`（:1192）：既有清理外，`scrollView.cancelMotion()`、`pageView.cancelTurn()`。
   - 删除 `turnEffect()`（:985）及在 `nextPage` / `prevPage` 的调用。
 
