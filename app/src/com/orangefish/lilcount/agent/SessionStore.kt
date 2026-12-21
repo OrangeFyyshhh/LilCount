@@ -8,6 +8,16 @@ import org.json.JSONObject
 /** 当前会话状态（spec ascii-core §2.2）：nullable override，null = 跟随配置默认。 */
 data class SessionState(val sessionId: String, val profileId: String, val modelOverride: String?, val effortOverride: String?)
 
+/** 会话历史列表项（agent-history §2.2）。 */
+data class SessionSummary(val sessionId: String, val title: String, val updatedAt: Long, val count: Int)
+
+/** D5 标题规则：trim → 连续空白压成一个空格 → ≤30 字原样，>30 字取前 30 字 + …；空则「新对话」。 */
+internal fun sessionTitle(firstUser: String?): String {
+    val s = firstUser?.trim()?.replace(Regex("\\s+"), " ") ?: ""
+    if (s.isEmpty()) return "新对话"
+    return if (s.length <= 30) s else s.substring(0, 30) + "…"
+}
+
 /** 排队中的一条用户消息（spec ascii-core §2.3）。 */
 data class QueuedMessage(val id: String, val text: String, val createdAt: Long)
 
@@ -19,11 +29,11 @@ data class QueuedMessage(val id: String, val text: String, val createdAt: Long)
  */
 internal class SessionStore(private val ds: DataStore?) {
 
-    fun start(runId: String, at: Long) {
+    fun start(runId: String, at: Long, sessionId: String = "legacy") {
         ds?.withDb { db ->
             db.execSQL(
-                "INSERT OR REPLACE INTO agent_run (id, started_at) VALUES (?,?)",
-                arrayOf<Any?>(runId, at)
+                "INSERT OR REPLACE INTO agent_run (id, started_at, session_id) VALUES (?,?,?)",
+                arrayOf<Any?>(runId, at, sessionId)
             )
         }
     }
@@ -47,14 +57,18 @@ internal class SessionStore(private val ds: DataStore?) {
         }
     }
 
-    /** 最近 limit 条（按 id 升序返回，便于 W1 直接拼进 messages）。 */
-    fun recent(limit: Int): String {
+    /** 最近 limit 条（按 id 升序返回，便于 W1 直接拼进 messages）；sessionId 非空时按会话过滤。 */
+    fun recent(limit: Int, sessionId: String? = null): String {
         val n = if (limit < 1) 1 else if (limit > 500) 500 else limit
         val db: SQLiteDatabase = ds?.withDb { it } ?: return "{\"messages\":[]}"
         val rows = JSONArray()
-        db.rawQuery(
-            "SELECT role, content, tool_json, created_at FROM agent_msg ORDER BY id DESC LIMIT $n", null
-        ).use { c ->
+        val sql = if (sessionId == null)
+            "SELECT role, content, tool_json, created_at FROM agent_msg ORDER BY id DESC LIMIT $n"
+        else
+            "SELECT m.role, m.content, m.tool_json, m.created_at FROM agent_msg m JOIN agent_run r ON m.run_id=r.id " +
+                "WHERE r.session_id=? ORDER BY m.id DESC LIMIT $n"
+        val args = if (sessionId == null) null else arrayOf(sessionId)
+        db.rawQuery(sql, args).use { c ->
             val buf = ArrayList<JSONObject>()
             while (c.moveToNext()) {
                 buf.add(
@@ -68,6 +82,38 @@ internal class SessionStore(private val ds: DataStore?) {
             for (i in buf.indices.reversed()) rows.put(buf[i])
         }
         return JSONObject().put("messages", rows).toString()
+    }
+
+    /** 会话历史聚合（只列有消息的 session，按 updated_at DESC, session_id DESC；分页）。 */
+    fun sessions(limit: Int, offset: Int): String {
+        val lim = limit.coerceIn(1, 100)
+        val off = if (offset < 0) 0 else offset
+        val empty = JSONObject().put("sessions", JSONArray()).put("total", 0).toString()
+        val db: SQLiteDatabase = ds?.withDb { it } ?: return empty
+        val out = ArrayList<SessionSummary>()
+        db.rawQuery(
+            "SELECT r.session_id, (SELECT m2.content FROM agent_msg m2 JOIN agent_run r2 ON m2.run_id=r2.id " +
+                "WHERE r2.session_id=r.session_id AND m2.role='user' ORDER BY m2.id ASC LIMIT 1) AS first_user, " +
+                "MAX(m.created_at) AS updated_at, COUNT(m.id) AS cnt FROM agent_run r JOIN agent_msg m ON m.run_id=r.id " +
+                "GROUP BY r.session_id ORDER BY updated_at DESC, r.session_id DESC LIMIT ? OFFSET ?",
+            arrayOf(lim.toString(), off.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val first = if (c.isNull(1)) null else c.getString(1)
+                out.add(SessionSummary(c.getString(0), sessionTitle(first), c.getLong(2), c.getInt(3)))
+            }
+        }
+        var total = 0
+        db.rawQuery(
+            "SELECT COUNT(*) FROM (SELECT r.session_id FROM agent_run r JOIN agent_msg m ON m.run_id=r.id GROUP BY r.session_id)",
+            null
+        ).use { c -> if (c.moveToFirst()) total = c.getInt(0) }
+        val arr = JSONArray()
+        for (s in out) arr.put(
+            JSONObject().put("sessionId", s.sessionId).put("title", s.title)
+                .put("updatedAt", s.updatedAt).put("count", s.count)
+        )
+        return JSONObject().put("sessions", arr).put("total", total).toString()
     }
 
     /* ---------------- agent_session / agent_queue（v5） ---------------- */

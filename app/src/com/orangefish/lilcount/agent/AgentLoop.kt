@@ -47,7 +47,8 @@ internal class AgentLoop(
         val input: String,
         val model: String,
         val effort: String,
-        val baseUrl: String
+        val baseUrl: String,
+        val sessionId: String
     ) {
         val cancelled = AtomicBoolean(false)
         val pendingText = StringBuilder()
@@ -74,9 +75,11 @@ internal class AgentLoop(
             truncatedInput = true
         }
         if (body.isEmpty()) return agentError("E_SYNTAX", "空输入")
+        val sess = prefs.commitDraft()
         val run = Run(
             "r" + System.currentTimeMillis() + "-" + (++seq), body,
-            prefs.effectiveModel(), prefs.effectiveEffort(), prefs.baseUrl(prefs.provider())
+            prefs.effectiveModel(sess.sessionId), prefs.effectiveEffort(sess.sessionId),
+            prefs.baseUrl(prefs.provider()), sess.sessionId
         )
         current = run
         val t = Thread({ execute(run, truncatedInput) }, "lilcount-agent-run")
@@ -98,7 +101,7 @@ internal class AgentLoop(
 
     private fun execute(run: Run, truncatedInput: Boolean) {
         val startedAt = System.currentTimeMillis()
-        svc.sessionStart(run.id, startedAt)
+        svc.sessionStart(run.id, startedAt, run.sessionId)
         var inTok = 0
         var outTok = 0
         var ctxTok = 0
@@ -129,7 +132,7 @@ internal class AgentLoop(
             val readMs = prefs.timeoutMs()
             val deadline = startedAt + readMs.toLong() * 3
             tools.reset()   /* E_LIMIT 按「同一轮」计数（spec §15），不按每次请求 */
-            val turns = ArrayList(ctxb.history())
+            val turns = ArrayList(ctxb.history(40, run.sessionId))
             val lastUser = turns.indexOfLast { it.role == "user" }
             if (lastUser >= 0) turns[lastUser] = turns[lastUser].copy(text = requestText)
             else turns.add(Turn("user", requestText))

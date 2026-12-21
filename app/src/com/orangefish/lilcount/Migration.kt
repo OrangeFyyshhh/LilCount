@@ -214,12 +214,26 @@ object Migration {
         Schema.DDL_V5.forEach { db.execSQL(it) }
     }
 
+    /** agent-history v6（spec §2.1）：agent_run 补 session_id 列，旧行归 legacy，建会话索引；幂等。 */
+    fun migrateV6InTx(db: SQLiteDatabase) {
+        var hasCol = false
+        db.rawQuery("PRAGMA table_info(agent_run)", null).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == "session_id") { hasCol = true; break }
+            }
+        }
+        if (!hasCol) db.execSQL("ALTER TABLE agent_run ADD COLUMN session_id TEXT NOT NULL DEFAULT 'legacy'")
+        db.execSQL("UPDATE agent_run SET session_id='legacy' WHERE session_id IS NULL OR session_id=''")
+        Schema.DDL_V6.forEach { db.execSQL(it) }
+    }
+
     /** 从 from 版本一路升到 [Schema.USER_VERSION]（只加不改；调用方已 BEGIN 并负责写 user_version）。 */
     fun migrateTo(db: SQLiteDatabase, from: Int) {
         if (from < 2) migrateV2InTx(db)
         if (from < 3) migrateV3InTx(db)
         if (from < 4) migrateV4InTx(db)
         if (from < 5) migrateV5InTx(db)
+        if (from < 6) migrateV6InTx(db)
     }
 
     /**

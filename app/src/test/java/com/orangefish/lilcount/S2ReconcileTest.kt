@@ -51,7 +51,7 @@ class S2ReconcileTest : S2TestBase() {
         /* ① 首次迁移到 v2 */
         openStore(BASE)
         closeStore()
-        rawDb().use { assertEquals(5, userVersion(it)) }
+        rawDb().use { assertEquals(6, userVersion(it)) }
 
         /* ② 写失败置位（等价于 dataApply 抛异常那条分支） */
         prefs.edit().putBoolean("needsReconcile", true).commit()
@@ -76,7 +76,7 @@ class S2ReconcileTest : S2TestBase() {
         openStore(mirror.toString())
         assertTrue("reconcile 成功后 needsReconcile 必须清掉", !prefs.getBoolean("needsReconcile", false))
         rawDb().use { db ->
-            assertEquals("reconcile 不动 user_version", 5, userVersion(db))
+            assertEquals("reconcile 不动 user_version", 6, userVersion(db))
             assertEquals("行数必须与镜像一致", 2, count("ledger"))
             assertEquals(1, count("portfolio"))
             db.rawQuery("SELECT id FROM ledger ORDER BY id", null).use { c ->
@@ -96,7 +96,7 @@ class S2ReconcileTest : S2TestBase() {
         /* ⑤ 再重启：标志已清，走普通分支，数据不变（幂等） */
         closeStore()
         openStore(mirror.toString())
-        rawDb().use { db -> assertEquals(2, count("ledger")); assertEquals(5, userVersion(db)) }
+        rawDb().use { db -> assertEquals(2, count("ledger")); assertEquals(6, userVersion(db)) }
     }
 
     /* 未置位时不得 reconcile（不误删 DB-only 行） */
