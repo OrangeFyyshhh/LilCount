@@ -203,6 +203,7 @@ class AgentScreen @JvmOverloads constructor(
         meterSheet?.dismiss(immediate = true)
         meterSheet = null
         state.resetAll()
+        prefs.resetSession()
         expandedMessages.clear()
         expandedRuns.clear()
         collapsedRuns.clear()
