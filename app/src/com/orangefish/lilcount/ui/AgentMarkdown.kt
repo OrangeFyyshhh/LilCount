@@ -44,7 +44,7 @@ internal object AgentMarkdown {
             Document().apply { appendChild(Paragraph().apply { appendChild(Text(norm)) }) } }
     }
     fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean, onLinkClick: (String) -> Unit) {
-        synchronized(liveStates) { liveStates[container]?.let { it.lastAt = 0L; it.renderedOnce = false } }
+        synchronized(liveStates) { liveStates[container]?.let { it.lastAt = 0L; it.renderedOnce = false; it.lastCostMs = 0L } }
         renderInto(context, container, text, streaming, onLinkClick)
     }
     fun bindLive(context: Context, container: LinearLayout, text: String, finalFrame: Boolean, nowMs: Long, onLinkClick: (String) -> Unit): Boolean {
@@ -66,9 +66,14 @@ internal object AgentMarkdown {
             val blocks = visibleBlocks(parse(text, streaming))
             for (i in blocks.indices) {
                 val node = blocks[i]
-                val key = blockKey(node, streaming) + "|tm" + blockTopMargin(c, node, i)
+                val key = blockKey(node, streaming)
                 val cur = if (i < container.childCount) container.getChildAt(i) else null
-                if (cur != null && cur.tag == key) continue
+                if (cur != null && cur.tag == key) {
+                    val lp = cur.layoutParams as? LinearLayout.LayoutParams ?: blockLayoutParams(c, node, i)
+                    val top = blockTopMargin(c, node, i)
+                    if (lp.topMargin != top) { lp.topMargin = top; cur.layoutParams = lp }
+                    continue
+                }
                 val v = buildBlock(c, node, T.color.ink, onLink).apply { tag = key }
                 if (cur != null) container.removeViewAt(i)
                 container.addView(v, i, blockLayoutParams(c, node, i))
@@ -80,23 +85,17 @@ internal object AgentMarkdown {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
     }
-    private fun plainFallback(c: Context, text: String): TextView = TextView(c).apply {
-        applyFont(T.font.body, T.color.ink); setLineSpacing(0f, 1.35f); setTextIsSelectable(true); this.text = text.replace("\r\n", "\n")
-    }
+    private fun plainFallback(c: Context, text: String) = TextView(c).apply { applyFont(T.font.body, T.color.ink); setLineSpacing(0f, 1.35f); setTextIsSelectable(true); this.text = text.replace("\r\n", "\n") }
 
     /* ---------------- 流式预览稳定化（只改渲染副本 AST，不改原文） ---------------- */
     private fun dropPartialFenceLastLine(s: String): String {
-        val nl = s.lastIndexOf('\n')
-        val t = (if (nl < 0) s else s.substring(nl + 1)).trim()
-        if (t.length in 1..2 && (t.all { it == '`' } || t.all { it == '~' })) return if (nl < 0) "" else s.substring(0, nl)
-        return s
+        val nl = s.lastIndexOf('\n'); val t = (if (nl < 0) s else s.substring(nl + 1)).trim()
+        return if (t.length in 1..2 && (t.all { it == '`' } || t.all { it == '~' })) (if (nl < 0) "" else s.substring(0, nl)) else s
     }
     private val delimCell = Regex("^:?-+:?$")
     private fun isDelimRow(line: String): Boolean {
-        val t = line.trim()
-        if (!t.contains('-') || !t.contains('|')) return false
-        val cells = t.removePrefix("|").removeSuffix("|").split('|')
-        return cells.isNotEmpty() && cells.all { delimCell.matches(it.trim()) }
+        val t = line.trim(); if (!t.contains('-') || !t.contains('|')) return false
+        return t.removePrefix("|").removeSuffix("|").split('|').all { delimCell.matches(it.trim()) }
     }
     private fun promoteStreamingTable(s: String): String {
         val lines = s.split('\n')
@@ -110,96 +109,103 @@ internal object AgentMarkdown {
         return out.joinToString("\n")
     }
     private fun isPendingTableLastLine(doc: Document, work: String): Boolean {
-        var last: Node? = doc.lastChild
-        while (last != null && last !is Block) last = last.previous
+        var last: Node? = doc.lastChild; while (last != null && last !is Block) last = last.previous
         if (last !is Paragraph) return false
         val line = work.trimEnd('\n').substringAfterLast('\n')
         return line.trimStart().startsWith('|') && unescapedPipes(line) >= 2 }
     private fun unescapedPipes(s: String): Int {
-        var n = 0; var i = 0
-        while (i < s.length) { if (s[i] == '\\') { i += 2; continue }; if (s[i] == '|') n++; i++ }
+        var n = 0; var i = 0; while (i < s.length) { if (s[i] == '\\') { i += 2; continue }; if (s[i] == '|') n++; i++ }
         return n
     }
     private fun isEscaped(s: String, idx: Int): Boolean {
-        var bs = 0; var j = idx - 1
-        while (j >= 0 && s[j] == '\\') { bs++; j-- }
-        return bs % 2 == 1
-    }
+        var bs = 0; var j = idx - 1; while (j >= 0 && s[j] == '\\') { bs++; j-- }; return bs % 2 == 1 }
     private fun convergeTailInline(root: Node) {
         var last: Text? = null
         fun walk(n: Node) {
             if (n is Text && n.literal.isNotEmpty() && !insideLinkOrCode(n)) last = n
-            var ch = n.firstChild
-            while (ch != null) { walk(ch); ch = ch.next }
+            var ch = n.firstChild; while (ch != null) { walk(ch); ch = ch.next }
         }
         walk(root)
-        val tn = last ?: return
-        val s = tn.literal
-        // 取三类双字符中位置最靠右者，而不是按符号种类优先
-        var best: Triple<Int, Int, String>? = null
-        for (tok in listOf("**", "__", "~~")) {
-            var i = s.lastIndexOf(tok)
-            while (i >= 0) {
-                if (i + 2 < s.length && !s[i + 2].isWhitespace() && !isEscaped(s, i)) {
-                    if ((best?.first ?: -1) < i) best = Triple(i, 2, tok)
-                    break
+        var block: Node? = last ?: return
+        while (block != null && block !is Paragraph && block !is Heading) block = block.parent
+        val texts = ArrayList<Text>()
+        fun collect(n: Node) {
+            if (n is Text && n.literal.isNotEmpty() && !insideLinkOrCode(n)) texts.add(n)
+            var ch = n.firstChild; while (ch != null) { collect(ch); ch = ch.next }
+        }
+        block?.let { collect(it) } ?: return
+        fun bestIn(s: String): Triple<Int, Int, String>? {
+            var best: Triple<Int, Int, String>? = null
+            for (tok in listOf("**", "__", "~~")) {
+                var i = s.lastIndexOf(tok)
+                while (i >= 0) {
+                    if (i + 2 < s.length && !s[i + 2].isWhitespace() && !isEscaped(s, i)) {
+                        if ((best?.first ?: -1) < i) best = Triple(i, 2, tok)
+                        break
+                    }
+                    i = s.lastIndexOf(tok, i - 1)
                 }
-                i = s.lastIndexOf(tok, i - 1)
             }
-        }
-        if (best == null) {
-            var i = s.length - 1
-            while (i >= 0 && best == null) {
-                if (s[i] == '`' && !isEscaped(s, i) && (i == 0 || s[i - 1] != '`')) {
-                    var j = i
-                    while (j < s.length && s[j] == '`') j++
-                    if (j < s.length && !s[j].isWhitespace()) best = Triple(i, j - i, "code")
+            if (best == null) {
+                var i = s.length - 1
+                while (i >= 0 && best == null) {
+                    if (s[i] == '`' && !isEscaped(s, i) && (i == 0 || s[i - 1] != '`')) {
+                        var j = i; while (j < s.length && s[j] == '`') j++
+                        if (j < s.length && !s[j].isWhitespace()) best = Triple(i, j - i, "code")
+                    }
+                    i--
                 }
-                i--
+            }
+            if (best == null) {
+                var i = s.length - 1
+                while (i >= 0 && best == null) {
+                    val ch = s[i]
+                    if ((ch == '*' || ch == '_') && i + 1 < s.length && (i == 0 || s[i - 1] != ch) && s[i + 1] != ch &&
+                        (i == 0 || s[i - 1].isWhitespace()) && !s[i + 1].isWhitespace() && !isEscaped(s, i)
+                    ) best = Triple(i, 1, ch.toString())
+                    i--
+                }
+            }
+            return best
+        }
+        for (k in texts.size - 1 downTo 0) {
+            val s = texts[k].literal; val b = bestIn(s) ?: continue
+            val (pos, dlen, kind) = b; val rest = s.substring(pos + dlen); val tn = texts[k]
+            val repl: Node = when (kind) { "**", "__" -> StrongEmphasis(); "~~" -> Strikethrough(); "code" -> Code(rest); else -> Emphasis() }
+            if (repl !is Code) repl.appendChild(Text(rest))
+            tn.literal = s.substring(0, pos)
+            var nx = tn.next
+            while (nx != null) {
+                val after = nx.next
+                if (repl is Code) { repl.literal += plainText(nx); nx.unlink() } else repl.appendChild(nx)
+                nx = after
+            }
+            if (tn.literal.isEmpty()) { tn.insertBefore(repl); tn.unlink() } else tn.insertAfter(repl)
+            break
+        }
+        // 交叉半截 `**...*...**` 被拆出的孤立 `*` 尾巴仅在流式预览并入相邻强调样式，不改源字符串，终帧仍按 CommonMark
+        for (tn in texts) {
+            val s = tn.literal; val nx = tn.next
+            if (s.endsWith('*') && !isEscaped(s, s.lastIndex) && (nx is Emphasis || nx is StrongEmphasis)) {
+                val strong = StrongEmphasis(); nx.insertBefore(strong); nx.unlink(); strong.appendChild(nx)
+                tn.literal = s.trimEnd('*'); if (tn.literal.isEmpty()) tn.unlink()
             }
         }
-        if (best == null) {
-            var i = s.length - 1
-            while (i >= 0 && best == null) {
-                val ch = s[i]
-                if ((ch == '*' || ch == '_') && (i == 0 || s[i - 1] != ch) && s[i + 1] != ch &&
-                    (i == 0 || s[i - 1].isWhitespace()) && !s[i + 1].isWhitespace() && !isEscaped(s, i)
-                ) best = Triple(i, 1, ch.toString())
-                i--
-            }
-        }
-        val (pos, dlen, kind) = best ?: return; val rest = s.substring(pos + dlen)
-        val repl: Node = when (kind) {
-            "**", "__" -> StrongEmphasis().apply { appendChild(Text(rest)) }
-            "~~" -> Strikethrough().apply { appendChild(Text(rest)) }
-            "code" -> Code(rest)
-            else -> Emphasis().apply { appendChild(Text(rest)) }
-        }
-        tn.literal = s.substring(0, pos)
-        if (tn.literal.isEmpty()) { tn.insertBefore(repl); tn.unlink() } else tn.insertAfter(repl)
     }
     private fun insideLinkOrCode(n: Node): Boolean {
         var p = n.parent; while (p != null) { if (p is Link || p is Code) return true; p = p.parent }; return false
     }
 
     /* ---------------- 块级视图构建与指纹复用 ---------------- */
-    private fun visibleBlocks(n: Node): List<Node> {
-        val out = ArrayList<Node>()
-        var ch = n.firstChild
-        while (ch != null) {
-            if (!(ch is Paragraph && plainText(ch).isBlank())) out.add(ch)
-            ch = ch.next
-        }
-        return out
+    private fun visibleBlocks(n: Node): List<Node> = buildList {
+        var ch = n.firstChild; while (ch != null) { if (!(ch is Paragraph && plainText(ch).isBlank())) add(ch); ch = ch.next }
     }
     private fun blockTopMargin(c: Context, node: Node, index: Int): Int = if (index == 0) 0 else c.dp(if (node is Heading) T.space.m else T.space.s)
     private fun blockLayoutParams(c: Context, node: Node, index: Int): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, if (node is ThematicBreak) c.hairline() else LinearLayout.LayoutParams.WRAP_CONTENT
-    ).apply { topMargin = blockTopMargin(c, node, index); if (node is ThematicBreak) bottomMargin = c.dp(T.space.s) }
+    ).apply { topMargin = blockTopMargin(c, node, index) }
     private fun blockKey(n: Node, streaming: Boolean): String {
-        val extra = when (n) {
-            is Heading -> "h${n.level}"; is OrderedList -> "ol${n.startNumber}"; is FencedCodeBlock -> "f:${n.info.orEmpty()}"; else -> ""
-        }
+        val extra = when (n) { is Heading -> "h${n.level}"; is OrderedList -> "ol${n.startNumber}"; is FencedCodeBlock -> "f:${n.info.orEmpty()}"; else -> "" }
         return n.javaClass.simpleName + ":" + extra + ":" + plainText(n) + ":s=$streaming"
     }
     private fun buildBlock(c: Context, n: Node, bodyColor: Int, onLink: (String) -> Unit): View = when (n) {
@@ -230,11 +236,7 @@ internal object AgentMarkdown {
             setTextIsSelectable(true)
             applyLinks(styledText(c, n, InlineStyle(bold = boldAll), onLink))
         }
-    private fun styledText(c: Context, n: Node, st: InlineStyle, onLink: (String) -> Unit): SpannableStringBuilder {
-        val sb = SpannableStringBuilder()
-        appendInline(c, sb, n, st, onLink)
-        return sb
-    }
+    private fun styledText(c: Context, n: Node, st: InlineStyle, onLink: (String) -> Unit) = SpannableStringBuilder().apply { appendInline(c, this, n, st, onLink) }
     private fun TextView.applyLinks(sb: SpannableStringBuilder) {
         text = sb
         if (sb.getSpans(0, sb.length, ClickableSpan::class.java).isNotEmpty()) movementMethod = LinkMovementMethod.getInstance()
@@ -297,21 +299,11 @@ internal object AgentMarkdown {
     }
     private fun tableRows(n: TableBlock): List<org.commonmark.ext.gfm.tables.TableRow> {
         val out = ArrayList<org.commonmark.ext.gfm.tables.TableRow>()
-        fun collect(parent: Node) {
-            var ch = parent.firstChild
-            while (ch != null) {
-                if (ch is org.commonmark.ext.gfm.tables.TableRow) out.add(ch)
-                else if (ch is TableHead || ch is TableBody) collect(ch)
-                ch = ch.next
-            }
-        }
-        collect(n)
-        return out
+        fun collect(parent: Node) { var ch = parent.firstChild; while (ch != null) { if (ch is org.commonmark.ext.gfm.tables.TableRow) out.add(ch) else if (ch is TableHead || ch is TableBody) collect(ch); ch = ch.next } }
+        collect(n); return out
     }
     private fun tableCells(row: Node): List<TableCell> = buildList {
-        var ch = row.firstChild
-        while (ch != null) { if (ch is TableCell) add(ch); ch = ch.next }
-    }
+        var ch = row.firstChild; while (ch != null) { if (ch is TableCell) add(ch); ch = ch.next } }
     private fun tableBlock(c: Context, n: TableBlock, onLink: (String) -> Unit): FrameLayout {
         val table = TableLayout(c).apply { isStretchAllColumns = true; isShrinkAllColumns = false; setBackgroundColor(c.color(T.color.sep)) }
         val hair = c.hairline()
@@ -385,10 +377,10 @@ internal object AgentMarkdown {
         if (code) {
             sb.setSpan(TypefaceSpan(T.font.family), s0, sb.length, flags)
             sb.setSpan(BackgroundColorSpan(c.color(T.color.surface2)), s0, sb.length, flags)
-        } else {
-            val mask = (if (st.bold) Typeface.BOLD else 0) or (if (st.italic) Typeface.ITALIC else 0)
-            if (mask != 0) sb.setSpan(StyleSpan(mask), s0, sb.length, flags)
+            sb.setSpan(ForegroundColorSpan(c.color(T.color.ink)), s0, sb.length, flags)
         }
+        val mask = (if (st.bold) Typeface.BOLD else 0) or (if (st.italic) Typeface.ITALIC else 0)
+        if (mask != 0) sb.setSpan(StyleSpan(mask), s0, sb.length, flags)
         if (st.strike) sb.setSpan(StrikethroughSpan(), s0, sb.length, flags)
     }
     private fun plainText(n: Node): String = when (n) {
