@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reader Ask AI · M2 S1 视觉示意（静态 mock，非生产代码）</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0C0C0C; color: #F2F2F2;
+    font-family: monospace; font-size: 14px; line-height: 1.5;
+    padding: 24px;
+  }
+  header { margin-bottom: 20px; max-width: 1760px; }
+  header h1 { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+  header p { color: #B6B6B6; font-size: 13px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .case { width: 390px; }
+  .case h2 { font-size: 14px; font-weight: 700; margin-bottom: 8px; color: #F2F2F2; }
+  .case .note { font-size: 12px; color: #B6B6B6; margin-top: 8px; line-height: 1.6; }
+
+  .ink {
+    --bg: #050505; --surface: #0C0C0C; --surface2: #141414; --surface3: #1E1E1E;
+    --line: #57FFFFFF; --line2: #26FFFFFF; --highlight: #2EFFFFFF;
+    --ink: #F2F2F2; --ink2: #B6B6B6; --ink3: #808080;
+    --accent: #FFFFFF; --on-accent: #050505;
+  }
+  .paper {
+    --bg: #F5F5F5; --surface: #FFFFFF; --surface2: #ECECEC; --surface3: #E0E0E0;
+    --line: #57000000; --line2: #26000000; --highlight: #1A000000;
+    --ink: #0A0A0A; --ink2: #4A4A4A; --ink3: #6A6A6A;
+    --accent: #0A0A0A; --on-accent: #FFFFFF;
+  }
+
+  .phone {
+    position: relative; width: 390px; height: 844px; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    border: 1px solid var(--line2); border-radius: 8px;
+  }
+  .topbar {
+    height: 44px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; font-size: 11px; color: var(--ink3); border-bottom: 1px solid var(--line2);
+  }
+  .body { position: relative; height: 756px; padding: 20px 16px 16px; font-size: 17px; line-height: 1.9; }
+  .chapter { font-size: 20px; font-weight: 700; margin-bottom: 16px; color: var(--ink); }
+  .para { margin-bottom: 14px; color: var(--ink); }
+  .sel { background: var(--highlight); }
+  .handle {
+    position: absolute; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--accent); transform: translate(-50%, 0); z-index: 3;
+  }
+  .handle::after { content: ""; position: absolute; inset: -16px; }
+  .actionbar {
+    position: absolute; min-height: 44px; padding: 8px 16px; z-index: 4;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 6px; font-size: 13px;
+  }
+  .bottombar {
+    position: absolute; bottom: 0; left: 0; right: 0; height: 44px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px; font-size: 11px; color: var(--ink3); border-top: 1px solid var(--line2);
+    background: var(--bg);
+  }
+
+  .ask-card {
+    position: absolute; left: 16px; width: 358px; z-index: 6;
+    background: var(--surface2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 12px; color: var(--ink);
+    box-shadow: 0 4px 12px rgba(0,0,0,.28);
+  }
+  .ask-head { display: flex; align-items: center; min-height: 44px; }
+  .tag-chip {
+    font-size: 11px; font-weight: 500; color: var(--ink2); background: var(--surface3);
+    border-radius: 4px; padding: 4px 8px; white-space: nowrap;
+  }
+  .source {
+    margin-left: 8px; flex: 1; font-size: 11px; color: var(--ink3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hist-btn {
+    min-height: 44px; padding: 0 8px; display: flex; align-items: center;
+    font-size: 13px; color: var(--accent);
+  }
+  .close-btn {
+    width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
+    font-size: 18px; color: var(--ink2);
+  }
+  .quote-card {
+    margin-top: 4px; padding: 8px; background: var(--surface); border-radius: 6px;
+  }
+  .quote-title { font-size: 11px; font-weight: 500; color: var(--ink2); }
+  .quote-snippet {
+    margin-top: 4px; font-size: 13px; color: var(--ink3);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .input-box {
+    margin-top: 8px; min-height: 76px; padding: 12px;
+    background: var(--surface); border-radius: 6px; font-size: 15px; color: var(--ink3);
+    border: 1px solid var(--line2);
+  }
+  .input-box.filled { color: var(--ink); }
+  .error-text { margin-top: 4px; font-size: 13px; color: var(--accent); }
+  .foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+  .btn-cancel {
+    min-height: 44px; padding: 0 12px; display: flex; align-items: center;
+    font-size: 15px; color: var(--ink2);
+  }
+  .btn-primary {
+    min-height: 44px; padding: 8px 16px; display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; font-size: 13px; background: var(--accent); color: var(--on-accent);
+  }
+  .btn-primary.disabled { opacity: .45; }
+
+  .turn-user-wrap { display: flex; justify-content: flex-end; margin-top: 8px; }
+  .turn-user {
+    background: var(--surface); border-radius: 6px; padding: 8px;
+    font-size: 13px; color: var(--ink); max-width: 92%;
+  }
+  .status-line { margin-top: 8px; font-size: 11px; font-weight: 500; color: var(--ink3); }
+  .turn-ai { margin-top: 8px; font-size: 15px; line-height: 1.35; color: var(--ink); }
+
+  .hist-subhead { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  .hist-back { min-height: 44px; display: flex; align-items: center; font-size: 13px; color: var(--ink2); }
+  .hist-new { min-height: 44px; display: flex; align-items: center; font-size: 13px; color: var(--accent); }
+  .hist-item { padding: 8px 4px; min-height: 44px; }
+  .hist-item-title { font-size: 15px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-item-sub { font-size: 11px; font-weight: 500; color: var(--ink3); }
+  .hist-more { min-height: 44px; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--accent); }
+  .empty-mini {
+    margin-top: 8px; padding: 12px; background: var(--surface); border-radius: 6px;
+    font-size: 13px; color: var(--ink3); text-align: center;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reader Ask AI · S1 视觉示意（静态 mock，不入 APK）</h1>
+  <p>色值全部取自既有 tokens.xml（ink = 阅读夜晚 / paper = 阅读白天），圆角、字号、间距、文案均与 spec.md §4 / §5 一一对应。选区手柄 12dp 圆点 + 44dp 热区；操作条只有「问 AI」一个按钮。</p>
+</header>
+
+<div class="grid">
+
+  <div class="case">
+    <h2>① 长按选区 → 唯一「问 AI」胶囊（阅读夜晚 / ink）</h2>
+    <div class="phone ink">
+      <div class="topbar"><span>‹ 返回书架</span><span>夜晚 · 滚动模式</span></div>
+      <div class="body">
+        <div class="chapter">第三章 驯服黑夜</div>
+        <p class="para">飞机在跑道上缓缓滑行，发动机的轰鸣穿过机舱地板，像一只沉睡巨兽的呼吸。她把手掌贴在舷窗冰冷的玻璃上，看见远处的灯火一点点连成线。</p>
+        <p class="para"><span class="sel">夜航最迷人的地方，是它把地面上所有的边界都抹掉了：国界、道路、河流，统统退成一片均匀的墨。飞行员只需要相信仪表，以及仪表背后那套沉默而可靠的秩序。</span></p>
+        <p class="para">她在日志里写下高度、航向和风速，字迹因为轻微的气流颠簸而歪斜。没有人说话的时候，机舱里只剩下无线电里细微的电流声。</p>
+        <div class="handle" style="left:16px; top:293px;"></div>
+        <div class="handle" style="left:336px; top:356px;"></div>
+        <div class="actionbar" style="left:141px; top:382px;">问 AI</div>
+        <div class="bottombar"><span>28%</span><span>滚动模式</span><span>设置</span></div>
+      </div>
+    </div>
+    <p class="note">· 高亮 = readerColor(T.color.highlight)；手柄圆心 = 首行左缘 / 末行右缘正下方 + T.space.xs。<br>· 操作条只有 1 个 TextView「问 AI」（minHeight 44dp，圆角 pill=6dp，surface 底 + hairline line 描边），没有复制/全选/批注。</p>
+  </div>
+
+  <div class="case">
+    <h2>② 点「问 AI」→ 页内浮动框（阅读白天 / paper）</h2>
+    <div class="phone paper">
+      <div class="topbar"><span>‹ 返回书架</span><span>白天 · 左右翻页</span></div>
+      <div class="body">
+        <div class="chapter">第三章 驯服黑夜</div>
+        <p class="para">飞机在跑道上缓缓滑行，发动机的轰鸣穿过机舱地板，像一只沉睡巨兽的呼吸。她把手掌贴在舷窗冰冷的玻璃上，看见远处的灯火一点点连成线。</p>
+        <p class="para"><span class="sel">夜航最迷人的地方，是它把地面上所有的边界都抹掉了：国界、道路、河流，统统退成一片均匀的墨。飞行员只需要相信仪表，以及仪表背后那套沉默而可靠的秩序。</span></p>
+
+        <div class="ask-card" style="top:300px;">
+          <div class="ask-head">
+            <span class="tag-chip">问 AI</span>
+            <span class="source">第三章 驯服黑夜</span>
+            <span class="hist-btn">历史</span>
+            <span class="close-btn">×</span>
+          </div>
+          <div class="quote-card">
+            <div class="quote-title">《夜航西飞》 · 第三章 驯服黑夜</div>
+            <div class="quote-snippet">夜航最迷人的地方，是它把地面上所有的边界都抹掉了：国界、道路、河流，统统退成一片均匀的墨。</div>
+          </div>
+          <div class="input-box">就选中内容提问…</div>
+          <div class="foot">
+            <span class="btn-cancel">取消</span>
+            <span class="btn-primary">提问</span>
+          </div>
+        </div>
+
+        <div class="bottombar"><span>28%</span><span>3 / 12 页</span><span>设置</span></div>
+      </div>
+    </div>
+    <p class="note">· 卡片宽 min(屏宽 - 32dp, 420dp)（390 宽 → 358dp；360 宽 → 328dp），圆角 sheet=8dp，底色 surface2。<br>· 输入框底色 surface（paper 纯白 / ink 深底），minLines=2 / maxLines=4；主按钮 accent 底 + onAccent 字「提问」。<br>· 选区在浮动框打开期间保持高亮、手柄与操作条隐藏；关闭后选区一并清除。</p>
+  </div>
+
+  <div class="case">
+    <h2>③ 卡内流式回答 / 主聊天占用提示（阅读夜晚）</h2>
+    <div class="phone ink">
+      <div class="topbar"><span>‹ 返回书架</span><span>夜晚 · 滚动模式</span></div>
+      <div class="body">
+        <div class="chapter">第三章 驯服黑夜</div>
+        <p class="para"><span class="sel">夜航最迷人的地方，是它把地面上所有的边界都抹掉了：国界、道路、河流，统统退成一片均匀的墨。</span></p>
+
+        <div class="ask-card" style="top:142px;">
+          <div class="ask-head">
+            <span class="tag-chip">问 AI</span>
+            <span class="source">第三章 驯服黑夜</span>
+            <span class="hist-btn">历史</span>
+            <span class="close-btn">×</span>
+          </div>
+          <div class="turn-user-wrap"><div class="turn-user">作者为什么说夜航“抹掉了边界”？</div></div>
+          <div class="status-line">正在查书…</div>
+          <div class="turn-ai">这里说的“边界”既指地理上的国界与道路，也指飞行员心理上的参照系。夜色抹去了地面的标志物之后，飞行只能依赖仪表读数和既定程序，秩序感从外部景观转移到了仪表盘与飞行纪律上。</div>
+          <div class="foot">
+            <span class="btn-cancel">停止</span>
+            <span class="btn-primary disabled">思考中…</span>
+          </div>
+        </div>
+
+        <div class="ask-card" style="top:552px;">
+          <div class="ask-head">
+            <span class="tag-chip">问 AI</span>
+            <span class="source">第三章 驯服黑夜</span>
+            <span class="close-btn">×</span>
+          </div>
+          <div class="input-box filled">作者为什么说夜航“抹掉了边界”？</div>
+          <div class="error-text">主页面正在回答，请稍后再试</div>
+          <div class="foot">
+            <span class="btn-cancel">取消</span>
+            <span class="btn-primary">提问</span>
+          </div>
+        </div>
+
+        <div class="bottombar"><span>28%</span><span>滚动模式</span><span>设置</span></div>
+      </div>
+    </div>
+    <p class="note">· 用户气泡右对齐 surface 底；AI 回答为纯文本 TextView（不接 MarkdownMini，与 M1 解耦）。<br>· 生成中左下变「停止」、右下「思考中…」alpha=0.45 禁用；提交遇全局 E_BUSY 时 commitDraft 前返回，输入保留并内联显示上方错误文案。</p>
+  </div>
+
+  <div class="case">
+    <h2>④ 阅读工作区历史（卡内切换，不碰主页面历史）</h2>
+    <div class="phone paper">
+      <div class="topbar"><span>‹ 返回书架</span><span>白天 · 左右翻页</span></div>
+      <div class="body">
+        <div class="chapter">第三章 驯服黑夜</div>
+        <p class="para"><span class="sel">飞行员只需要相信仪表，以及仪表背后那套沉默而可靠的秩序。</span></p>
+
+        <div class="ask-card" style="top:120px;">
+          <div class="ask-head">
+            <span class="tag-chip">问 AI</span>
+            <span class="source">阅读问答</span>
+            <span class="close-btn">×</span>
+          </div>
+          <div class="hist-subhead">
+            <span class="hist-back">返回</span>
+            <span class="hist-new">新提问</span>
+          </div>
+          <div class="hist-item">
+            <div class="hist-item-title">作者为什么说夜航“抹掉了边界”？</div>
+            <div class="hist-item-sub">2026-12-26 21:40 · 4 条</div>
+          </div>
+          <div class="hist-item" style="border-top: 1px solid var(--line2);">
+            <div class="hist-item-title">这一段里“沉默的秩序”指什么？</div>
+            <div class="hist-item-sub">2026-12-25 22:12 · 2 条</div>
+          </div>
+          <div class="hist-more">加载更多</div>
+          <div class="empty-mini">空态示意：还没有阅读问答</div>
+        </div>
+
+        <div class="bottombar"><span>28%</span><span>3 / 12 页</span><span>设置</span></div>
+      </div>
+    </div>
+    <p class="note">· 仅查询 workspace = 'reader' 的会话（wiring.historySessions(30, offset, "reader")），与主页面「历史」（默认 workspace = 'default'）互不干扰。<br>· 空态正式文案仅「还没有阅读问答」（上框内前缀为说明标注，非 UI 文案）。</p>
+  </div>
+
+</div>
+</body>
+</html>
