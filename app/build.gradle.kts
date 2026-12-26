@@ -87,6 +87,9 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }   // 
 // 根 gradle.properties 关了默认 stdlib 注入，S1 主代码起 Kotlin 必须有语言运行时；非第三方库）
 dependencies {
     implementation(kotlin("stdlib"))
+    implementation("org.commonmark:commonmark:0.21.0")                       // M1 聊天 Markdown（design/agent-markdown/spec.md §8.3）：0.21.0 是 Java 7 字节码，匹配本项目 jvmTarget 1.8 且不开 R8
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.21.0")        // GFM 表格
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.21.0") // GFM 删除线
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
