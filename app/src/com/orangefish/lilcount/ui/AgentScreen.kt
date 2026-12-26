@@ -1612,7 +1612,7 @@ class AgentScreen @JvmOverloads constructor(
         activeConfirm = null
         meterSheet?.dismiss(immediate = true)
         meterSheet = null
-        linkSheet?.dismiss()
+        linkSheet?.dismiss(immediate = true)
         linkSheet = null
         historySheet?.dismiss(immediate = true)
         historySheet = null
