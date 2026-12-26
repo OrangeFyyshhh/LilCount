@@ -57,9 +57,7 @@ val sum = a + b // 代码原样
         override fun confirm(json: String) {}; override fun degraded(json: String) {}
     }
     private fun all(v: View): List<View> = buildList {
-        fun walk(x: View) { add(x); if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i)) }
-        walk(v)
-    }
+        fun walk(x: View) { add(x); if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i)) }; walk(v) }
     private fun visibleText(v: View): String = all(v).filterIsInstance<TextView>().joinToString("") { it.text.toString() }
     private fun tvs(v: View) = all(v).filterIsInstance<TextView>()
     private fun mustTv(v: View, s: String, exact: Boolean = true): TextView = tvs(v).firstOrNull { if (exact) it.text.toString() == s else it.text.contains(s) }
@@ -229,6 +227,22 @@ val sum = a + b // 代码原样
         AgentMarkdown.bind(ctx, box, "`code\nline", true, l); assertEquals("code\nline", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "code", TypefaceSpan::class.java).isNotEmpty())
         AgentMarkdown.bind(ctx, box, "前文 *", true, l); assertEquals("前文 *", visibleText(box))
     }
+    @Test fun streamingCrossBlockLiteralAndIntrawordStarKept() {
+        val box = LinearLayout(ctx); val l: (String) -> Unit = {}
+        val expected = mapOf("5*3*4" to "5*3*4", "a_b_c" to "a_b_c", "前文 **加\n\n继续输入" to "前文 **加继续输入", "**加\n\n1. 第一条" to "**加1.第一条")
+        for ((src, exp) in expected) {
+            AgentMarkdown.bind(ctx, box, src, true, l); val streamTvs = tvs(box).map { it.text.toString() }
+            assertEquals("流式不应吞字 <$src>", exp, visibleText(box))
+            AgentMarkdown.bind(ctx, box, src, false, l)
+            assertEquals("终帧不应吞字 <$src>", exp, visibleText(box))
+            assertEquals("跨块字面量流式与终帧 TextView 文本一致 <$src>", tvs(box).map { it.text.toString() }, streamTvs)
+        }
+        AgentMarkdown.bindLive(ctx, box, "5*3*4", false, 10_000L, l)
+        assertEquals("5*3*4", visibleText(box))
+        assertTrue(AgentMarkdown.bindLive(ctx, box, "5*3*4", true, 10_010L, l)); assertEquals("5*3*4", visibleText(box))
+        AgentMarkdown.bind(ctx, box, "前文 **加\n\n继续输入", true, l); assertEquals(listOf("前文 **加", "继续输入"), tvs(box).map { it.text.toString() })
+        AgentMarkdown.bind(ctx, box, "`code`*x", true, l); assertEquals("`code` 后紧邻非行首 * 不得当行首吞掉", "code*x", visibleText(box))
+    }
     @Test fun inlineCodeColorAndStyleCoexist() {
         val box = LinearLayout(ctx); val l: (String) -> Unit = {}
         AgentMarkdown.bind(ctx, box, "**bold `code` bold**", false, l)
@@ -253,6 +267,12 @@ val sum = a + b // 代码原样
         AgentMarkdown.bind(ctx, box, "---", false, l); val div = box.getChildAt(0)
         assertFalse("View.tag 指纹不应混入位置 margin: ${div.tag}", div.tag.toString().contains("tm"))
         AgentMarkdown.bind(ctx, box, "---", false, l); assertSame(div, box.getChildAt(0))
+        AgentMarkdown.bind(ctx, box, "前文\n\n---", false, l)
+        assertSame("分割线 0→1 跨下标移动必须复用原 View", div, box.getChildAt(1))
+        assertEquals("分割线移至 index 1 后 topMargin 应为 d0", d0, lp(1).topMargin)
+        AgentMarkdown.bind(ctx, box, "---", false, l)
+        assertSame("分割线 1→0 跨下标移动必须复用原 View", div, box.getChildAt(0))
+        assertEquals("分割线移回 index 0 后 topMargin 应为 0", 0, lp(0).topMargin)
         AgentMarkdown.bind(ctx, box, "| A | B |\n| --- | --- |\n| 1 |", false, l)
         val tl = all(box).filterIsInstance<TableLayout>().first(); val dataRow = tl.getChildAt(1) as android.widget.TableRow
         assertEquals("少列末行应由 CommonMark 补齐空单元格", 2, dataRow.childCount)
@@ -309,14 +329,12 @@ val sum = a + b // 代码原样
         assertEquals("正常回答", visibleText(body2)); assertFalse(visibleText(body2).contains("工具秘密"))
         assertFalse("AssistantBody 不应出现来自 TOOL_RESULT 的粗体 span", tvs(body2).any { spanAt(it, "正常回答", StyleSpan::class.java).isNotEmpty() })
     }
-    private fun adapterRow(screen: View): View =
-        all(screen).filterIsInstance<ListView>().first().let { it.adapter.getView(0, null, it) }
+    private fun adapterRow(screen: View): View = all(screen).filterIsInstance<ListView>().first().let { it.adapter.getView(0, null, it) }
 
     /* A5：双主题对比度与灰阶 */
     private fun lum(c: Int): Double {
         fun ch(v: Int): Double { val s = v / 255.0; return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4) }
-        return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c))
-    }
+        return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c)) }
     private fun ratio(a: Int, b: Int): Double = (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05)
     private fun checkThemeContrast() {
         val box = LinearLayout(ctx)
@@ -337,8 +355,7 @@ val sum = a + b // 代码原样
             }
         }
     }
-    private fun bsBg(fs: ForegroundColorSpan, sp: Spanned, fallback: Int): Int =
-        sp.getSpans(sp.getSpanStart(fs), sp.getSpanEnd(fs), BackgroundColorSpan::class.java).firstOrNull()?.backgroundColor ?: fallback
+    private fun bsBg(fs: ForegroundColorSpan, sp: Spanned, fallback: Int): Int = sp.getSpans(sp.getSpanStart(fs), sp.getSpanEnd(fs), BackgroundColorSpan::class.java).firstOrNull()?.backgroundColor ?: fallback
     @Test fun inkThemeContrast() = checkThemeContrast()
     // values-night 对应既有纸白主题映射（values/ 为墨黑）
     @Test @Config(sdk = [34], qualifiers = "night") fun paperThemeContrast() = checkThemeContrast()
