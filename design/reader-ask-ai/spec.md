@@ -9,14 +9,16 @@
 ## 0. 硬约束
 
 1. **基准视口 390×844**；360dp 宽与刘海/挖孔沿用阅读器既有 `safeTop / safeBottom`、左右 `T.space.l` 内边距，不遮顶栏返回与系统导航区。
-2. **零新增视觉 token**：颜色只取既有 `T.color.*`（不新增 hex / `Color.rgb` 字面量、不改 `tokens.xml` / `T.kt`）；字号只取 `T.font.*`；圆角只取 `T.radius.*`；间距只取 `T.space.*`；动效只取 `T.motion.*`（本特性只用 `T.motion.fast = 140ms`，曲线 `T.motion.ease`）。字体沿用系统默认 + `T.font.family`（等宽仅用于小标签/状态行），不引入字体文件、图标库、Markdown 依赖或其它第三方库。
+2. **零新增视觉 token**：颜色只取既有 `T.color.*`（不新增 hex / `Color.rgb` 字面量、不改 `tokens.xml` / `T.kt`）；字号只取 `T.font.*`；圆角只取 `T.radius.*`；间距只取 `T.space.*`；动效只取 `T.motion.*`（本特性只用 `T.motion.fast = 140ms`，曲线 `T.motion.ease`）。字体沿用系统默认 + `T.font.family`（等宽仅用于小标签/状态行），不引入字体文件、图标库；Markdown 解析/渲染**只复用 M1 已合并进基线的 `ui/AgentMarkdown.kt`**（commonmark 0.21.0 三件套依赖由 M1 引入），M2 自身不新增任何 Gradle 依赖。
 3. **双主题矩阵**：阅读器内所有新增绘制与 View 取色一律经 `readerColor(token)`（`ReaderSkin.color(readerNight, token)`），随阅读器「白天 / 夜晚」切换；只有主页面 `AgentScreen` 继续使用 app 全局 `c.color(T.color.*)`。四种组合（app 墨黑 × 阅读白天/夜晚、app 纸白 × 阅读白天/夜晚）都必须可读。
 4. **复用唯一运行时**：阅读问答复用 `AgentWiring` 内同一个 `AgentLoop` / `AgentServices` / `AgentPrefs` 与模型配置，不新建第二个 `AgentLoop`、不新开 SQLite 连接、不走 WebView 桥、不引入新模型调用协议。
 5. **不持久化高亮 / 批注**：选区区间、高亮色块、拖动状态只存在于内存 View 字段；**禁止**写入 `book_progress`、`pref`、新表、`agent_run`、`agent_msg`（用户提问原文与 AI 回答作为「问答消息」正常落 `agent_msg`，选区偏移/手柄状态绝不落库）。关书重开 `ReaderScreen.close → show` 后无任何高亮、手柄或残留选区。
 6. **选区操作条只有一个按钮**：长按选中并调整完成后，选区浮动操作条只含 `问 AI` 一个可点按钮；不放复制、全选、分享、翻译、收藏、高亮等任何其它按钮（不调用系统 `ActionMode` 浮动菜单）。
 7. **串行与所有权**：M2 与 M1（聊天 Markdown）**实现严格串行**。两者都会碰 `ui/AgentScreen.kt`；协调者必须等前一项合并进 main 并跑绿单测后再派后一项，禁止并行 worktree 同时改 `AgentScreen.kt`。M2 只改 §8.1 白名单文件。
-8. **不改范围**：不动 `versionCode` / `versionName` / `package` / R8 / `AndroidManifest.xml` / Gradle 配置 / `app/assets/**` / `T.kt` / `tokens.xml` / `Scheme.kt` / `BottomSheet.kt` / `StateView.kt` / `docs/**` / `AGENTS.md` / `PROJECT.md`。
+8. **不改范围**：M2 不动 `versionCode` / `versionName` / `package` / R8 / `AndroidManifest.xml` / Gradle 配置（commonmark 依赖由 M1 已引入，M2 不改 `build.gradle.kts`） / `app/assets/**` / `T.kt` / `tokens.xml` / `Scheme.kt` / `BottomSheet.kt` / `StateView.kt` / `docs/**` / `AGENTS.md` / `PROJECT.md`。
 9. **脱敏**：spec、mock、派单、测试与回执不含本机绝对路径、用户名、真实 key；测试假 key 只用 `"k"` 或 `"sk-****"`。路径一律用 `<repo>` 相对写法。
+10. **S2 工作约束（用户新增）**：**最佳性能、最少代码、最完整的功能实现**；不为了解耦牺牲这三项，也不要顺手重构无关代码。凡能直接复用 M1 既有渲染器（`AgentMarkdown`）或本类已有 helper 的地方，直接调用，不另写包装层或平行实现。
+11. **阅读回答必须走 `AgentMarkdown`**：阅读浮动框内所有 AI 回答（含历史会话恢复的回答）一律用 M1 的 `AgentMarkdown.bind` / `bindLive` 渲染为原生块级 View，**禁止**用纯文本 `TextView` 显示 AI 回答（防止 `**`、`#`、`|` 等原始 Markdown 符号出现在回答区）。M2 只新增对 `AgentMarkdown` 的调用，**绝不**触碰 `AgentScreen.addAssistant` 或 `MarkdownMini`（M1 已删除它）；也**不使用** `renderCollapsedText` 折叠长文逻辑、不把工具结果拼进回答区。
 
 ### 0.1 基线现状核对（行号按 `e18a631`）
 
@@ -33,7 +35,11 @@
   - `AgentLoop` 全局 `current: Run?`，同一时刻最多 1 个 run，冲突返回 `ERROR E_BUSY`；`execute` 用 `ctxb.systemText() + citationBlock` 作 system prompt、`ctxb.history(40, run.sessionId)` 取会话上下文；`AgentLoop.Run` 已带 `sessionId`。
   - **事件分发链路**：`AgentLoop` 只持有一个 `AgentSink`（由 `AgentWiring` 构造时注入 `MainActivity.AgentSinkProxy`）。`MainActivity.handleAgentDelta/Done/Degraded` 既调 `postJs("__agent…")` 又调 `agentScreen?.onAgent…`。`app/assets/app.js` 的 `window.__agentDelta`（:3002）在 `AG.runId == null` 时不按 `runId` 过滤，会把 delta 直接 append 到底层 WebView 的 `#agFeed`；`__agentDone`（:3026）先执行 `AG.busy = false` 再判 runId。因此**阅读 run 的 delta/done/degraded 绝不能原样发给 `MainActivity` 的旧 `sink`**，否则底层 WebView 与 `AgentScreen` 都会被污染（`AgentScreen.onAgentDone` 也未按 `runId` 过滤）。
 
-### 0.2 设计定稿速览（Q3–Q7 推荐方案，待用户拍板）
+- **M1 基线前提**：M2 严格在 M1 合并进 main 之后开工，因此基线中已存在 `ui/AgentMarkdown.kt`（`internal object AgentMarkdown`，签名见 `design/agent-markdown/spec.md` §8.2）且 `app/build.gradle.kts` 已含 commonmark 0.21.0 依赖。
+
+### 0.2 设计定稿速览（Q3/Q5/Q6 已拍板；Q8 用户指定定稿；Q4/Q7 暂按推荐待拍板）
+
+> 拍板状态（2026-12-26 协调者转达）：**Q3、Q5、Q6 用户已确认按推荐定稿**（下文表格保留方案全文）；**Q8** 由用户明确要求定为「阅读 AI 回答复用 M1 `AgentMarkdown`」；**Q4、Q7 用户尚未拍板**，暂按下表推荐保留，待协调者拿到用户最终答复后另行通知修订。
 
 | 编号 | 推荐定稿 | 推荐理由 |
 |---|---|---|
@@ -45,6 +51,7 @@
 | **Q5 选区范围与图片** | **允许当前已加载页/段内的跨行、跨段（跨 `<p>`）选择**；**不允许跨页 / 跨章 / 跨 `segment` 边界**：翻页、翻章、跨段 `loadChapter`、切字号/格式/尺寸重排、滚动导致选区不可见，立即清空选区；**图片不可选**（长按图片不进入选区，手柄范围只能落在文本行 `SelLine` 上，图片不占字符） | 自绘行模型下跨页选区需要维护不可见页几何与预览卷页，复杂度高且易与翻页手势冲突；限制当前可见模型范围使偏移映射与失效条件完全可判定、可单测 |
 | **Q6 浮动框文案** | 顶部标签 `问 AI` + 章节名；输入框占位 `就选中内容提问…`；左下纯文字 `取消`（生成中为 `停止`）；右下主按钮 `提问`（生成中显示 `思考中…` 并禁用，空输入禁用）；不照搬铅笔/问号分段、「添加」字样和快捷键提示（手机软键盘无 Ctrl+Enter 语义，回车换行） | 语义直白对应「问 AI」；避免误导为「添加批注」（需求明确不存批注）；零图标库、零分段控件 |
 | **Q7 并发口径** | **沿用 `AgentLoop` 全局单 run 串行口径，互不打断**：主页面正在跑时，阅读页提交返回 `E_BUSY`，浮动框内联提示 `主页面正在回答，请稍后再试`（保留输入、不落草稿）；阅读问答正在跑时，主页面用户点发送 toast `阅读问答进行中，请稍后再试`，主页面队列泵遇 `E_BUSY` 静默保留队列项、不弹 toast、不自动重试风暴（阅读 run 结束后不自动代发，下次用户手动发送时按既有队列交互处理） | 不引入多模型流并发（限流/费用/工具写冲突/确认卡归属风险）；互不打断对方任务；与运行时路由隔离配套后无回调串台 |
+| **Q8 阅读回答渲染（用户指定）** | AI 回答容器为 `LinearLayout`（`tag="reader-ask-ai-msg"`），复用 M1 `AgentMarkdown.bind` / `bindLive` 渲染；**不用**纯文本 TextView、**不用** `renderCollapsedText` 折叠长文、工具结果永不拼入回答区；链接仅 `isSafeLink`（http/https）可点，点击先弹与 M1 完全一致的「打开外部链接」确认 `BottomSheet`（配 `readerColor` 配色），确认后再 `ACTION_VIEW` 交系统浏览器 | 阅读回答与聊天页一致不残留 `**`/`#` 等原始符号；直接复用 M1 已验证渲染与防注入白名单，代码最少、性能有节流保障 |
 
 ---
 
@@ -66,9 +73,10 @@
 ### 1.2 阅读页浮动框（挂在 `ReaderScreen` 内的普通子 View，不用 `PopupWindow` / `Dialog` / `BottomSheet`）
 
 - **视图挂载**：浮动框是 `LinearLayout`（`vertical`，内部类 `private inner class` 或私有构建函数实现，放在 `ReaderScreen.kt` 内），打开时 `addView` 到 `ReaderScreen` 最上层（在 `pageView`、`scrollView`、`stateHost` 之上；若 `zoom != null` 先 `closeZoom()`），`FrameLayout.LayoutParams` 宽度固定、高度 `WRAP_CONTENT`，通过 `topMargin` / `leftMargin` 定位并受最大高度约束。关闭时 `removeView`（不常驻 `GONE` 占位）。
-- **不跳转**：打开浮动框不改变 `AgentScreen` 可见性、不切 tab、不走 WebView；`ReaderScreen.close()` / `onDetachedFromWindow()` 时销毁浮动框、移除 listener，若在生成则先 `wiring.cancel(activeRunId)`。
-- **返回与点外部**：
-  - `ReaderScreen.onBack()` 的**第一优先级**（在 `zoom != null` 判断之前）：若 `askCard != null` → 若正在生成先 `wiring.cancel(activeRunId)`，然后 `closeAskCard()` 并返回 `true`（只关浮动框，不关书、不弹控制栏）。
+- **不跳转**：打开浮动框不改变 `AgentScreen` 可见性、不切 tab、不走 WebView；`ReaderScreen.close()` / `onDetachedFromWindow()` 时先 `linkSheet?.dismiss(immediate = true); linkSheet = null`，再销毁浮动框、移除 listener，若在生成则先 `wiring.cancel(activeRunId)`。
+- **阅读主题切换同步换色**：`applyReaderTheme()` 内除更新浮动框各容器背景与文字色外，对当前 `askState.turns` 中所有回答非空的 `aiBubble` 容器重新执行一次 `AgentMarkdown.bind(context, aiBubble, turn.answer.toString(), streaming = turn.streaming, onLinkClick = { url -> showReaderLinkSheet(url) })` 以刷新 Markdown 子 View 配色（仅切白天/夜晚这一低频动作全量重绑，流式过程不重复 `bind`）。切阅读白天/夜晚时若 `linkSheet?.isOpen == true` → 直接 `linkSheet?.dismiss(); linkSheet = null` 关掉确认弹层，避免残留旧色子 View（最少代码、零异色残留）。
+- **链接确认弹层期间的外部交互**：`linkSheet`（`BottomSheet`）挂在 `ReaderScreen` 上，遮罩覆盖整个阅读页（自然盖在 `askCard` 之上）。`linkSheet.isOpen` 期间点遮罩或下滑关闭的是 `linkSheet`，`askCard` 保持打开且内容不变。
+  - `ReaderScreen.onBack()` 的**第一优先级**（在 `zoom != null` 判断之前）：先判断 `linkSheet?.isOpen == true` → `linkSheet?.dismiss()` 并返回 `true`（只关外链确认弹层）；未开 `linkSheet` 时再判断 `askCard != null` → 若正在生成先 `wiring.cancel(activeRunId)`，然后 `closeAskCard()` 并返回 `true`（只关浮动框，不关书、不弹控制栏）。
   - 浮动框**不铺全屏 scrim 遮罩**（保持小浮层形态，用户能看着正文提问）。`ReaderScreen.dispatchTouchEvent` 增加：若 `askCard != null` 且 `ACTION_DOWN` 坐标不在 `askCard` 的全局可见矩形内 → 收起软键盘、`return true` 吞掉这一整串触摸（维护 `outsideTouchActive`：DOWN 在外部时置 true 并返回 true，后续非 DOWN 事件在 `outsideTouchActive` 时也返回 true 并在 UP/CANCEL 复位 false），**不关闭浮动框、不让背后正文翻页/触发长按**。用户用 `取消`、`×` 或系统返回键显式关闭。
   - `EditText` 在浮动框内：触摸落在 `askCard` 全局矩形内，不进入外部拦截分支。
 - **锚定与避让**：
@@ -78,7 +86,7 @@
 
 ### 1.3 主页面聊天（`AgentScreen`）边界
 
-- 主页面所有既有入口、顶栏 `历史` / `+ 新对话`、会话 override、模型/强度设置、草稿状态机、M1 Markdown 渲染（若已合并）保持原语义，显式绑定 `WS_DEFAULT`。
+- 主页面所有既有入口、顶栏 `历史` / `+ 新对话`、会话 override、模型/强度设置、草稿状态机、M1 Markdown 渲染（已在基线中）保持原语义，显式绑定 `WS_DEFAULT`。
 - 主页面「历史」弹层（`wiring.historySessions(HISTORY_PAGE, offset)` 无第三参调用）与主页面消息恢复（`wiring.history`）只查默认工作区；阅读工作区会话即使更新时间更晚也**绝不出现**在主页面历史里。
 - 主页面打开历史会话继续聊仍归默认工作区（`prefs.openSession(sessionId, WS_DEFAULT)` 的跨工作区归属校验兜底，拒绝把阅读会话拉到主页面）。
 
@@ -108,7 +116,7 @@ ReaderScreen (FrameLayout)
     │   └─ quoteSnippet: TextView           // tag="reader-ask-quote-text"，原文摘要 ≤80 码点，maxLines=2
     ├─ qaPanel: LinearLayout (VERTICAL)     // tag="reader-ask-qa-panel"（非历史时显示）
     │   ├─ threadScroll: ScrollView         // tag="reader-ask-thread-scroll"（turns 为空时 visibility=GONE）
-    │   │   └─ threadBox: LinearLayout (V)  // 每轮依次：userBubble(tag="reader-ask-user-msg") + aiBubble(tag="reader-ask-ai-msg"，空文本 GONE) + statusLine(tag="reader-ask-status"，空串时 GONE)
+    │   │   └─ threadBox: LinearLayout (V)  // 每轮依次：userBubble(tag="reader-ask-user-msg") + aiBubble(tag="reader-ask-ai-msg" 的 LinearLayout，空文本 GONE) + statusLine(tag="reader-ask-status"，空串时 GONE)
     │   └─ input: EditText                  // tag="reader-ask-input"，多行，hint="就选中内容提问…"
     ├─ historyPanel: LinearLayout (V)       // tag="reader-ask-history-panel"（mode==HISTORY 时显示，此时 qaPanel GONE）
     │   ├─ historyActions: LinearLayout(H)  // newBtn(text="新提问", tag="reader-ask-new") + backBtn(text="返回", tag="reader-ask-history-back")
@@ -122,7 +130,8 @@ ReaderScreen (FrameLayout)
 ```
 
 - 底部 `footerRow` 在 `historyPanel` 显示时隐藏（`footerRow.visibility = GONE`），历史导航用 `historyActions` 的 `返回` / `新提问` 完成，避免「返回」与「取消」两套语义叠在屏幕上。
-- 回答 `aiBubble` 用纯文本 `TextView`（`T.font.body` + `T.color.ink`，`setLineSpacing(0f, 1.35f)`，`setTextIsSelectable(true)`），**不调用 `MarkdownMini`、不依赖 M1 库**，与 M1 零代码耦合。工具输出永不拼进 `aiBubble`（防注入口径与主页面一致）。
+- 回答 `aiBubble` 为 **`LinearLayout`（`orientation = VERTICAL`，`tag = "reader-ask-ai-msg"`）**，是 `AgentMarkdown` 的块级容器；**禁止**把 `aiBubble` 建成单个 `TextView` 或用 `TextView.text` 塞回答全文。内容用 M1 的 `AgentMarkdown.bind` / `bindLive` 写入该容器（块级子 View 由 `AgentMarkdown` 按 M1 spec §5 构建，正文基础字号 `T.font.body`、颜色 token `T.color.ink` 与 M1 一致）。**不调用** `AgentMarkdown.renderCollapsedText`（不做折叠长文、不加「展开全文」按钮），**不触碰** `AgentScreen.addAssistant` / `MarkdownMini`（M1 已删除它）。工具输出（`role == "tool"` 或 `kind == "tool"` 的结果正文）**永不拼进 `aiBubble` 的文本源**（`ReaderAskTurn.answer` 只追加 `kind == "text"` 的模型正文 delta；`pairHistoryMessages` 只取 `assistant` content），防注入口径与 M1 主页面完全一致。
+- **空回答显隐**：当某轮 `turn.answer.isEmpty()` 时 `aiBubble.visibility = View.GONE`（且不调 `bind`），当 `answer` 首次非空或切换至非空时 `aiBubble.visibility = View.VISIBLE` 再绑定；`AgentMarkdown` 对空文本返回 0 子 View 的契约作为兜底。
 
 ### 2.2 Schema v7 与迁移（`Schema.kt`、`Migration.kt`）
 
@@ -216,6 +225,8 @@ object ReaderSelection {
   - 滚动模式在 `onScrollChanged()` 中追加：若 `format == FORMAT_SCROLL && scrollView.selRange != null` 且 `!ReaderSelection.isVisible(scrollView.selLines, scrollView.selRange!!, scrollView.paddingTop.toFloat(), (scrollView.height - scrollView.paddingBottom).toFloat(), scrollView.offsetY())` → `clearTextSelection()`；若选区仍可见，更新 `scrollView.selRects = ReaderSelection.highlightRects(scrollView.selLines, scrollView.selRange!!, textPaint, scrollView.offsetY())` 并 `scrollView.invalidate()`。
 
 ### 2.5 浮动框状态与上下文组装（新增 `ui/ReaderAskState.kt`，纯 Kotlin）
+
+> `ReaderAskState.kt` 保持纯 Kotlin 状态机，**不 import `AgentMarkdown` 或任何 `android.view.*` 类**；`AgentMarkdown` 的调用全部集中在 `ReaderScreen.kt` 的浮动框视图层（最少接缝、纯状态可脱离 Android 单测）。
 
 ```kotlin
 package com.orangefish.lilcount.ui
@@ -420,20 +431,28 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
        - `raw.startsWith("ERROR")`：含 `E_BUSY` → `askState.errorText = "主页面正在回答，请稍后再试"`；否则取首行去 `ERROR ...:` 前缀后的可读信息（若含 `还没配好模型` 则用上面的未配置提示）。**保留 `input` 文本不变**、不调 `beginRun`。
        - 成功取 `runId`（非空）→ `askState.beginRun(runId, q, quote.text)`；`askState.sessionId = w.prefs.currentSessionId(WS_READER)`；`input.setText("")`、隐藏软键盘、重建 `threadBox` 视图并滚到底。
 3. **流式渲染**：
-   - `askCard` 打开期间向 `w` 注册 `ReaderAskListener`（卡片持有 listener 对象引用，关闭时必须 `w.removeReaderListener(listener)`）；收到 `onReaderDelta`：解析 `kind`，`"text"` → 若 `askState.appendDelta(runId, text)` 返回 true 则只更新当前 run 对应 AI `TextView.text` 与 `statusLine`（不重跑 `removeAllViews`）；`"tool"` → 若 `askState.onToolStatus(runId)` 为 true 更新状态行文字为 `正在查书…`；`"usage"` 带 note 可忽略（或状态行显示 note，定稿忽略保持安静）。
-   - `onReaderDegraded`：若 `runId` 匹配 `activeRunId` → `askState.errorText = "网络或模型暂时不可用，已保留部分回答"`（若已有 answer 文本则只显示状态不覆盖正文）。
-   - `onReaderDone`：`askState.finish(runId, stop, error)` 返回 true 时更新该轮 `statusLine`、调 `refreshAskButtons()`、渲染 `errorText`。
+   - `askCard` 打开期间向 `w` 注册 `ReaderAskListener`（卡片持有 listener 对象引用，关闭时必须 `w.removeReaderListener(listener)`）；收到 `onReaderDelta`：解析 `kind`，`"text"` → 若 `askState.appendDelta(runId, text)` 返回 true 则只更新当前 run 对应的 `aiBubble` 与 `statusLine`（**绝不**对整个 `threadBox` `removeAllViews()`）：令 `aiBubble.visibility = VISIBLE`，调 `AgentMarkdown.bindLive(context, aiBubble, turn.answer.toString(), finalFrame = false, nowMs = android.os.SystemClock.uptimeMillis(), onLinkClick = { url -> showReaderLinkSheet(url) })` 做带节流的流式渲染（节流窗口内返回 false 不重绘是 M1 正常行为，不手动重复触发），同时更新 `statusLine`（`turn.status` 空则隐藏）；`"tool"` → 若 `askState.onToolStatus(runId)` 为 true 只更新状态行文字为 `正在查书…`（**绝不**把工具名、参数或工具返回正文写入 `turn.answer` / `aiBubble`）；`"usage"` 带 note 忽略保持安静。
+   - **AI 回答绑定规则（`AgentMarkdown`）**：每轮 `aiBubble` 容器直接在 `threadBox` 中按子 View 下标定位（每轮固定占 3 个槽位：`userBubble` / `aiBubble` / `statusLine`，第 `i` 轮对应 `threadBox.getChildAt(3*i + 1)`，**无需额外 Map 内存**）。新建一轮（`beginRun` 重建 `threadBox`）或从历史恢复（`loadPairs` 后重建 `threadBox`）时，对每个 `answer.isNotEmpty()` 的 turn 调 `AgentMarkdown.bind(context, aiBubble, turn.answer.toString(), streaming = turn.streaming, onLinkClick = { url -> showReaderLinkSheet(url) })`；`answer` 为空则 `aiBubble.visibility = GONE`、不调用 `bind`。
+- `onReaderDegraded`：若 `runId` 匹配 `activeRunId` → `askState.errorText = "网络或模型暂时不可用，已保留部分回答"`（若已有 answer 文本则只显示状态不覆盖正文）。
+   - `onReaderDone`：`askState.finish(runId, stop, error)` 返回 true 时，对该轮 `aiBubble` 调 `AgentMarkdown.bindLive(context, aiBubble, turn.answer.toString(), finalFrame = true, nowMs = android.os.SystemClock.uptimeMillis(), onLinkClick = { url -> showReaderLinkSheet(url) })`（终帧必重绘，收敛流式未闭合预览态）；随后更新该轮 `statusLine`、调 `refreshAskButtons()`、渲染 `errorText`。
 4. **取消 / 停止 / 关闭**：
    - 非 busy 点 `取消`（`tag="reader-ask-cancel"`）：`closeAskCard()`（移除 listener、`removeView(askCard)`、隐藏软键盘、`askCard = null`；`askState` 随卡片销毁；数据库已落库的问答历史保留）。
    - busy 点 `停止`：调 `w.cancel(askState.activeRunId ?: "")`，卡片保持打开，等 `done(stop="cancelled")` 恢复按钮与状态。
-   - 右上 `×` / 系统返回键：busy 则先 `w.cancel(askState.activeRunId ?: "")`，随后 `closeAskCard()`。
-5. **阅读工作区历史面板**：
+   - 右上 `×` / 系统返回键（未开 `linkSheet` 时）：busy 则先 `w.cancel(askState.activeRunId ?: "")`，随后 `closeAskCard()`（`closeAskCard()` 内统一先 `linkSheet?.dismiss(immediate = true); linkSheet = null` 再移除 `askCard`）。
+
+5. **链接点击与确认（与 M1 §3.3 / §4 完全一致口径）**：
+   - `AgentMarkdown` 内部只对 `AgentMarkdown.isSafeLink(url) == true`（trim 后忽略大小写为 `http` / `https`）的链接生成可点 `ClickableSpan`；其它 scheme（`javascript:`、`file:`、`content:`、`intent:`、`tel:` 等）不可点、不回调 `onLinkClick`。
+   - `ReaderScreen` 新增私有方法 `private fun showReaderLinkSheet(url: String)`（作为 `AgentMarkdown.bind` / `bindLive` 的 `onLinkClick`）与私有字段 `private var linkSheet: BottomSheet? = null`：
+     - 入口先 `if (!AgentMarkdown.isSafeLink(url)) return`（双保险白名单校验）与 `if (linkSheet?.isOpen == true) return`（防连点叠弹层）。
+     - 结构与文案与 M1 spec §4 逐项一致：标题 `打开外部链接`；`content`（`LinearLayout` VERTICAL）依次放：① 主机名 `TextView`（`Uri.parse(url).host.orEmpty().ifBlank { url }`，`T.font.caption` + `readerColor(T.color.ink2)`）；② 完整 URL `TextView`（`url` 原样，`T.font.caption` + `readerColor(T.color.accent)`，`setTextIsSelectable(true)`，上间距 `dp(T.space.xs)`）；③ 按钮行（上间距 `dp(T.space.m)`，左 `取消` 点击 `dismiss()`、右 `打开链接` `marginStart = dp(T.space.s)`，按钮圆角 `dp(T.radius.chip)`、底色 `readerColor(T.color.surface2)`、文字 `readerColor(T.color.accent)`、`minHeight = dp(T.size.touch)`）。
+     - 构造 `BottomSheet(this, "打开外部链接", content, colorOf = { readerColor(it) }) { linkSheet = null }`，赋给 `linkSheet` 后 `.show()`。
+     - 点「打开链接」：`if (AgentMarkdown.isSafeLink(url)) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.show(this, "无法打开链接") } }`，随后 `linkSheet?.dismiss(); linkSheet = null`（只传该 URL 给系统浏览器，不发应用内网络请求、不预取 URL、不附带阅读上下文）。
+6. **阅读工作区历史面板**：
    - 点顶部 `历史`：`askState.activeRunId != null` → `askState.errorText = "先停止这一轮"` 渲染错误行、不切面板；否则 `askState.mode = HISTORY`，`qaPanel.visibility = GONE`、`historyPanel.visibility = VISIBLE`、`footerRow.visibility = GONE`，后台线程拉 `w.historySessions(20, 0, WS_READER)`（卡片代数 `askCardGen` 校验防过期回写），回主线程渲染列表。
    - 列表每行（`tag="reader-ask-history-item"`）显示标题 + `<historyTime> · <count> 条`；点整行 → 后台拉 `w.historyFor(sid, 60)` → 主线程 `w.prefs.openSession(sid, WS_READER)`、`askState.loadPairs(sid, pairHistoryMessages(raw))`、切回 `QA` 模式显示（`quote` 引用卡仍保留当前这次选中的原文供继续追问使用）并滚到底。
    - `新提问`：`w?.prefs?.newSession(WS_READER)`、`askState.resetForNewSession()`、切回 `QA` 模式显示空对话与输入框。
    - `返回`：`askState.mode = QA`、切回 `qaPanel` 并恢复 `footerRow`。
    - 分页与空态：`total > items.size` 时底部显示 `加载更多` 文本行（点击后台拉下一页 offset=`items.size` 按 `sessionId` 去重追加）；加载中该行文字 `正在加载…` 且不可重复点；`total == 0 && !loading` 显示 `还没有阅读问答`。
-
 ---
 
 ## 4. 文案（定稿）
@@ -462,6 +481,8 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
 | 历史面板按钮 | `新提问` / `返回` / `加载更多` / `正在加载…` |
 | 阅读历史空态 | `还没有阅读问答` |
 | 阅读历史行副标题 | `<historyTime> · <count> 条` |
+| 阅读内链接确认弹层标题 | `打开外部链接`（与 M1 §4 一致） |
+| 阅读内链接确认弹层按钮 / toast | `取消` / `打开链接` / 无浏览器可处理时 toast `无法打开链接`（与 M1 §4 一致） |
 
 - 会话标题沿用既有 `sessionTitle`（首条 user 消息 → trim 压空白 → ≤30 字原样、>30 字前 30 字 + `…`），不改规则。
 - 不出现「批注」「添加批注」「高亮」「复制」「全选」「分享」字样，不放快捷键提示。
@@ -485,7 +506,7 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
 | `quoteCard` | 背景 `T.color.surface` 圆角 `T.radius.card`（6dp），padding `T.space.s`（8dp），上 margin `T.space.xs`（4dp）；`quoteTitle` 用 `T.font.micro` + `T.color.ink2`；`quoteSnippet` 用 `T.font.caption` + `T.color.ink3`（上 margin `T.space.xs`） |
 | `input` 输入框 | 背景 `T.color.surface` 圆角 `T.radius.card`（paper 下纯白、ink 下深底）；`minLines = 2`、`maxLines = 4`、`gravity = Gravity.TOP or Gravity.START`、`inputType = TYPE_CLASS_TEXT or TYPE_TEXT_FLAG_MULTI_LINE`；文字 `T.font.body` + `T.color.ink`，hint `T.color.ink3`；padding `T.space.m`（12dp）；上 margin `T.space.s`（8dp）；垂直滚动条 `isVerticalScrollBarEnabled = true` |
 | 用户气泡 `userBubble` | `T.font.caption` + `readerColor(T.color.ink)`，背景 `T.color.surface` 圆角 `T.radius.card`，padding `T.space.s`，外层包一个 `FrameLayout`（宽 MATCH_PARENT）让气泡 `gravity = END` 右对齐，上 margin `T.space.s` |
-| AI 回答 `aiBubble` | `T.font.body` + `readerColor(T.color.ink)`，`setLineSpacing(0f, 1.35f)`，`setTextIsSelectable(true)`，左对齐，上 margin `T.space.s`（不用气泡底，省嵌套且层次分明） |
+| AI 回答容器 `aiBubble` | `LinearLayout(VERTICAL)`，`tag="reader-ask-ai-msg"`，宽 `MATCH_PARENT`、高 `WRAP_CONTENT`，上 margin `T.space.s`，无额外气泡底；内部块级 View 与行内 span 样式全部由 M1 `AgentMarkdown` 按 M1 spec §5 生成 |
 | `statusLine` / `errorText` | `statusLine`：`T.font.micro` + `readerColor(T.color.ink3)`；`errorText`：`T.font.caption` + `readerColor(T.color.accent)`，上 margin `T.space.xs`；空文本时 `GONE` |
 | 历史行 | 容器垂直 LinearLayout，padding 纵向 `T.space.s`、横向 `T.space.xs`，`minHeight = dp(T.size.touch)`；标题 `T.font.body` + `T.color.ink`（单行省略），副标题 `T.font.micro` + `T.color.ink3` |
 | `取消` / `停止` | 透明背景纯文字按钮：`T.font.body` + `readerColor(T.color.ink2)`，`minHeight = dp(T.size.touch)`，左右 padding `T.space.m`，`gravity = CENTER` |
@@ -494,6 +515,7 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
 | 动效 | 卡片打开 `alpha 0f→1f` 时长 `T.motion.fast`（140ms），插值 `PathInterpolator(T.motion.ease.x1, T.motion.ease.y1, T.motion.ease.x2, T.motion.ease.y2)`；关闭立即移除（无拖尾）；`reducedMotion`（沿用 `context.reducedMotion()` 若存在，否则不查直接跑 140ms 也可——**统一用 `context.motionDuration(T.motion.fast)` 既有扩展**（`ReaderScrollView`/`ReaderPageView` 已在用 `context.motionDuration`），它会自动处理 reducedMotion）处理时长。选区与手柄无过渡动画、跟手刷新；turn 列表不做逐条入场动画 |
 
 - **圆角说明**：`docs/agent/design-spec.md` 模板里的 `22/16` 是旧 WebView 示例；原生 S3 的 `T.radius` 现有值为 `xs=2 / chip=4 / card=6 / sheet=8 / pill=6`（`T.kt` 已核实），本 spec 严格只用 `T.radius.card / sheet / pill / chip`，不新增圆角 token。
+- **`AgentMarkdown` 跨主题取色核对（最小接缝扩展）**：`AgentMarkdown` 是 M1 在 `AgentScreen`（app 全局主题）下实现的，内部取色大概率经 `context.color(T.color.*)`；在「app 墨黑 + 阅读白天」或「app 纸白 + 阅读夜晚」跨主题组合下，硬编码 app 配色会导致 Markdown 子 View 深浅撞色。S2 开工时 worker 先读 M1 已合并的 `AgentMarkdown.kt`：**优先检查 M1 是否已提供配色参数/接口**；若没有，则按 §8.1 允许的最小扩展给 `bind` / `bindLive` **末尾追加带默认值参数** `colorOf: (Int) -> Int = { context.color(it) }` 并内部统一用 `colorOf(T.color.*)` 取色（默认参保证 M1 `AgentScreen` 与 `AgentMarkdownTest` 调用点零改动、签名原参数部分不变）。`ReaderScreen` 调 `bind` / `bindLive` 时一律传 `{ readerColor(it) }`，保证 Markdown 块级 View 与阅读器黑白灰配色一致。除该默认参数外不得改 `AgentMarkdown` 任何既有函数签名。
 - **对比度**：`ink / ink2 / ink3` 对 `bg / surface / surface2 / surface3` 以及 `onAccent` 对 `accent` 的对比度已由既有 `BwThemeTest` 保障；本特性不新增任何色值与自造透明度颜色。
 
 ---
@@ -518,7 +540,11 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
 | `DataStore == null` / 数据库未就绪 | `SessionStore.sessions` / `recent` 与 `AgentWiring.historyFor` / `historySessions` 走既有空 JSON 兜底（`{"sessions":[],"total":0}` / `{"messages":[]}`），列表显示空态不崩 |
 | 阅读历史超 20 条 | 每页 20 条 `加载更多` 去重追加；排序 `updated_at DESC, session_id DESC` 稳定 |
 | 升级前 v6 含 `'legacy'` 与多个 R1 会话 | v7 迁移后全部 `workspace='default'`；主页面「历史」条数与标题与升级前完全一致，新增阅读问答不出现在其中 |
-| 与 M1 代码基线先后 | M2 不碰 `addAssistant` / `MarkdownMini`；若 M1 先合并，M2 只在 §8.1 指定的 `AgentScreen` 函数内加过滤与 toast 分支，无冲突接缝 |
+| AI 回答含 Markdown 语法（粗体/标题/列表/代码/表格/链接） | 由 `AgentMarkdown` 渲染为块级 View，正常不输出 `**` / `#` / 表格 `|` 定界符（M1 §8.6 已定案的唯一例外：终帧模型本身未闭合的孤立定界符按 CommonMark 保留字面，与聊天页完全一致，不算 bug） |
+| AI 回答超 1000 字长文 | 阅读浮动框**不做折叠**，直接完整 `AgentMarkdown.bind` 渲染全部块；`threadScroll` 内部滚动浏览，不用 `renderCollapsedText`、不显示「展开全文」按钮 |
+| 工具调用结果 / 工具返回含 Markdown 或注入链接 | 工具正文只影响 `statusLine = "正在查书…"`，绝不追加进 `ReaderAskTurn.answer`；`pairHistoryMessages` 跳过 `role=="tool"` |
+| AI 回答含链接 | 仅 `http`/`https` 可点；点击弹 `打开外部链接` `BottomSheet`（`readerColor` 配色）显示主机名与完整 URL；确认 `打开链接` 后 `ACTION_VIEW` 交系统浏览器；非白名单 scheme 不可点；切阅读主题时关闭已开的链接弹层 |
+| 与 M1 代码基线先后 | M2 在 M1 合并后开工，基线必有 `AgentMarkdown.kt` 且 `MarkdownMini` 已删；M2 不碰 `addAssistant` / `MarkdownMini`，只在 §8.1 指定的 `AgentScreen` 函数内加过滤与 toast 分支，并仅在必要时给 `AgentMarkdown` 的 `bind`/`bindLive` 加末尾默认 `colorOf` 参数 |
 
 ---
 
@@ -537,6 +563,10 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
 - **A6 失效与不持久化**：选区激活后执行 `nextPage()`（或 `cycleFont()` / `close()` 后重开 `show`）→ `selRange == null`、操作条 `GONE`、重开无 `askCard`；选区存在时调 `setReaderMode` 切白天/夜晚选区保留且颜色变为新 `readerColor`；选中前后 `sqlite_master` 表清单不新增表、`pref` 表无高亮/选区内容键、`book_progress` 无新列。
 - **A7 滚动模式可用**：设置 `scroll` 模式打开书，在 `scrollView` 上长按/`selectAt` 文字激活选区并显示 `问 AI`；滚动使选区不可见后选区自动清空。
 - **A8 双主题配色**：在 app 墨黑与纸白两种 Configuration 下分别设阅读器 `day` / `night`，`pageView.selectionColor == r.readerColor(T.color.highlight)`、`handleColor == r.readerColor(T.color.accent)`，浮动框背景/输入框文字色等于 `readerColor(T.color.surface2 / ink)`；新增代码无 hex 色值。
+- **A8b 阅读回答 Markdown 渲染（不残留原始符号、无折叠、无工具结果注入）**：驱动浮动框完成一轮回答绑定，喂入含 Markdown 的回答字符串 `"# 结论\n\n这是 **重点** 与 `code`，见 [站点](https://example.com/a)，另附 [坏链](javascript:alert(1))\n\n| 列A | 列B |\n|---|---|\n| 1 | 2 |\n\n" + "长文".repeat(700)`，完成后遍历 `aiBubble`（`tag == "reader-ask-ai-msg"`，必须是 `LinearLayout` 而非单个 `TextView`）视图树所有 `TextView` 的 `text` 拼接：
+  - `aiBubble` 是 `ViewGroup` 且子 View 数 > 0；拼接文本不含 `"**"`、`"# 结论"`、`"---|"` 或 `"|---"` 表格分隔串（代码字面量内部字符除外）；
+  - 拼接文本包含 `"结论"`、`"重点"`、`"列A"` 以及 1400 字正文的结尾部分（证明未折叠截断），且视图树中**不存在**文字以 `展开全文` 开头的按钮（证明未用 `renderCollapsedText`）；
+  - 回答中含指向 `https://example.com/a` 的可点 `ClickableSpan`，而 `javascript:alert(1)` 不生成 `ClickableSpan`（白名单由 `isSafeLink` 把关）。
 
 ### 7.2 工作区隔离、迁移与运行时（测试 `ReaderWorkspaceTest.kt`）
 
@@ -563,13 +593,26 @@ internal fun pairHistoryMessages(json: String): List<Pair<String, String>>
   - loop 忙碌时调 `send(text, WS_READER, ctx)` 返回 `ERROR ... E_BUSY`，且阅读槽位仍是原草稿 id、`agent_session` 未新增该草稿落库。
 - **A13 `AgentWiring` 转发与监听器生命周期**：向 `wiring.addReaderListener(l)` 注册后，阅读 run 的 delta/done 派发到 `l`（Robolectric `ShadowLooper.idleMainLooper()`）；`removeReaderListener(l)` 后不再收到；`wiring.historySessions(20, 0, WS_READER)` 只返回阅读工作区会话。
 - **A14 浮动框闭环与历史面板（Robolectric + 本地 SSE 假服务驱动真实 `AgentWiring`）**：
-  - 打开卡片输入问题提交后：`threadBox` 出现 `tag == "reader-ask-user-msg"`（文本为问题本身，不含引用块）与 `reader-ask-ai-msg`；等待流式回答后 `aiBubble.text` 为模型回答；
+  - 打开卡片输入问题提交后：`threadBox` 出现 `tag == "reader-ask-user-msg"`（文本为问题本身，不含引用块）与 `tag == "reader-ask-ai-msg"` 的 `LinearLayout`；等待流式回答后 `aiBubble` 内的 Markdown 子 View 文本拼接为模型回答（不含原始 `**` 定界符）；
   - 生成中 `cancelBtn.text == "停止"`，完成后恢复 `取消`；点 `取消` 后 `askCard` 从 `ReaderScreen` 移除；
   - 再次打开卡片点 `历史`（`contentDescription == "阅读问答历史"`）：有数据时 `historyPanel` 显示对应阅读会话标题、主页面默认工作区会话不在其中；无数据时显示 `还没有阅读问答`；点历史行切回 `qaPanel` 且 `userBubble` 数量正确；点 `新提问` 清空 turns 但不清库（历史行数仍在库中）。
 - **A15 并发口径 Q7**：
   - 主页面 run 占用 loop 时（先发默认 run 并用慢 SSE 挂住），浮动框点 `提问` → `errorText.text == "主页面正在回答，请稍后再试"`、`input` 原文保留、阅读草稿未落库；
   - 阅读 run 占用 loop 时，主页面 `submitText` 遇 `E_BUSY` toast 为 `阅读问答进行中，请稍后再试`；`dispatchQueueSend` 遇 `E_BUSY` 不弹 toast 且队列项数不变；`AgentScreen` 的 3 个流式回调即使直接喂带 `"workspace":"reader"` 的 JSON 也不改 `state`。
-- **A16 既有测试最小更新与全量绿**：§8.5 列出的 6 个既有测试文件仅更新版本号 `6→7` 与必要的新列/新索引期望后，全量 `testDebugUnitTest` 0 失败；新断言在旧代码上验证为红。
+- **A14b 流式 `bindLive` 终帧收敛、链接确认弹层与系统跳转**（Robolectric）：
+  - 流式中途分段推送 `"**前半"`、`"后半**"` 后收到 `done`：终帧经 `bindLive(finalFrame = true)` 渲染出的文本完整含 `"前半后半"`，不残留成对 `**` 定界符（终帧不被节流窗口卡住）。
+  - 对 `https://example.com/x` 触发链接点击回调后：`ReaderScreen` 内新增标题为 `打开外部链接`（`contentDescription` 或 panel `contentDescription`）的 `BottomSheet` 弹层，内容文本含主机名 `example.com` 与完整 URL，并含文字为 `取消` 和 `打开链接` 的两个按钮；**此时尚未发出 `ACTION_VIEW` Intent**。
+  - 点击 `取消` → 弹层关闭、未发 Intent、浮动框 `askCard` 仍打开；再次触发链接并点击 `打开链接` → Robolectric 捕获到 1 个 `Intent.ACTION_VIEW` 且 `data.toString() == "https://example.com/x"` 的启动 Intent，`intent` 不附带书名或选中原文 extra；直接调 `onLinkClick("javascript:alert(1)")` 或构造非 http 链接 → 不弹窗、不发 Intent。
+  - 防注入：模拟收到 `"tool"` 类型 delta（携带伪造 Markdown/链接正文）后，`aiBubble` 渲染文本不含该工具内容，`statusLine` 在正文为空时显示 `正在查书…`（正文已非空时保持原回答不变）。
+- **A16 既有测试最小更新与全量绿**'
+
+Replace-Once `
+  '# 2) 绿态全量单测（真实运行）' `
+  @'
+# 1b) 定向验证 Markdown / 链接 / 流式断言（实现后）
+.\gradlew.bat testDebugUnitTest --tests "com.orangefish.lilcount.ReaderAskSelectionTest" --no-daemon
+
+# 2) 绿态全量单测（真实运行）：§8.5 列出的 6 个既有测试文件仅更新版本号 `6→7` 与必要的新列/新索引期望后，全量 `testDebugUnitTest` 0 失败；新断言在旧代码上验证为红。
 
 ### 7.3 自测命令（S2 worker 必须真实跑过并贴原始输出；S1 设计阶段不执行）
 
@@ -593,6 +636,9 @@ git diff --name-only $BASE
 git diff --numstat $BASE -- app/src/com app/src/test
 # 期望：diff --name-only 只含 §8.1 白名单文件；MainActivity.java 仅 1 行新增（无其它改动）
 
+# 2b) M1 Markdown 回归（确保 M2 调用或可选 colorOf 参数未破坏 M1）
+.\gradlew.bat testDebugUnitTest --tests "com.orangefish.lilcount.AgentMarkdownTest" --no-daemon
+
 # 4) 禁止触碰文件 diff 必须为空
 git diff $BASE -- app/src/com/orangefish/lilcount/ui/T.kt app/res/values/tokens.xml app/res/values-night/tokens.xml app/src/com/orangefish/lilcount/ui/BottomSheet.kt app/AndroidManifest.xml app/build.gradle.kts
 
@@ -609,7 +655,7 @@ git grep -n -I -E '(api[_-]?key|secret|token|passw(or)?d|口令|密钥)\s*[:=]\s
 ```
 
 - **模拟器 / 真机冒烟（协调者在合并后执行，S3 评审依据）**：
-  1. 左右翻页模式：长按段落 → 只出现 `问 AI` → 拖两手柄调整 → 点 `问 AI` → 页内浮卡输入提交 → 回答显示在浮卡内 → 同书再选一句追问可见前轮问答；
+  1. 左右翻页模式：长按段落 → 只出现 `问 AI` → 拖两手柄调整 → 点 `问 AI` → 页内浮卡输入提交（问题诱导模型用 `**粗体**`、列表与链接回答）→ 回答在浮卡内以 Markdown 块渲染、无 `**` / `#` 原始符号、超 1000 字不折叠 → 点链接先弹「打开外部链接」确认再开系统浏览器 → 同书再选一句追问可见前轮问答；
   2. 滚动模式重复第 1 步；滚走使选区离屏自动取消高亮；
   3. 浮卡点 `历史` 看到阅读会话；回智能体主 tab 点 `历史` 只看默认工作区会话，主聊天能正常发消息、历史不丢；
   4. 关书重开无任何高亮/批注残留；主页面正在回答时阅读页提问提示稍后再试，阅读回答时主页面发送提示稍后再试；
@@ -626,8 +672,8 @@ S2 由 **1 个 pi worker** 串行实现，全部文件归该 worker 独占；不
 | 文件 | 操作 | 改动内容与归因 |
 |---|---|---|
 | `app/src/com/orangefish/lilcount/ui/ReaderSelection.kt` | 新增 | `SelLine` / `SelRange` / `SelRect` / `ReaderSelection`（含 `offsetY` 默认参的几何函数与原文提取） |
-| `app/src/com/orangefish/lilcount/ui/ReaderAskState.kt` | 新增 | `ReaderAskMode` / `SelectionQuote` / `ReaderAskTurn` / `ReaderAskState` / `pairHistoryMessages`（纯 Kotlin） |
-| `app/src/com/orangefish/lilcount/ui/ReaderScreen.kt` | 修改 | 两自绘 View 的选区缓存、手势、高亮与手柄绘制；`selActionBar`、`askCard`（含 `historyPanel` / `qaPanel`）、定位/键盘避让/返回/外部点按拦截、主题换色、关闭清理、`setAgentWiring` |
+| `app/src/com/orangefish/lilcount/ui/ReaderAskState.kt` | 新增（纯 Kotlin，**不 import `AgentMarkdown`**） | `ReaderAskMode` / `SelectionQuote` / `ReaderAskTurn` / `ReaderAskState` / `pairHistoryMessages`；只存 `answer: StringBuilder` 文本源与 `pairHistoryMessages` 防注入过滤，视图渲染不放在这里 |
+| `app/src/com/orangefish/lilcount/ui/ReaderScreen.kt` | 修改 | 两自绘 View 的选区缓存、手势、高亮与手柄绘制；`selActionBar`、`askCard`（含 `historyPanel` / `qaPanel`）、定位/键盘避让/返回/外部点按拦截、主题换色、关闭清理、`setAgentWiring`；**AI 回答绑定 `AgentMarkdown.bind` / `bindLive`（唯一调用点，新增对 `AgentMarkdown` 的引用，并传 `colorOf = { readerColor(it) }`）** 与链接确认 `showReaderLinkSheet` + `linkSheet: BottomSheet?`（`android.content.Intent` / `android.net.Uri` 标准库直接引用） |
 | `app/src/com/orangefish/lilcount/Schema.kt` | 修改 | `USER_VERSION = 7`；`DDL_V7` |
 | `app/src/com/orangefish/lilcount/Migration.kt` | 修改 | `migrateV7InTx`；`migrateTo` 加 `if (from < 7)` |
 | `app/src/com/orangefish/lilcount/agent/SessionStore.kt` | 修改 | `WS_DEFAULT` / `WS_READER` / `normWorkspace`；`start` 加 `workspace`；`sessions` 加 `workspace` 默认参与 SQL 过滤 |
@@ -637,12 +683,13 @@ S2 由 **1 个 pi worker** 串行实现，全部文件归该 worker 独占；不
 | `app/src/com/orangefish/lilcount/agent/AgentLoop.kt` | 修改 | 构造参数末尾加 `readerSink: AgentSink? = null`；`Run` 加 `workspace` / `contextBlock`；`send(text, workspace, contextBlock)` 三参重载；`execute` 的 4 参 `sessionStart` 与阅读上下文分支；`delta` / `done` / `degraded` 走 `out(run)`（`confirm` 保持走 `sink`）；`activeWorkspace()` |
 | `app/src/com/orangefish/lilcount/agent/AgentWiring.kt` | 修改 | 顶层 `ReaderAskListener` 接口、`readerListeners`、主线程 Handler、`ReaderLoopSink` 内部类、`loop` 传第 5 参；`addReaderListener` / `removeReaderListener` / `sendReader` / `isLoopBusy` / `activeWorkspace` / `historyFor`；`historySessions` 改 3 参默认 `WS_DEFAULT` |
 | `app/src/com/orangefish/lilcount/ui/AgentScreen.kt` | 修改（**仅限点名位置**） | 新增私有 helper `isReaderWsEvent` + `onAgentDelta` / `onAgentDone` / `onAgentDegraded` 首行过滤 + `submitText` / `dispatchQueueSend` / `promptQueueInterrupt` 的 `E_BUSY` 分支（**不改函数签名，不碰 `addAssistant` / `MarkdownMini` / 历史弹层 / 队列结构**） |
+| `app/src/com/orangefish/lilcount/ui/AgentMarkdown.kt` | **条件修改（仅当 M1 版无配色参数且跨主题撞色时）** | 只允许给 `bind` 与 `bindLive` **末尾追加默认参数** `colorOf: (Int) -> Int = { context.color(it) }`（内部统一用该 `colorOf` 取色）供 `ReaderScreen` 传 `{ readerColor(it) }`；不改 M1 §8.2 既有参数名/类型/顺序，不改 `renderCollapsedText` / `isSafeLink` 签名，不动 `AgentScreen` 对 M1 的调用。若 M1 已支持注入配色，则本文件 **0 行 diff** |
 | `app/src/com/orangefish/lilcount/MainActivity.java` | 修改（**仅 1 行**） | `mountNativeOverlays` 中 `readerScreen` 构造赋值之后加 `readerScreen.setAgentWiring(agent);` |
 | `app/src/test/java/com/orangefish/lilcount/ReaderAskSelectionTest.kt` | 新增测试 | §7.1 A1–A8 + §7.2 A14 的浮动框 View 交互部分 |
 | `app/src/test/java/com/orangefish/lilcount/ReaderWorkspaceTest.kt` | 新增测试 | §7.2 A9–A15 的迁移、工作区、运行时与并发部分 |
 | 既有测试最小更新（仅下列 6 个文件） | 修改 | `MigrationV5Test.kt`、`S2MigrationV2Test.kt`、`S2ReconcileTest.kt`、`S3ReaderTest.kt`、`S4MemoryV4Test.kt`、`AgentHistoryTest.kt`（仅限 §8.5 的版本与 schema 断言） |
 
-**禁止改动**：`AgentUiState.kt`、`T.kt`、`tokens.xml`、`values-night/tokens.xml`、`BottomSheet.kt`、`StateView.kt`、`Scheme.kt`、`BackDispatcher.kt`、`SettingsPage.kt`（`ClearDataOps.TABLES` 已含 `agent_run` / `agent_msg` / `agent_session` / `pref`，新列随表清空，无需改）、`app/build.gradle.kts`、根 `build.gradle.kts`、`settings.gradle.kts`、`AndroidManifest.xml`、`app/assets/**`、`docs/**`、`PROJECT.md`、`AGENTS.md`。若 `AgentPrefs` 加默认参导致 Kotlin 编译或 Robolectric 既有断言失败，只允许按 R1 兼容语义修实现，**不得放宽/删除既有业务断言**（§8.5 版本号除外）。
+**禁止改动**：除上表「条件修改」外，绝不碰 `AgentMarkdown` 其它函数；禁止碰 `AgentUiState.kt`、`T.kt`、`tokens.xml`、`values-night/tokens.xml`、`BottomSheet.kt`、`StateView.kt`、`Scheme.kt`、`BackDispatcher.kt`、`SettingsPage.kt`（`ClearDataOps.TABLES` 已含 `agent_run` / `agent_msg` / `agent_session` / `pref`，新列随表清空，无需改）、`app/build.gradle.kts`、根 `build.gradle.kts`、`settings.gradle.kts`、`AndroidManifest.xml`、`app/assets/**`、`docs/**`、`PROJECT.md`、`AGENTS.md`。若 `AgentPrefs` 加默认参导致 Kotlin 编译或 Robolectric 既有断言失败，只允许按 R1 兼容语义修实现，**不得放宽/删除既有业务断言**（§8.5 版本号除外）。
 
 ### 8.2 精确函数签名汇总（worker 开工前须原样复述，实现不得改签名）
 
@@ -696,6 +743,18 @@ class ReaderAskState {
     fun loadPairs(sessionId: String, pairs: List<Pair<String, String>>)
     fun resetForNewSession()
 }
+
+// M1 AgentMarkdown.kt 既有接缝（只调用，禁止破坏以下签名；来自 design/agent-markdown/spec.md §8.2）：
+// internal object AgentMarkdown {
+//     fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean,
+//              onLinkClick: (String) -> Unit)   // 若按 §5 最小扩展，仅在末尾加 colorOf: (Int) -> Int = ...
+//     fun bindLive(context: Context, container: LinearLayout, text: String, finalFrame: Boolean,
+//                  nowMs: Long, onLinkClick: (String) -> Unit): Boolean
+//     fun isSafeLink(url: String): Boolean
+// }
+// M2 不使用 renderCollapsedText；ReaderScreen 内私有接缝：
+private fun showReaderLinkSheet(url: String)
+// 字段：private var linkSheet: BottomSheet? = null
 
 // ReaderScreen.kt 与两个正文 View（测试可访问签名）
 // ReaderScreen:
@@ -752,15 +811,15 @@ fun historySessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): St
   2. **会话偏好**：`AgentWiring.prefs` 唯一实例（`AgentScreen` 已 `wiring.prefs` 共用），其 `curSlots` 保证阅读与默认草稿/active 会话隔离；override 键沿用 `agent.sess.model/effort.<sessionId>` 无需迁移。
   3. **流式事件单向路由**：`AgentLoop` 按 `run.workspace == WS_READER` 把 `delta/done/degraded` 路由到 `readerSink`（`AgentWiring.ReaderLoopSink`）→ `mainHandler` 派给当前注册的 `ReaderAskListener`（浮动框）；`confirm` 始终走原 `sink`（`MainActivity.AgentSinkProxy` → 全局 `ConfirmCenter`）；阅读 run 完全不经过 `AgentSinkProxy` 的 `postJs` 与 `AgentScreen` 回调。`AgentScreen` 内再叠加 3 个入口防御过滤。
   4. **阅读器桥接**：`MainActivity` 仅 `readerScreen.setAgentWiring(agent)` 1 行注入；`ReaderScreen` 持 `askWiring` 引用，浮动框打开时 `addReaderListener`、关闭/清理时 `removeReaderListener`（必须成对，防止 listener 泄漏累积导致重复渲染）。
-  5. **`selActionBar` 定位**：`ReaderScreen` 收到 `onSelChanged(range, rects, dragging)` 时：`range == null || rects.isEmpty() || dragging || controlsOn || askCard != null` → `selActionBar.visibility = GONE`；否则测量/布局后设 `selActionBar` 的 `FrameLayout.LayoutParams`（`WRAP_CONTENT`），`leftMargin = ((first.left + last.right - selActionBar.measuredWidth)/2f).roundToInt().coerceIn(padL, width - selActionBar.measuredWidth - padL)`，纵向 `top = first.top - barHeight - gap` 若 `< topSafeLimit` 则改为 `last.bottom + gap`，写回 `topMargin` 并 `requestLayout()`、`visibility = VISIBLE`。点击 `selActionBar`：取 `pageView.selRange ?: scrollView.selRange`（取当前激活 View 的）算 `text = ReaderSelection.extractText(lines, range, 1200)`，`anchorTop = rects.first().top`，构造 `SelectionQuote(bookId, bookTitle, chapter, chapterTitle(), text, anchorTop)`，调 `clearTextSelection()` 后 `openAskCard(quote)`。
+  5. **Markdown 渲染接线（M2 worker 写，仅在 `ReaderScreen.kt`）**：`ReaderAskTurn.answer`（`StringBuilder`）是唯一文本源；新建/恢复 turn 调 `AgentMarkdown.bind`，流式 `text` delta 调 `AgentMarkdown.bindLive(finalFrame = false, nowMs = SystemClock.uptimeMillis(), …)`，`onReaderDone` 调 `bindLive(finalFrame = true, …)`（三者 `colorOf` 传 `{ readerColor(it) }`——若 M1 原生支持配色参数则沿用原名传参，否则按 §8.1 加默认参后同名传入）。`onLinkClick` 统一回调 `{ url -> showReaderLinkSheet(url) }`。`ReaderAskState.kt` 不引用 `AgentMarkdown`，`AgentScreen.kt` 不新增任何 `AgentMarkdown` 引用。
+  6. **`selActionBar` 定位**：`ReaderScreen` 收到 `onSelChanged(range, rects, dragging)` 时：`range == null || rects.isEmpty() || dragging || controlsOn || askCard != null` → `selActionBar.visibility = GONE`；否则测量/布局后设 `selActionBar` 的 `FrameLayout.LayoutParams`（`WRAP_CONTENT`），`leftMargin = ((first.left + last.right - selActionBar.measuredWidth)/2f).roundToInt().coerceIn(padL, width - selActionBar.measuredWidth - padL)`，纵向 `top = first.top - barHeight - gap` 若 `< topSafeLimit` 则改为 `last.bottom + gap`，写回 `topMargin` 并 `requestLayout()`、`visibility = VISIBLE`。点击 `selActionBar`：取 `pageView.selRange ?: scrollView.selRange`（取当前激活 View 的）算 `text = ReaderSelection.extractText(lines, range, 1200)`，`anchorTop = rects.first().top`，构造 `SelectionQuote(bookId, bookTitle, chapter, chapterTitle(), text, anchorTop)`，调 `clearTextSelection()` 后 `openAskCard(quote)`。
 
 ### 8.4 与 M1（聊天 Markdown）的串行契约（防两个 worker 撞 `AgentScreen.kt`）
 
-1. **串行硬门禁**：M1 与 M2 不得并行开 worker 同时改 `ui/AgentScreen.kt`。协调者二选一顺序：
-   - **推荐顺序：M1 先合并 → 再派 M2**。理由：M1 独占重写 `addAssistant` / `MarkdownMini` 段落；M2 对 `AgentScreen.kt` 的改动极小且全部在流式入口/发送错误分支，放在含 M1 的最终基线上一次改完无需再返工。
-   - 若协调者决定 M2 先：M2 按本 spec 不碰 `addAssistant` / `MarkdownMini`；M1 后合并时 `AgentScreen.kt` 顶部新增的 `WS_DEFAULT` / `WS_READER` import 若 M1 重排 import 需保留，其余 M1 段落与 M2 的函数不相交，文本合并可自动完成。
-2. **禁止全文件格式化**：两个 worker 都不允许对 `AgentScreen.kt` 跑 ktlint / IDE Reformat Code，只提交点名函数所在行的局部 diff，保持最小冲突面。
-3. **会话层归属**：M1 需求纯展示（`PROJECT.md §12.32 M1`），不应改 `Schema` / `Migration` / `SessionStore` / `AgentPrefs` / `AgentLoop`。M2 会话层所有权按本 spec 执行；若 M1 spec 也声明改会话层，仍由协调者按串行顺序后派者合并前者 main 基线开工，禁止同批并行。
+1. **串行硬门禁（用户已定）**：**M2 必须在 M1 合并进主分支并跑绿单测之后才开工**（M2 直接调用 M1 的 `AgentMarkdown`，基线里必须有 `ui/AgentMarkdown.kt` 与 commonmark 依赖）。两者绝不并行开 worker 改 `ui/AgentScreen.kt` 或会话层。
+2. **对 `AgentScreen.kt` 与 M1 渲染代码的边界**：M2 在 `AgentScreen.kt` 只做 §8.1 点名的流式回调过滤与 `E_BUSY` 分支；**绝不触碰** `addAssistant`（M1 重写后的版本）、**绝不引用或恢复** `MarkdownMini`（M1 已删除）。M2 对 `AgentMarkdown.kt` 默认 0 行改动，仅当跨主题撞色时按 §5 / §8.1 允许给 `bind`/`bindLive` 加末尾默认参数 `colorOf`（须同时跑绿 `AgentMarkdownTest`）。
+3. **禁止全文件格式化**：两个 worker 都不允许对 `AgentScreen.kt` 跑 ktlint / IDE Reformat Code，只提交点名函数所在行的局部 diff，保持最小冲突面。
+4. **会话层归属**：M1 需求纯展示（`PROJECT.md §12.32 M1`），不应改 `Schema` / `Migration` / `SessionStore` / `AgentPrefs` / `AgentLoop`。M2 会话层所有权按本 spec 执行；若 M1 spec 也声明改会话层，仍由协调者按串行顺序后派者合并前者 main 基线开工，禁止同批并行。
 
 ### 8.5 既有测试最小更新精确清单（只许改以下断言）
 
@@ -775,7 +834,7 @@ fun historySessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): St
 
 - 长按才构建选区状态；`SelLine` 列表只在 `setPage` / `setFlow` 时构建一次；`onDraw` 只画已缓存的 `selRects` 与正文、手柄圆，不在 `onDraw` 里跑 `highlightRects` 测量（滚动 `onScrollChanged` 中刷新缓存 `selRects` 的频率已被 `scrollView` 滚动本身约束，且行数仅当前段内可见相关行；也可在 `onScrollChanged` 只对首尾行算 `top` 平移，但直接重算 `selRects` 行数极少且非每 16ms 强制，满足性能）。
 - `w.historyFor` / `w.historySessions` 是同步 SQLite 查询（走 `DataStore.withDb` 锁），**必须从后台 `Thread` 调用后 `Handler` 切回主线程更新 UI**（与 `AgentScreen.loadHistorySessions` 既有模式一致）；`w.sendReader` 与 `AgentScreen` 既有 `wiring.send` 一样是非阻塞立即返回 runId，可直接在主线程点击事件里调。
-- 流式 `delta` 只改当前 AI `TextView` 的文本（`AgentLoop` 已按 50ms 合帧），不每帧重建整个会话 `LinearLayout`；只有新一轮 `beginRun` 或切换会话 `loadPairs` 时重建 `threadBox`。
+- 流式 `delta` 只对当前轮 `aiBubble` 容器调 `AgentMarkdown.bindLive`（M1 自带 80ms 节流 + 按块 `blockKey` 复用未变子 View），**不每帧 `removeAllViews`、不重建整个 `threadBox`、不走 `renderCollapsedText` 二次解析**；只有新一轮 `beginRun`、切换会话 `loadPairs` 或切阅读白天/夜晚换色时才重建/重绑块级容器。满足「最佳性能、最少代码」。
 
 ### 8.7 改动上限（`git diff --numstat` 新增行上限与逐项归因）
 
@@ -783,7 +842,7 @@ fun historySessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): St
 |---|---:|---|
 | `ReaderSelection.kt`（新） | ≤ 165 | 6 个纯函数含逐字宽命中、代理对夹取、CJK/ASCII 词选、矩形计算、码点截断与 `offsetY` 折算 |
 | `ReaderAskState.kt`（新） | ≤ 120 | `contextBlock` / `shortSnippet`、`ReaderAskState` 状态机与 `pairHistoryMessages` JSON 配对纯函数 |
-| `ReaderScreen.kt`（改） | ≤ 440 | 两个自绘 View 对称选区逻辑与高亮/手柄绘制（约 +185），`selActionBar` 与定位/手势拦截（约 +45），浮动框 View 构建、流式渲染、历史面板/分页与键盘避让（约 +210） |
+| `ReaderScreen.kt`（改） | ≤ 490 | 两个自绘 View 对称选区逻辑与高亮/手柄绘制（约 +185），`selActionBar` 与定位/手势拦截（约 +45），浮动框 View 构建、`AgentMarkdown.bind`/`bindLive` 接线、历史面板/分页与键盘避让（约 +215），`showReaderLinkSheet` 外链确认弹层（约 +45） |
 | `Schema.kt` + `Migration.kt` | ≤ 32 | 版本号、`DDL_V7`、幂等补列回填建索引 |
 | `SessionStore.kt` | ≤ 30 | 常量/归一化、`start` 多一列、`sessions` 主查询与 total 子查询加 `workspace=?` |
 | `AgentServices.kt` + `AgentServicesImpl.kt` | ≤ 24 | 2 个默认接口方法与 2 个 override |
@@ -792,20 +851,24 @@ fun historySessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): St
 | `AgentWiring.kt` | ≤ 90 | `ReaderAskListener`、`ReaderLoopSink`、主线程 Handler 派发、公开方法调整 |
 | `AgentScreen.kt` | ≤ 36 | 1 个私有 helper + 3 个流式入口过滤 + 3 处 `E_BUSY` 文案/静默分支 |
 | `MainActivity.java` | ≤ 2 | `readerScreen.setAgentWiring(agent);` 1 行（预留最多 2 行余量） |
-| **生产合计硬上限** | **≤ 1089 行新增**（删除 ≤ 100 行，主要来自 `AgentPrefs` 单 `cur` 改槽位） | 分项上限为主控指标，单分项超支须逐项解释；生产总新增超 1089 必须先 `escalation` 征得协调者同意 |
-| **测试合计** | **≤ 600 行新增** | `ReaderAskSelectionTest.kt` ≤ 310（A1–A8 + 浮动框 View 断言）；`ReaderWorkspaceTest.kt` ≤ 275（A9–A15，含本地 SSE 假服务精简写法）；既有 6 文件最小改动 ≤ 15 新增（原地替换行不计净增） |
+| `AgentMarkdown.kt`（**条件项**，仅跨主题撞色加默认 `colorOf` 参数时） | ≤ 30 | 2 个方法加末尾默认参并替换内部取色点；不撞色则为 0 行 |
+| **生产合计硬上限** | **≤ 1169 行新增**（删除 ≤ 100 行，主要来自 `AgentPrefs` 单 `cur` 改槽位） | 分项上限为主控指标，单分项超支须逐项解释；生产总新增超 1169 必须先 `escalation` 征得协调者同意 |
+| **测试合计** | **≤ 680 行新增** | `ReaderAskSelectionTest.kt` ≤ 360（A1–A8b + A14/A14b 浮动框 Markdown 与链接确认弹层断言）；`ReaderWorkspaceTest.kt` ≤ 305（A9–A15，含本地 SSE 假服务精简写法）；既有 6 文件最小改动 ≤ 15 新增（原地替换行不计净增） |
 
 ### 8.8 假设（错了先停手并 `escalation`）
 
-1. 基线 `Schema.USER_VERSION` 为 6，且 M1 不修改 Schema / `user_version`。若 M1 先合并时 schema 已非 6，先 `escalation` 由协调者/设计确认版本顺延，不自行改版本规则。
+1. 基线为 **M1 已合并进 main 之后**的主分支：`ui/AgentMarkdown.kt` 存在、`MarkdownMini` 已删除、commonmark 0.21.0 依赖已就绪，且 `Schema.USER_VERSION` 为 6（M1 不改 Schema / `user_version`）。若 M1 先合并时 schema 已非 6，先 `escalation` 由协调者/设计确认版本顺延，不自行改版本规则。
 2. `Paint.getTextWidths` 与 `measureText` 在 Robolectric（sdk=34）和真机下可用；若 Robolectric 返回字宽全 0，`hitTest` 与 `highlightRects` 统一回退到 `paint.measureText(line.text, 0, i)` 前缀宽度差（`paint` 已在现有 `ReaderThemeTest` 跑通 `breakText`），不得硬编码固定字宽蒙混。
 3. `MainActivity.mountNativeOverlays` 调用点在 `agent` 初始化之后（基线 `:508` vs `:573` 已核实）；`readerScreen` 每次 recreate 重建，`setAgentWiring` 不会持有旧 Activity（`AgentWiring` 内部 `prefs` 使用 `applicationContext`；`ReaderScreen` 在 Activity destroy 时 `readerScreen = null` 释放对 `AgentWiring` 的引用，且浮动框 `close()` 已解注册 listener，不会把 `ReaderScreen` 泄漏进 `AgentWiring` 的静态/长生命周期列表——`AgentWiring` 由 `MainActivity.retainedAgent` 跨 recreate 持有，**因此浮动框关闭与 `ReaderScreen.close()` / `onDetachedFromWindow()` 必须 `removeReaderListener`**，漏解注册会泄漏旧 `ReaderScreen`）。
 4. 主页面队列泵不会 0ms 自旋重试：`AgentScreen` 的 `dispatchQueueSend` 在 `E_BUSY` 分支已调 `queueEngine.onSendRejected()`，队列只在 run 结束或用户操作时再次触发（基线已核实）。
 
-### 8.9 未决问题（推荐方案已写入本 spec 作默认合同；`handoff` 逐条标 Q 由协调者请用户拍板）
+### 8.9 拍板状态与未决问题
 
-- **Q3** 工作区数据模型与阅读历史入口：推荐 `agent_run` 加 `workspace` 列（v7，旧行归 `'default'`）+ `AgentPrefs` 双槽位 + **阅读历史放在浮动框内的「历史」面板**查看（主页面历史只看默认工作区）。不推荐在主页历史弹层加 tab，那会模糊「主页面历史只看默认工作区」的边界。
-- **Q4** 阅读上下文与引用展示：推荐携带「书名 + 章节名 + 选中原文（≤1200 码点）」随每轮提问注入当轮模型请求，`agent_msg` 只落用户问题文本；浮动框顶部固定引用卡展示原文前 80 字摘要。
-- **Q5** 选区范围：推荐**允许同页/当前段内跨行跨段，不允许跨页/跨章/跨 segment，图片不可选**；翻页/切章/重排/滚离屏幕即失效。备选跨页选中实现复杂度高，建议留作后续需求。
-- **Q6** 文案与主按钮语义：推荐主按钮 `提问`、占位 `就选中内容提问…`、左下 `取消`（生成中 `停止`）、顶部 `问 AI`，不带参考图的分段按钮与快捷键提示。
-- **Q7** 并发口径：推荐**全局同时只跑 1 个 run，互不打断、明确提示后手动重试**（主聊天在跑 → 阅读内联提示 `主页面正在回答，请稍后再试`；阅读在跑 → 主页面主动发送 toast `阅读问答进行中，请稍后再试`，队列泵 `E_BUSY` 静默保留不弹 toast）。不推荐首版做自动排队代发（需额外持久队列与超时清理状态机）。
+- **已拍板定稿（用户已确认，不再询问）**：
+  - **Q3**：`agent_run` 加 `workspace` 列（v7，旧行全归 `'default'`）+ `AgentPrefs` 双槽位；阅读历史在**浮动框内「历史」面板**查看，主页面历史只查默认工作区。
+  - **Q5**：选区限当前页 / 当前已加载 segment 内跨行跨段，不跨页不跨章不跨 segment，图片不可选；翻页/切章/重排/滚离屏幕即失效。
+  - **Q6**：文案定稿为顶部 `问 AI`、占位 `就选中内容提问…`、左下 `取消`（生成中 `停止`）、右下 `提问`（生成中 `思考中…`）；视觉示意 `mock/index.html` 造型用户已认可（卡片造型不变，AI 回答区内部渲染升级为 Q8 的 `AgentMarkdown` 块级容器）。
+  - **Q8（新增，用户明确指定）**：阅读浮动框 AI 回答复用 M1 `AgentMarkdown`（`bind` / `bindLive`），不用纯文本 `TextView`、不用 `renderCollapsedText` 折叠、不拼工具结果；链接仅 `isSafeLink` 白名单可点，点击先弹与 M1 相同的「打开外部链接」确认 `BottomSheet` 再 `ACTION_VIEW` 交系统浏览器。详见 §0、§0.2、§1.2、§2.1、§3.2、§5、§6、§7（A8b / A14b）、§8.1–§8.7。
+- **仍未拍板（暂按现有推荐保留，协调者拿到用户答复后另行通知，S2 派单前须确认最终口径）**：
+  - **Q4** 阅读上下文与引用展示：暂保留推荐——携带「书名 + 章节名 + 选中原文（≤1200 码点）」随每轮提问注入当轮模型请求，`agent_msg` 只落用户问题文本；浮动框顶部固定引用卡展示原文前 80 字摘要。（用户关注上下文污染与问答质量；协调者正在解释「只注入当轮、不落历史」，后续可能仅把 `MAX_QUOTE_CHARS` 从 1200 调小如 400，注入结构不变；若截断上限调整，只需同步改 `ReaderSelection.MAX_QUOTE_CHARS` 常量与 §2.5 / §6 / §7 中的 1200 字面值。）
+  - **Q7** 并发口径：暂保留推荐——全局 `AgentLoop` 单 run、互不打断并提示稍后再试。（用户质疑「两个工作区为什么打架」；协调者正在解释单 loop 限制，**若用户改判为「阅读问答走独立 loop / 独立 run 并发」**，须先重做 `AgentLoop` 运行时并发、事件按 loop 实例或 runId 隔离分发、`AgentScreen` 与阅读各自的 busy 判定及回调路由设计并更新 §2.6 / §7 A12/A15；未收到协调者明确改判通知前 worker 不得自行改多 loop。）
