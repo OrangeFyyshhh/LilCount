@@ -270,7 +270,7 @@
         <div class="bottombar"><span>28%</span><span>3 / 12 页</span><span>设置</span></div>
       </div>
     </div>
-    <p class="note">· 仅查询 workspace = 'reader' 的会话（wiring.historySessions(30, offset, "reader")），与主页面「历史」（默认 workspace = 'default'）互不干扰。<br>· 空态正式文案仅「还没有阅读问答」（上框内前缀为说明标注，非 UI 文案）。</p>
+    <p class="note">· 仅查询当前这本书工作区（workspace = "book:&lt;bookId&gt;"）的会话（wiring.historySessions(20, offset, bookWorkspace(bookId))）；主页面「历史」按工作区文件夹（默认工作区 / &lt;书名&gt; 工作区）切换浏览，默认停在上次选择的文件夹。<br>· 空态正式文案仅「还没有阅读问答」（上框内前缀为说明标注，非 UI 文案）。</p>
   </div>
 
 </div>
