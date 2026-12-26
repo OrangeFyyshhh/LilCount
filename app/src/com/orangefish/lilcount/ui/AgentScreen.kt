@@ -1,16 +1,13 @@
 package com.orangefish.lilcount.ui
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
-import android.graphics.Typeface
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
-import android.text.Spannable
-import android.text.SpannableStringBuilder
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.style.StyleSpan
-import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -92,6 +89,7 @@ class AgentScreen @JvmOverloads constructor(
     private var ignoredRunId: String? = null
     private var activeConfirm: ConfirmCard? = null
     private var meterSheet: BottomSheet? = null
+    private var linkSheet: BottomSheet? = null
     private var historySheet: BottomSheet? = null
     private var historyHost: LinearLayout? = null
     private var historyItems: List<HistoryItem> = emptyList()
@@ -529,6 +527,10 @@ class AgentScreen @JvmOverloads constructor(
                 }
                 meterSheet?.isOpen == true -> {
                     meterSheet?.dismiss()
+                    true
+                }
+                linkSheet?.isOpen == true -> {
+                    linkSheet?.dismiss(); linkSheet = null
                     true
                 }
                 else -> false
@@ -1136,6 +1138,51 @@ class AgentScreen @JvmOverloads constructor(
         meterSheet = sheet
         sheet.show()
     }
+    /* ---------------- 外链确认弹层（agent-markdown §3.3 / §4） ---------------- */
+    private fun showLinkSheet(url: String) {
+        linkSheet?.dismiss(immediate = true)
+        linkSheet = null
+        val content = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(TextView(c).apply {
+            applyFont(T.font.caption, T.color.ink2)
+            text = Uri.parse(url).host.orEmpty().ifBlank { url }
+        })
+        content.addView(TextView(c).apply {
+            applyFont(T.font.caption, T.color.accent)
+            text = url
+            setTextIsSelectable(true)
+        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = c.dp(T.space.xs)
+        })
+        val btnRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        fun sheetBtn(label: String, action: () -> Unit) = TextView(c).apply {
+            applyFont(T.font.button, T.color.accent)
+            text = label
+            gravity = Gravity.CENTER
+            minimumHeight = c.dp(T.size.touch)
+            setPadding(c.dp(T.space.m), c.dp(T.space.xs), c.dp(T.space.m), c.dp(T.space.xs))
+            setBackground(rounded(c.color(T.color.surface2), c.dp(T.radius.chip).toFloat()))
+            contentDescription = label
+            isClickable = true
+            setOnClickListener { action() }
+        }
+        var created: BottomSheet? = null
+        btnRow.addView(sheetBtn("取消") { created?.dismiss(); linkSheet = null })
+        btnRow.addView(sheetBtn("打开链接") {
+            val ok = runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
+            if (!ok) toast("无法打开链接")
+            created?.dismiss(); linkSheet = null
+        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginStart = c.dp(T.space.s)
+        })
+        content.addView(btnRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = c.dp(T.space.m)
+        })
+        val sheet = BottomSheet(this, "打开外部链接", content) { if (linkSheet === created) linkSheet = null }
+        created = sheet
+        linkSheet = sheet
+        sheet.show()
+    }
     /* ---------------- 历史会话（agent-history §3.2） ---------------- */
     private fun openHistorySheet() {
         if (activeConfirm?.isOpen == true) return
@@ -1311,16 +1358,15 @@ class AgentScreen @JvmOverloads constructor(
         val tl = child.findViewWithTag<ThoughtLineView>(TAG_THOUGHT) ?: return
         tl.setElapsed(max(0L, state.now() - s.startedAt))
     }
-    /** 只把增量追加到当前 live 正文尾部，不每帧全文重排（core §2.4）。 */
+    /** 流式正文按节流与顶层块复用重渲 Markdown（agent-markdown §3.2）。 */
     private fun updateLiveBubble() {
         val msg = state.messages.lastOrNull { it.role == AgentRole.ASSISTANT && it.streaming } ?: return
         ensureRows()
         val idx = rows.indexOfLast { it is AgentRow.Run }
         if (idx < 0) return
         val child = listView.getChildAt(idx - listView.firstVisiblePosition) ?: return
-        val body = child.findViewWithTag<TextView>(TAG_LIVE) ?: return
-        val old = body.length()
-        if (msg.text.length > old) body.append(msg.text.substring(old))
+        val bodyBox = child.findViewWithTag<LinearLayout>(TAG_LIVE) ?: return
+        AgentMarkdown.bindLive(c, bodyBox, msg.text, finalFrame = false, nowMs = android.os.SystemClock.uptimeMillis(), onLinkClick = ::showLinkSheet)
         if (followBottom) scrollToBottom()
     }
     private inner class MsgAdapter : BaseAdapter() {
@@ -1405,22 +1451,26 @@ class AgentScreen @JvmOverloads constructor(
         val expanded = expandedMessages.contains(m.id)
         val collapse = !m.streaming && !expanded &&
             (lineCount > T.size.msgCollapsedMax || m.text.length > T.size.msgMax)
-        val body = TextView(c).apply {
-            applyFont(T.font.body, T.color.ink)
-            setLineSpacing(0f, 1.35f)
-            if (m.streaming) {
-                text = m.text
-                tag = TAG_LIVE
-            } else {
-                setText(MarkdownMini.render(m.text))
-            }
-            setTextIsSelectable(true)
-            if (collapse) {
-                maxLines = T.size.msgCollapsedMax
-                ellipsize = TextUtils.TruncateAt.END
-            }
+        val bodyBox = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+            tag = if (collapse) TAG_COLLAPSED else TAG_LIVE
         }
-        root.addView(body, LinearLayout.LayoutParams(
+        if (collapse) {
+            bodyBox.addView(
+                TextView(c).apply {
+                    applyFont(T.font.body, T.color.ink)
+                    setLineSpacing(0f, 1.35f)
+                    maxLines = T.size.msgCollapsedMax
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextIsSelectable(true)
+                    text = AgentMarkdown.renderCollapsedText(m.text)
+                }
+            )
+        } else {
+            AgentMarkdown.bind(c, bodyBox, m.text, streaming = m.streaming, onLinkClick = ::showLinkSheet)
+        }
+        root.addView(bodyBox, LinearLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
         ))
         if (!m.streaming && (collapse || expanded) &&
@@ -1542,6 +1592,7 @@ class AgentScreen @JvmOverloads constructor(
     }
     companion object {
         private const val TAG_LIVE = "agent_live_body"
+        private const val TAG_COLLAPSED = "agent_body_collapsed"
         private const val TAG_THOUGHT = "agent_thought_line"
         private const val HISTORY_PAGE = 20
         @Volatile private var retained: AgentUiState? = null
@@ -1561,64 +1612,11 @@ class AgentScreen @JvmOverloads constructor(
         activeConfirm = null
         meterSheet?.dismiss(immediate = true)
         meterSheet = null
+        linkSheet?.dismiss()
+        linkSheet = null
         historySheet?.dismiss(immediate = true)
         historySheet = null
         historyHost = null
         historyGen++
-    }
-}
-/** Markdown 子集：粗体 / 列表 / 行内代码 / 表格（core §2.3）。工具结果永不进来（防注入）。 */
-object MarkdownMini {
-    fun render(text: String): CharSequence {
-        val out = SpannableStringBuilder()
-        val lines = text.split('\n')
-        for ((i, raw) in lines.withIndex()) {
-            if (i > 0) out.append('\n')
-            if (raw.trimStart().startsWith("|")) {
-                val start = out.length
-                out.append(raw)
-                out.setSpan(
-                    TypefaceSpan("monospace"), start, out.length,
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-                continue
-            }
-            val line = if (raw.startsWith("- ") || raw.startsWith("* ")) "• " + raw.substring(2) else raw
-            inline(out, line)
-        }
-        return out
-    }
-    private fun inline(out: SpannableStringBuilder, line: String) {
-        var i = 0
-        while (i < line.length) {
-            if (line.startsWith("**", i)) {
-                val end = line.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    val start = out.length
-                    out.append(line, i + 2, end)
-                    out.setSpan(
-                        StyleSpan(Typeface.BOLD), start, out.length,
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    i = end + 2
-                    continue
-                }
-            }
-            if (line[i] == '`') {
-                val end = line.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    val start = out.length
-                    out.append(line, i + 1, end)
-                    out.setSpan(
-                        TypefaceSpan("monospace"), start, out.length,
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    i = end + 1
-                    continue
-                }
-            }
-            out.append(line[i])
-            i++
-        }
     }
 }
