@@ -40,9 +40,7 @@ internal object AgentMarkdown {
             }
             if (streaming) convergeTailInline(doc)
             doc
-        } catch (_: RuntimeException) {
-            Document().apply { appendChild(Paragraph().apply { appendChild(Text(norm)) }) } }
-    }
+        } catch (_: RuntimeException) { Document().apply { appendChild(Paragraph().apply { appendChild(Text(norm)) }) } } }
     fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean, onLinkClick: (String) -> Unit) {
         synchronized(liveStates) { liveStates[container]?.let { it.lastAt = 0L; it.renderedOnce = false; it.lastCostMs = 0L } }
         renderInto(context, container, text, streaming, onLinkClick)
@@ -59,8 +57,7 @@ internal object AgentMarkdown {
         }
         return true
     }
-    fun isSafeLink(url: String): Boolean = url.trim().let { u ->
-        u.isNotEmpty() && Uri.parse(u).scheme?.lowercase(Locale.US) in listOf("http", "https") }
+    fun isSafeLink(url: String): Boolean = url.trim().let { u -> u.isNotEmpty() && Uri.parse(u).scheme?.lowercase(Locale.US) in listOf("http", "https") }
     private fun renderInto(c: Context, container: LinearLayout, text: String, streaming: Boolean, onLink: (String) -> Unit) {
         try {
             val blocks = visibleBlocks(parse(text, streaming))
@@ -99,8 +96,7 @@ internal object AgentMarkdown {
         val t = line.trim(); if (!t.contains('-') || !t.contains('|')) return false
         return t.removePrefix("|").removeSuffix("|").split('|').all { delimCell.matches(it.trim()) } }
     private fun promoteStreamingTable(s: String): String {
-        val lines = s.split('\n')
-        val out = ArrayList<String>()
+        val lines = s.split('\n'); val out = ArrayList<String>()
         for ((i, line) in lines.withIndex()) {
             if (i > 0 && out.last().isNotBlank() && !out.last().trimStart().startsWith('|') &&
                 line.trimStart().startsWith('|') && unescapedPipes(line) >= 2 && i + 1 < lines.size && isDelimRow(lines[i + 1])
@@ -119,12 +115,25 @@ internal object AgentMarkdown {
     private fun isEscaped(s: String, idx: Int): Boolean {
         var bs = 0; var j = idx - 1; while (j >= 0 && s[j] == '\\') { bs++; j-- }; return bs % 2 == 1 }
     private fun escapeIntrawordStar(s: String): String {
-        val sb = StringBuilder(s.length); var i = 0
-        while (i < s.length) {
-            if (s[i] == '*' && i > 0 && i + 1 < s.length && s[i - 1] != '*' && s[i + 1] != '*' && s[i - 1].isLetterOrDigit() && s[i + 1].isLetterOrDigit() && !isEscaped(s, i)) sb.append('\\')
-            sb.append(s[i]); i++
+        val out = ArrayList<String>(s.length / 40 + 8); var fenceCh = ' '; var fenceLen = 0; var tick = 0
+        for (line in s.split('\n')) {
+            val t = line.trimStart(' '); val fc = t.firstOrNull() ?: ' '; val run = t.takeWhile { it == fc }.length
+            val isFenceLine = line.length - t.length <= 3 && run >= 3 && (fc == '`' || fc == '~')
+            if (fenceLen > 0 || isFenceLine || line.startsWith("    ") || line.startsWith("\t")) {
+                if (fenceLen > 0) { if (fc == fenceCh && run >= fenceLen && t.drop(run).isBlank()) fenceLen = 0 }
+                else if (isFenceLine) { fenceCh = fc; fenceLen = run; tick = 0 }
+                out.add(line); continue
+            }
+            val b = StringBuilder(line.length); var j = 0
+            while (j < line.length) {
+                val c = line[j]
+                if (c == '`') { var r = 0; while (j + r < line.length && line[j + r] == '`') r++; tick = if (tick == r) 0 else if (tick == 0) r else tick; b.append(line, j, j + r); j += r; continue }
+                if (tick == 0 && c == '*' && j > 0 && j + 1 < line.length && line[j - 1] in '0'..'9' && line[j + 1] in '0'..'9' && !isEscaped(line, j)) b.append('\\')
+                b.append(c); j++
+            }
+            if (line.isBlank()) tick = 0; out.add(b.toString())
         }
-        return sb.toString() }
+        return out.joinToString("\n") }
     private fun prevVisibleChar(n: Node): Char? {
         var cur: Node? = n
         while (cur != null) {
@@ -133,8 +142,7 @@ internal object AgentMarkdown {
                 if (p is SoftLineBreak || p is HardLineBreak) return '\n'
                 val t = plainText(p); if (t.isNotEmpty()) return t.last(); p = p.previous }
             val par = cur.parent; if (par == null || par is Block) return null; cur = par }
-        return null
-    }
+        return null }
     private fun convergeTailInline(root: Node) {
         var last: Text? = null
         fun walk(n: Node) {
@@ -148,8 +156,7 @@ internal object AgentMarkdown {
             if (n is Text && n.literal.isNotEmpty() && !insideLinkOrCode(n)) texts.add(n)
             var ch = n.firstChild; while (ch != null) { collect(ch); ch = ch.next } }
         block?.let { collect(it) } ?: return
-        fun bestIn(s: String, prevStart: Char?): Triple<Int, Int, String>? {
-            var best: Triple<Int, Int, String>? = null
+        fun bestIn(s: String, prevStart: Char?): Triple<Int, Int, String>? { var best: Triple<Int, Int, String>? = null
             for (tok in listOf("**", "__", "~~")) {
                 var i = s.lastIndexOf(tok)
                 while (i >= 0) {
@@ -163,8 +170,7 @@ internal object AgentMarkdown {
                     if (s[i] == '`' && !isEscaped(s, i) && (i == 0 || s[i - 1] != '`')) {
                         var j = i; while (j < s.length && s[j] == '`') j++
                         if (j < s.length && !s[j].isWhitespace()) best = Triple(i, j - i, "code") }
-                    i--
-                }
+                    i-- }
             }
             if (best == null) {
                 var i = s.length - 1
@@ -176,19 +182,14 @@ internal object AgentMarkdown {
                     i--
                 }
             }
-            return best
-        }
+            return best }
         for (k in texts.size - 1 downTo 0) {
             val s = texts[k].literal; val b = bestIn(s, prevVisibleChar(texts[k])) ?: continue
             val (pos, dlen, kind) = b; val rest = s.substring(pos + dlen); val tn = texts[k]
             val repl: Node = when (kind) { "**", "__" -> StrongEmphasis(); "~~" -> Strikethrough(); "code" -> Code(rest); else -> Emphasis() }
             if (repl !is Code) repl.appendChild(Text(rest)); tn.literal = s.substring(0, pos)
             var nx = tn.next
-            while (nx != null) {
-                val after = nx.next
-                if (repl is Code) { repl.literal += plainText(nx); nx.unlink() } else repl.appendChild(nx)
-                nx = after
-            }
+            while (nx != null) { val after = nx.next; if (repl is Code) { repl.literal += plainText(nx); nx.unlink() } else repl.appendChild(nx); nx = after }
             if (tn.literal.isEmpty()) { tn.insertBefore(repl); tn.unlink() } else tn.insertAfter(repl)
             break
         }
@@ -207,16 +208,14 @@ internal object AgentMarkdown {
 
     /* ---------------- 块级视图构建与指纹复用 ---------------- */
     private fun visibleBlocks(n: Node): List<Node> = buildList {
-        var ch = n.firstChild; while (ch != null) { if (!(ch is Paragraph && plainText(ch).isBlank())) add(ch); ch = ch.next }
-    }
+        var ch = n.firstChild; while (ch != null) { if (!(ch is Paragraph && plainText(ch).isBlank())) add(ch); ch = ch.next } }
     private fun blockTopMargin(c: Context, node: Node, index: Int): Int = if (index == 0) 0 else c.dp(if (node is Heading) T.space.m else T.space.s)
     private fun blockLayoutParams(c: Context, node: Node, index: Int): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, if (node is ThematicBreak) c.hairline() else LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply { topMargin = blockTopMargin(c, node, index) }
     private fun blockKey(n: Node, streaming: Boolean): String {
         val extra = when (n) { is Heading -> "h${n.level}"; is OrderedList -> "ol${n.startNumber}"; is FencedCodeBlock -> "f:${n.info.orEmpty()}"; else -> "" }
-        return n.javaClass.simpleName + ":" + extra + ":" + plainText(n) + ":s=$streaming"
-    }
+        return n.javaClass.simpleName + ":" + extra + ":" + plainText(n) + ":s=$streaming" }
     private fun buildBlock(c: Context, n: Node, bodyColor: Int, onLink: (String) -> Unit): View = when (n) {
         is Paragraph -> textBlock(c, n, T.font.body, bodyColor, false, onLink)
         is Heading -> {
@@ -247,9 +246,7 @@ internal object AgentMarkdown {
         }
     private fun styledText(c: Context, n: Node, st: InlineStyle, onLink: (String) -> Unit) = SpannableStringBuilder().apply { appendInline(c, this, n, st, onLink) }
     private fun TextView.applyLinks(sb: SpannableStringBuilder) {
-        text = sb
-        if (sb.getSpans(0, sb.length, ClickableSpan::class.java).isNotEmpty()) movementMethod = LinkMovementMethod.getInstance()
-    }
+        text = sb; if (sb.getSpans(0, sb.length, ClickableSpan::class.java).isNotEmpty()) movementMethod = LinkMovementMethod.getInstance() }
     private fun listBlock(c: Context, n: Node, start: Int, ordered: Boolean, bodyColor: Int, onLink: (String) -> Unit): LinearLayout =
         LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; var idx = 0
@@ -378,8 +375,7 @@ internal object AgentMarkdown {
         }
     }
     private fun appendLeaf(c: Context, sb: SpannableStringBuilder, s: String, st: InlineStyle, code: Boolean) {
-        if (s.isEmpty()) return
-        val s0 = sb.length
+        if (s.isEmpty()) return; val s0 = sb.length
         sb.append(s)
         val flags = Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
         if (code) {
@@ -398,8 +394,7 @@ internal object AgentMarkdown {
         is HtmlBlock -> n.literal
         is HtmlInline -> n.literal
         is SoftLineBreak, is HardLineBreak -> "\n"
-        else -> buildString { var ch = n.firstChild; while (ch != null) { append(plainText(ch)); ch = ch.next } }
-    }
+        else -> buildString { var ch = n.firstChild; while (ch != null) { append(plainText(ch)); ch = ch.next } } }
     fun renderCollapsedText(text: String): CharSequence = try {
         visibleBlocks(parse(text, streaming = false)).map { collapsedBlock(it) }.filter { it.isNotEmpty() }.joinToString("\n")
     } catch (_: RuntimeException) { text.replace("\r\n", "\n") }
