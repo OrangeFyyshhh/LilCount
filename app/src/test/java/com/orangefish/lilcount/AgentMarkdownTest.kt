@@ -60,14 +60,13 @@ val sum = a + b // 代码原样
         fun walk(x: View) { add(x); if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i)) }; walk(v) }
     private fun visibleText(v: View): String = all(v).filterIsInstance<TextView>().joinToString("") { it.text.toString() }
     private fun tvs(v: View) = all(v).filterIsInstance<TextView>()
+    private val lnk: (String) -> Unit = {}
     private fun mustTv(v: View, s: String, exact: Boolean = true): TextView = tvs(v).firstOrNull { if (exact) it.text.toString() == s else it.text.contains(s) }
         ?: throw AssertionError("未找到文本[$s]，全部 TextView=" + tvs(v).map { it.text.toString() })
     private fun <T> spanAt(tv: TextView, textPart: String, cls: Class<T>): List<T> {
-        val sp = tv.text as? Spanned ?: return emptyList()
-        val s = tv.text.toString().indexOf(textPart)
+        val sp = tv.text as? Spanned ?: return emptyList(); val s = tv.text.toString().indexOf(textPart)
         if (s < 0) return emptyList()
-        return sp.getSpans(s, s + textPart.length, cls).toList()
-    }
+        return sp.getSpans(s, s + textPart.length, cls).toList() }
     private fun screenWith(text: String, streaming: Boolean, mutate: (AgentUiState) -> Unit = {}): Pair<AgentScreen, View> {
         ctx.getSharedPreferences("agent", Context.MODE_PRIVATE).edit().clear().commit()
         BackDispatcher.reset()
@@ -77,10 +76,8 @@ val sum = a + b // 代码原样
         st.flushPendingToLive()
         if (!streaming) st.onDone("""{"runId":"r1","ok":true,"stop":"done","usage":{"in":1,"out":1,"ctx":1},"tools":[],"pending":0}""")
         mutate(st)
-        val rf = AgentScreen::class.java.getDeclaredField("retained").apply { isAccessible = true }
-        rf.set(null, st)
-        val screen = AgentScreen(ctx, AgentWiring(ctx, null, noopSink))
-        shadowOf(Looper.getMainLooper()).idle()
+        AgentScreen::class.java.getDeclaredField("retained").apply { isAccessible = true }.set(null, st)
+        val screen = AgentScreen(ctx, AgentWiring(ctx, null, noopSink)); shadowOf(Looper.getMainLooper()).idle()
         val list = all(screen).filterIsInstance<ListView>().first()
         return screen to list.adapter.getView(0, null, list)
     }
@@ -92,8 +89,7 @@ val sum = a + b // 代码原样
         val texts = tvs(body).map { it.text.toString() }
         assertFalse("标题不应保留原始 # 符号，实际文本: $texts", texts.any { it.contains("# 标题") })
         val titleTv = tvs(body).firstOrNull { it.text.contains("标题") }
-        assertTrue("应存在标题 TextView", titleTv != null)
-        assertEquals(T.font.num.sizeSp, titleTv!!.textSize / titleTv.resources.displayMetrics.scaledDensity, 0.5f)
+        assertNotNull(titleTv); assertEquals(T.font.num.sizeSp, titleTv!!.textSize / titleTv.resources.displayMetrics.scaledDensity, 0.5f)
     }
     @Test fun redTableRenderedAsTableLayoutWithoutPipeLines() {
         val (_, row) = screenWith("| A | B |\n| - | - |\n| 1 | 2 |", false)
@@ -104,8 +100,7 @@ val sum = a + b // 代码原样
     @Test fun redStreamingBoldRenderedWithoutAsterisks() {
         val (_, row) = screenWith("**加粗**", true)
         val body = row.findViewWithTag<View>("agent_live_body")
-        assertTrue("流式正文区域存在", body is LinearLayout)
-        assertFalse("流式正文不应含 ** 定界符，实际: ${visibleText(body!!)}", visibleText(body).contains("**"))
+        assertTrue("流式正文区域存在", body is LinearLayout); assertFalse("流式正文不应含 ** 定界符，实际: ${visibleText(body!!)}", visibleText(body).contains("**"))
         assertTrue(tvs(body).any { spanAt(it, "加粗", StyleSpan::class.java).isNotEmpty() })
     }
 
@@ -145,8 +140,7 @@ val sum = a + b // 代码原样
             }
             p = p.parent
         }
-        assertTrue(inItemContent)
-        val tl = all(box).filterIsInstance<TableLayout>().first()
+        assertTrue(inItemContent); val tl = all(box).filterIsInstance<TableLayout>().first()
         val rows = (0 until tl.childCount).map { tl.getChildAt(it) as android.widget.TableRow }
         assertEquals(3, rows.size); rows.forEach { r -> assertEquals(2, r.childCount) }
         val headerCells = (0 until 2).map { rows[0].getChildAt(it) as TextView }
@@ -160,17 +154,15 @@ val sum = a + b // 代码原样
         val codeTv = mustTv(box, "val sum = a + b // 代码原样")
         assertEquals("kotlin", ((codeTv.parent as View).parent as ViewGroup).let { (it as LinearLayout).getChildAt(0) as TextView }.text.toString())
         val codeBox = (codeTv.parent as View).parent as LinearLayout
-        assertTrue(codeBox.background is GradientDrawable)
-        assertEquals(ctx.color(T.color.surface2), (codeBox.background as GradientDrawable).color?.defaultColor)
+        assertTrue(codeBox.background is GradientDrawable); assertEquals(ctx.color(T.color.surface2), (codeBox.background as GradientDrawable).color?.defaultColor)
         assertLinkSpans(box); assertNoCopy(box)
     }
     private fun descendants(v: View): List<View> = all(v)
     private fun assertLinkSpans(box: View) {
         val linkTv = mustTv(box, "官网", false); assertEquals(1, spanAt(linkTv, "官网", ClickableSpan::class.java).size)
-        assertTrue("文本不含 https://", !linkTv.text.contains("https://"))
+        assertFalse(linkTv.text.contains("https://"))
         val badTv = mustTv(box, "脚本", false)
-        assertTrue(spanAt(badTv, "脚本", ClickableSpan::class.java).isEmpty())
-        assertTrue(spanAt(badTv, "脚本", UnderlineSpan::class.java).isNotEmpty())
+        assertTrue(spanAt(badTv, "脚本", ClickableSpan::class.java).isEmpty()); assertTrue(spanAt(badTv, "脚本", UnderlineSpan::class.java).isNotEmpty())
     }
     private fun assertNoCopy(box: View) {
         tvs(box).forEach { assertNotEquals("复制", it.text.toString()); assertFalse(it.contentDescription?.contains("复制") == true) }
@@ -228,7 +220,7 @@ val sum = a + b // 代码原样
         AgentMarkdown.bind(ctx, box, "前文 *", true, l); assertEquals("前文 *", visibleText(box))
     }
     @Test fun streamingCrossBlockLiteralAndIntrawordStarKept() {
-        val box = LinearLayout(ctx); val l: (String) -> Unit = {}
+        val box = LinearLayout(ctx); val l = lnk
         val expected = mapOf("5*3*4" to "5*3*4", "a_b_c" to "a_b_c", "前文 **加\n\n继续输入" to "前文 **加继续输入", "**加\n\n1. 第一条" to "**加1.第一条")
         for ((src, exp) in expected) {
             AgentMarkdown.bind(ctx, box, src, true, l); val streamTvs = tvs(box).map { it.text.toString() }
@@ -242,9 +234,20 @@ val sum = a + b // 代码原样
         assertTrue(AgentMarkdown.bindLive(ctx, box, "5*3*4", true, 10_010L, l)); assertEquals("5*3*4", visibleText(box))
         AgentMarkdown.bind(ctx, box, "前文 **加\n\n继续输入", true, l); assertEquals(listOf("前文 **加", "继续输入"), tvs(box).map { it.text.toString() })
         AgentMarkdown.bind(ctx, box, "`code`*x", true, l); assertEquals("`code` 后紧邻非行首 * 不得当行首吞掉", "code*x", visibleText(box))
+        for (st in listOf(true, false)) {
+            AgentMarkdown.bind(ctx, box, "这是*重点*内容", st, l)
+            assertEquals("中文两侧斜体不应露出 *", "这是重点内容", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "重点", StyleSpan::class.java).any { it.style and Typeface.ITALIC != 0 })
+            AgentMarkdown.bind(ctx, box, "word*em*word", st, l)
+            assertEquals("wordemword", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "em", StyleSpan::class.java).any { it.style and Typeface.ITALIC != 0 })
+            AgentMarkdown.bind(ctx, box, "```kotlin\na*b*c\n```", st, l); assertFalse("代码块不得含反斜杠: ${visibleText(box)}", visibleText(box).contains('\\')); mustTv(box, "a*b*c")
+            AgentMarkdown.bind(ctx, box, "~~~\na*b*c\n~~~", st, l); mustTv(box, "a*b*c")
+            AgentMarkdown.bind(ctx, box, "    a*b*c", st, l); mustTv(box, "a*b*c")
+            AgentMarkdown.bind(ctx, box, "`a*b*c`", st, l); assertEquals("行内代码逐字保留", "a*b*c", visibleText(box)); assertFalse(visibleText(box).contains('\\'))
+            AgentMarkdown.bind(ctx, box, "5*3*4", st, l); assertEquals("5*3*4", visibleText(box))
+        }
     }
     @Test fun inlineCodeColorAndStyleCoexist() {
-        val box = LinearLayout(ctx); val l: (String) -> Unit = {}
+        val box = LinearLayout(ctx); val l = lnk
         AgentMarkdown.bind(ctx, box, "**bold `code` bold**", false, l)
         val tv = mustTv(box, "code", false)
         assertTrue(spanAt(tv, "code", TypefaceSpan::class.java).isNotEmpty()); assertTrue(spanAt(tv, "code", BackgroundColorSpan::class.java).isNotEmpty())
@@ -258,10 +261,9 @@ val sum = a + b // 代码原样
         assertTrue("引用块内行内代码必须有字色 span", fgs.isNotEmpty()); assertTrue(fgs.all { it.foregroundColor == ctx.color(T.color.ink) })
     }
     @Test fun dividerMarginsTablePartialAndPositionFreeReuse() {
-        val box = LinearLayout(ctx); val l: (String) -> Unit = {}; val d0 = ctx.dp(T.space.s)
+        val box = LinearLayout(ctx); val l = lnk; val d0 = ctx.dp(T.space.s)
         fun lp(i: Int) = box.getChildAt(i).layoutParams as LinearLayout.LayoutParams
-        AgentMarkdown.bind(ctx, box, "段落一\n\n---\n\n段落二", false, l)
-        assertEquals("分割线上方实际间距应为 8dp", d0, lp(0).bottomMargin + lp(1).topMargin)
+        AgentMarkdown.bind(ctx, box, "段落一\n\n---\n\n段落二", false, l); assertEquals("分割线上方实际间距应为 8dp", d0, lp(0).bottomMargin + lp(1).topMargin)
         assertEquals("分割线下方实际间距应为 8dp 而非叠加的 16dp", d0, lp(1).bottomMargin + lp(2).topMargin)
         AgentMarkdown.bind(ctx, box, "---\n\n段落", false, l); assertEquals(0, lp(0).topMargin)
         AgentMarkdown.bind(ctx, box, "---", false, l); val div = box.getChildAt(0)
@@ -277,11 +279,10 @@ val sum = a + b // 代码原样
         val tl = all(box).filterIsInstance<TableLayout>().first(); val dataRow = tl.getChildAt(1) as android.widget.TableRow
         assertEquals("少列末行应由 CommonMark 补齐空单元格", 2, dataRow.childCount)
         assertEquals("1", (dataRow.getChildAt(0) as TextView).text.toString()); assertEquals("", (dataRow.getChildAt(1) as TextView).text.toString())
-        AgentMarkdown.bind(ctx, box, "| A | B |", false, l)
-        assertEquals("无分隔行普通竖线文本终帧应保留字面量", "| A | B |", visibleText(box)); assertFalse(all(box).any { it is TableLayout })
+        AgentMarkdown.bind(ctx, box, "| A | B |", false, l); assertEquals("无分隔行普通竖线文本终帧应保留字面量", "| A | B |", visibleText(box)); assertFalse(all(box).any { it is TableLayout })
     }
     @Test fun bindLiveThrottleAdaptiveAndBlockReuse() {
-        val box = LinearLayout(ctx); val l: (String) -> Unit = {}
+        val box = LinearLayout(ctx); val l = lnk
         assertTrue(AgentMarkdown.bindLive(ctx, box, "第一段", false, 1000L, l)); assertFalse(AgentMarkdown.bindLive(ctx, box, "第一段更新", false, 1030L, l))
         assertEquals("第一段", visibleText(box)); assertTrue(AgentMarkdown.bindLive(ctx, box, "第一段更新", false, 1100L, l))
         assertEquals("第一段更新", visibleText(box)); assertTrue(AgentMarkdown.bindLive(ctx, box, "终帧", true, 1010L, l))
@@ -301,8 +302,7 @@ val sum = a + b // 代码原样
     /* A4：折叠、状态行、ThoughtLine 与防注入 */
     @Test fun collapseExpandAndStatusRowsAndToolIsolation() {
         val longText = (1..13).joinToString("\n") { "第 $it 行 **粗 $it**" }
-        val (screen, row0) = screenWith(longText, false)
-        var row = row0; var body = row.findViewWithTag<LinearLayout>("agent_body_collapsed"); assertNotNull(body)
+        val (screen, row0) = screenWith(longText, false); var row = row0; var body = row.findViewWithTag<LinearLayout>("agent_body_collapsed"); assertNotNull(body)
         assertEquals(1, body!!.childCount); val preview = body.getChildAt(0) as TextView
         assertEquals(T.size.msgCollapsedMax, preview.maxLines); assertEquals(android.text.TextUtils.TruncateAt.END, preview.ellipsize); assertFalse(preview.text.contains("**"))
         var btn = tvs(row).first { it.text.startsWith("展开全文（约 ") }; assertEquals("展开全文（约 ${longText.length} 字）", btn.text.toString())
