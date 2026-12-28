@@ -280,8 +280,10 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
 
     /* ---------------- 会话 / 缓存 / 排队 / 书目（ascii-core D3 + agent-history D2/D3/D7） ---------------- */
     private class Cur(val state: SessionState, val draft: Boolean)
+    private class Slot(var cur: Cur?, var workspace: String)
     private val lock = Any()
-    @Volatile private var cur: Cur? = null
+    private val slots = HashMap<String, Slot>()
+    private fun normSlot(slot: String): String = if (slot == SLOT_READER) SLOT_READER else SLOT_MAIN
     private fun newSessionId(): String = "s" + UUID.randomUUID().toString().replace("-", "")
     private fun fresh(profileId: String) = SessionState(newSessionId(), profileId, null, null)
     private fun normSession(s: SessionState): SessionState {
@@ -295,46 +297,61 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
     private fun putOverrides(s: SessionState) {
         put(JSONObject().put(modelKey(s.sessionId), s.modelOverride ?: "").put(effortKey(s.sessionId), s.effortOverride ?: ""))
     }
-    fun session(): SessionState = synchronized(lock) {
-        val active = activeProfile()
-        val c = cur
+    fun session(slot: String = SLOT_MAIN): SessionState = synchronized(lock) {
+        val key = normSlot(slot); val active = activeProfile()
+        val sl = slots[key]; val c = sl?.cur
         if (c != null && c.state.profileId == active.id) {
             val n = normSession(c.state)
-            if (n != c.state) cur = Cur(n, c.draft)
+            if (n != c.state) sl?.cur = Cur(n, c.draft)
             return n
         }
         val f = fresh(active.id)
-        cur = Cur(f, true)
+        if (sl == null) slots[key] = Slot(Cur(f, true), WS_DEFAULT) else sl.cur = Cur(f, true)
         f
     }
-    fun currentSessionId(): String = session().sessionId
-    fun isDraft(): Boolean = cur?.draft == true
-    fun newSession(): SessionState = synchronized(lock) {
+    fun currentSessionId(slot: String = SLOT_MAIN): String = session(slot).sessionId
+    fun isDraft(slot: String = SLOT_MAIN): Boolean = synchronized(lock) { slots[normSlot(slot)]?.cur?.draft != false }
+    fun workspaceOf(slot: String = SLOT_MAIN): String = synchronized(lock) { slots[normSlot(slot)]?.workspace ?: WS_DEFAULT }
+    fun setWorkspace(workspace: String, slot: String = SLOT_READER): SessionState {
+        val ws = normWorkspace(workspace); val key = normSlot(slot)
+        return synchronized(lock) {
+            if (slots[key]?.workspace == ws) return@synchronized session(key)
+            slots[key] = Slot(null, ws)
+            session(key)
+        }
+    }
+    fun newSession(slot: String = SLOT_MAIN): SessionState = synchronized(lock) {
+        val key = normSlot(slot)
         val f = fresh(activeProfile().id)
-        cur = Cur(f, true)
+        slots[key] = Slot(Cur(f, true), slots[key]?.workspace ?: WS_DEFAULT)
         f
     }
-    fun commitDraft(): SessionState = synchronized(lock) {
-        val c = cur
-        val active = activeProfile()
+    fun commitDraft(slot: String = SLOT_MAIN): SessionState = synchronized(lock) {
+        val key = normSlot(slot); val sl = slots[key]; val c = sl?.cur
+        val ws = sl?.workspace ?: WS_DEFAULT; val active = activeProfile()
         val draft = c == null || c.state.profileId != active.id || c.draft
         val s = if (c != null && c.state.profileId == active.id) normSession(c.state) else fresh(active.id)
         if (draft) {
-            store.putSession(s)
+            if (ws == WS_DEFAULT) store.putSession(s)
             putOverrides(s)
-            cur = Cur(s, false)
-        } else if (c != null && s != c.state) cur = Cur(s, false)
+            if (sl == null) slots[key] = Slot(Cur(s, false), ws) else sl.cur = Cur(s, false)
+        } else if (c != null && s != c.state) sl?.cur = Cur(s, false)
         s
     }
-    fun openSession(sessionId: String): SessionState = synchronized(lock) {
+    fun openSession(sessionId: String, slot: String = SLOT_MAIN): SessionState = synchronized(lock) {
+        val key = normSlot(slot)
+        val foundWs = store.workspaceOfSession(sessionId)
+        val ws = foundWs ?: (slots[key]?.workspace ?: WS_DEFAULT)
         val m = textOrNull(modelKey(sessionId))
         val e = textOrNull(effortKey(sessionId))?.let { EffortLevel.parse(it)?.key }
         val s = normSession(SessionState(sessionId, activeProfile().id, m, e))
-        store.putSession(s)
-        cur = Cur(s, false)
+        if (ws == WS_DEFAULT) store.putSession(s)
+        slots[key] = Slot(Cur(s, false), ws)
         s
     }
-    fun resetSession() { synchronized(lock) { cur = null } }
+    fun resetSession(slot: String? = null) {
+        synchronized(lock) { if (slot == null) slots.clear() else slots.remove(normSlot(slot)) }
+    }
     fun sessionModel(sessionId: String = currentSessionId()): String? =
         if (sessionId == currentSessionId()) session().modelOverride else textOrNull(modelKey(sessionId))?.trim()?.takeIf { it.isNotEmpty() }
     fun sessionEffort(sessionId: String = currentSessionId()): String? =
@@ -344,12 +361,12 @@ class AgentPrefs(private val ctx: Context, private val ds: DataStore?) {
     fun defaultModel(): String = activeProfile().model
     fun defaultEffort(): String = EffortLevel.keyOr(activeProfile().defaultEffort)
     private fun saveCurrent(next: SessionState): SessionState = synchronized(lock) {
-        val draft = cur?.draft ?: true
+        val sl = slots[SLOT_MAIN]; val draft = sl?.cur?.draft ?: true
         if (!draft) {
-            store.putSession(next)
+            if (sl?.workspace == WS_DEFAULT) store.putSession(next)
             putOverrides(next)
         }
-        cur = Cur(next, draft)
+        if (sl == null) slots[SLOT_MAIN] = Slot(Cur(next, draft), WS_DEFAULT) else sl.cur = Cur(next, draft)
         next
     }
     fun setSessionModel(model: String?): SessionState = synchronized(lock) {

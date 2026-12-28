@@ -73,6 +73,16 @@ internal class AgentServicesImpl(
 
     override fun historySessions(limit: Int, offset: Int): String = session.sessions(limit, offset)
 
+    override fun sessionStart(runId: String, at: Long, sessionId: String?, workspace: String) =
+        session.start(runId, at, sessionId ?: "legacy", normWorkspace(workspace))
+
+    override fun historySessions(limit: Int, offset: Int, workspace: String): String =
+        session.sessions(limit, offset, normWorkspace(workspace))
+
+    override fun workspaces(): List<String> = session.workspaces()
+
+    override fun workspaceOfSession(sessionId: String): String? = session.workspaceOfSession(sessionId)
+
     /* ---------------- 工具（§6） ---------------- */
 
     /** spec §6 `sql`：复用 S1 的 [SqlTool.run]（白名单已含 S2 的 memory / proposal / book_*）。 */

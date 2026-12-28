@@ -13,6 +13,10 @@ interface AgentServices {
     fun recentMessages(limit: Int): String
     fun recentMessages(limit: Int, sessionId: String?): String = recentMessages(limit)
     fun historySessions(limit: Int, offset: Int): String = "{\"sessions\":[],\"total\":0}"
+    fun sessionStart(runId: String, at: Long, sessionId: String?, workspace: String) = sessionStart(runId, at, sessionId)
+    fun historySessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): String = historySessions(limit, offset)
+    fun workspaces(): List<String> = emptyList()
+    fun workspaceOfSession(sessionId: String): String? = null
 
     // 工具（spec §6）
     fun sql(query: String): String

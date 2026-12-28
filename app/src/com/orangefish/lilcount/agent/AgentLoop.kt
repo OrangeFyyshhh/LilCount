@@ -31,7 +31,8 @@ internal class AgentLoop(
     private val prefs: AgentPrefs,
     private val svc: AgentServices,
     private val http: AgentHttp,
-    private val sink: AgentSink
+    private val sink: AgentSink,
+    private val slot: String = SLOT_MAIN
 ) {
 
     private val ctxb = ContextBuilder(svc)
@@ -48,7 +49,9 @@ internal class AgentLoop(
         val model: String,
         val effort: String,
         val baseUrl: String,
-        val sessionId: String
+        val sessionId: String,
+        val workspace: String = WS_DEFAULT,
+        val contextBlock: String = ""
     ) {
         val cancelled = AtomicBoolean(false)
         val pendingText = StringBuilder()
@@ -63,7 +66,9 @@ internal class AgentLoop(
      * 桥 `agentSend(text)`：立即返回 `{"runId":…}`；已有 run 时返回 `ERROR E_BUSY`。
      * 用户输入超过 8000 字截断并提示（§15）。
      */
-    fun send(text: String): String {
+    fun send(text: String): String = send(text, "")
+
+    fun send(text: String, contextBlock: String): String {
         if (current != null) return agentError("E_BUSY", "上一轮还没结束")
         if (!prefs.configured()) {
             return agentError("E_SYNTAX", "还没配好模型", "先去设置里填 key 和模型名")
@@ -75,11 +80,12 @@ internal class AgentLoop(
             truncatedInput = true
         }
         if (body.isEmpty()) return agentError("E_SYNTAX", "空输入")
-        val sess = prefs.commitDraft()
+        val sess = prefs.commitDraft(slot)
+        val prefix = if (slot == SLOT_READER) "rr" else "r"
         val run = Run(
-            "r" + System.currentTimeMillis() + "-" + (++seq), body,
+            prefix + System.currentTimeMillis() + "-" + (++seq), body,
             prefs.effectiveModel(sess.sessionId), prefs.effectiveEffort(sess.sessionId),
-            prefs.baseUrl(prefs.provider()), sess.sessionId
+            prefs.baseUrl(prefs.provider()), sess.sessionId, prefs.workspaceOf(slot), contextBlock
         )
         current = run
         val t = Thread({ execute(run, truncatedInput) }, "lilcount-agent-run")
@@ -101,7 +107,7 @@ internal class AgentLoop(
 
     private fun execute(run: Run, truncatedInput: Boolean) {
         val startedAt = System.currentTimeMillis()
-        svc.sessionStart(run.id, startedAt, run.sessionId)
+        svc.sessionStart(run.id, startedAt, run.sessionId, run.workspace)
         var inTok = 0
         var outTok = 0
         var ctxTok = 0
@@ -113,11 +119,13 @@ internal class AgentLoop(
 
         try {
             svc.appendMessage(run.id, "user", run.input, null, startedAt)
-            val parsedCmd = UserCmd.parse(run.input)
+            val isReader = slot == SLOT_READER
+            val parsedCmd = if (isReader) null else UserCmd.parse(run.input)
             val baseRaw = parsedCmd?.args ?: run.input
-            val requestText = parsedCmd?.let { UserCmd.expand(it) } ?: run.input
+            val requestText = if (isReader) (if (run.contextBlock.isBlank()) run.input else run.contextBlock)
+                else parsedCmd?.let { UserCmd.expand(it) } ?: run.input
             var citationBlock = ""
-            if (baseRaw.contains('@')) {
+            if (!isReader && baseRaw.contains('@')) {
                 val books = prefs.bookRefs()
                 val refs = BookCatalog.mentions(baseRaw, books)
                 if (refs.isNotEmpty()) {

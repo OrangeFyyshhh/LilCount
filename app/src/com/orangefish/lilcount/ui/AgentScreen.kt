@@ -34,6 +34,9 @@ import com.orangefish.lilcount.agent.Cancel
 import com.orangefish.lilcount.agent.EffortLevel
 import com.orangefish.lilcount.agent.QueuedMessage
 import com.orangefish.lilcount.agent.QueueAction
+import com.orangefish.lilcount.agent.SLOT_MAIN
+import com.orangefish.lilcount.agent.WS_DEFAULT
+import com.orangefish.lilcount.agent.normWorkspace
 import com.orangefish.lilcount.agent.QueueEngine
 import com.orangefish.lilcount.agent.UserCmd
 import org.json.JSONObject
@@ -96,6 +99,8 @@ class AgentScreen @JvmOverloads constructor(
     private var historyTotal = 0
     private var historyOffset = 0
     private var historyLoading = false
+    private var historyWorkspace: String = WS_DEFAULT
+    private var historyWorkspaces: List<String> = listOf(WS_DEFAULT)
     private var regOverlay: BackDispatcher.Registration? = null
     private var regStream: BackDispatcher.Registration? = null
     private var regTab: BackDispatcher.Registration? = null
@@ -1187,6 +1192,7 @@ class AgentScreen @JvmOverloads constructor(
     private fun openHistorySheet() {
         if (activeConfirm?.isOpen == true) return
         historyItems = emptyList()
+        historyWorkspace = normWorkspace(prefs.text("agent.history.workspace", WS_DEFAULT))
         historyTotal = 0
         historyOffset = 0
         historyLoading = false
@@ -1222,10 +1228,19 @@ class AgentScreen @JvmOverloads constructor(
         val offset = if (reset) 0 else historyOffset
         renderHistoryList()
         Thread {
-            val raw = runCatching { wiring.historySessions(HISTORY_PAGE, offset) }.getOrNull()
+            val raw = runCatching { wiring.historySessions(HISTORY_PAGE, offset, normWorkspace(historyWorkspace)) }.getOrNull()
+            val wsJson = runCatching { wiring.historyWorkspaces() }.getOrNull()
             main.post {
                 if (gen != historyGen || historySheet?.isOpen != true) return@post
                 historyLoading = false
+                val arr = runCatching { JSONObject(wsJson ?: "{}").optJSONArray("workspaces") }.getOrNull()
+                val wsl = if (arr == null) listOf(WS_DEFAULT) else (0 until arr.length()).map { normWorkspace(arr.optString(it)) }.distinct()
+                historyWorkspaces = if (wsl.contains(WS_DEFAULT)) wsl else listOf(WS_DEFAULT) + wsl
+                if (historyWorkspace != WS_DEFAULT && historyWorkspace !in historyWorkspaces) {
+                    historyWorkspace = WS_DEFAULT; historyItems = emptyList(); historyTotal = 0; historyOffset = 0
+                    loadHistorySessions(reset = true)
+                    return@post
+                }
                 val o = try { if (raw.isNullOrBlank()) null else JSONObject(raw) } catch (_: Exception) { null }
                 val parsed = if (raw != null) parseHistorySessions(raw) else emptyList()
                 val rawTotal = o?.optInt("total", parsed.size) ?: parsed.size
@@ -1245,6 +1260,30 @@ class AgentScreen @JvmOverloads constructor(
     private fun renderHistoryList() {
         val host = historyHost ?: return
         host.removeAllViews()
+        val base = listOf(WS_DEFAULT) + historyWorkspaces.filter { it != WS_DEFAULT }
+        val wsList = if (historyWorkspace in base) base else base + historyWorkspace
+        val bar = android.widget.HorizontalScrollView(c).apply { tag = "agent-history-folder-bar"; isHorizontalScrollBarEnabled = false }
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        for (ws in wsList) {
+            val on = ws == historyWorkspace
+            val tv = TextView(c).apply {
+                tag = "agent-history-folder-item"; text = historyWsTitle(ws); contentDescription = text
+                applyFont(T.font.caption, null); setTextColor(c.color(if (on) T.color.accent else T.color.ink2))
+                minimumHeight = c.dp(T.size.touch)
+                gravity = Gravity.CENTER
+                setPadding(c.dp(T.space.m), c.dp(T.space.xs), c.dp(T.space.m), c.dp(T.space.xs))
+                background = if (on) rounded(c.color(T.color.surface2), c.dp(T.radius.pill).toFloat(), strokePx = c.hairline(), strokeColor = c.color(T.color.line)) else null
+                isClickable = true
+                setOnClickListener {
+                    historyWorkspace = ws; prefs.put(JSONObject().put("agent.history.workspace", ws))
+                    historyItems = emptyList(); historyTotal = 0; historyOffset = 0
+                    loadHistorySessions(reset = true)
+                }
+            }
+            row.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = c.dp(T.space.s) })
+        }
+        bar.addView(row, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        host.addView(bar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = c.dp(T.space.s) })
         val now = System.currentTimeMillis()
         for (item in historyItems) {
             val row = LinearLayout(c).apply {
@@ -1295,6 +1334,10 @@ class AgentScreen @JvmOverloads constructor(
             }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
     }
+    private fun historyWsTitle(ws: String): String = if (ws == WS_DEFAULT) "默认工作区" else {
+        val id = ws.removePrefix("book:")
+        prefs.bookRefs().firstOrNull { it.id == id }?.title?.let { "$it 工作区" } ?: "已删书籍 工作区"
+    }
     private fun openHistorySession(sessionId: String) {
         if (state.busy) {
             toast("先停止这一轮")
@@ -1303,7 +1346,7 @@ class AgentScreen @JvmOverloads constructor(
         closeHistorySheet()
         historyPage = 1
         loadingHistory = false
-        val s = prefs.openSession(sessionId)
+        val s = prefs.openSession(sessionId, SLOT_MAIN)
         state.applySession(s, prefs.effectiveModel(s.sessionId), prefs.effectiveEffort(s.sessionId))
         state.resetForHistory()
         expandedRuns.clear()
@@ -1320,6 +1363,7 @@ class AgentScreen @JvmOverloads constructor(
             toast("先停止这一轮")
             return
         }
+        prefs.setWorkspace(WS_DEFAULT, SLOT_MAIN)
         val s = prefs.newSession()
         prefs.clearQueue()
         state.applySession(s, prefs.effectiveModel(s.sessionId), prefs.effectiveEffort(s.sessionId))

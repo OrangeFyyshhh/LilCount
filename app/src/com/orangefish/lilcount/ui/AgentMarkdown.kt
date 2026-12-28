@@ -37,16 +37,20 @@ internal object AgentMarkdown {
             restoreDigitStarEmphasis(doc)
             doc
         } catch (_: RuntimeException) { Document().apply { appendChild(Paragraph().apply { appendChild(Text(norm)) }) } } }
-    fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean, onLinkClick: (String) -> Unit) {
+    fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean, onLinkClick: (String) -> Unit) =
+        bind(context, container, text, streaming, onLinkClick, { context.color(it) })
+    fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean, onLinkClick: (String) -> Unit, colorOf: (Int) -> Int = { context.color(it) }) {
         synchronized(liveStates) { liveStates[container]?.let { it.lastAt = 0L; it.renderedOnce = false; it.lastCostMs = 0L } }
-        renderInto(context, container, text, streaming, onLinkClick)
+        renderInto(context, container, text, streaming, onLinkClick, colorOf)
     }
-    fun bindLive(context: Context, container: LinearLayout, text: String, finalFrame: Boolean, nowMs: Long, onLinkClick: (String) -> Unit): Boolean {
+    fun bindLive(context: Context, container: LinearLayout, text: String, finalFrame: Boolean, nowMs: Long, onLinkClick: (String) -> Unit): Boolean =
+        bindLive(context, container, text, finalFrame, nowMs, onLinkClick, { context.color(it) })
+    fun bindLive(context: Context, container: LinearLayout, text: String, finalFrame: Boolean, nowMs: Long, onLinkClick: (String) -> Unit, colorOf: (Int) -> Int = { context.color(it) }): Boolean {
         val st = synchronized(liveStates) { liveStates.getOrPut(container) { LiveState() } }
         val interval = maxOf(LIVE_RENDER_INTERVAL_MS, minOf(LIVE_RENDER_MAX_INTERVAL_MS, st.lastCostMs * 4))
         if (!finalFrame && st.renderedOnce && nowMs - st.lastAt < interval) return false
         val t0 = SystemClock.uptimeMillis()
-        renderInto(context, container, text, streaming = !finalFrame, onLinkClick)
+        renderInto(context, container, text, streaming = !finalFrame, onLinkClick, colorOf)
         synchronized(liveStates) {
             st.renderedOnce = true; st.lastAt = nowMs
             st.lastCostMs = (SystemClock.uptimeMillis() - t0).coerceAtLeast(0L)
@@ -54,7 +58,12 @@ internal object AgentMarkdown {
         return true
     }
     fun isSafeLink(url: String): Boolean = url.trim().let { u -> u.isNotEmpty() && Uri.parse(u).scheme?.lowercase(Locale.US) in listOf("http", "https") }
-    private fun renderInto(c: Context, container: LinearLayout, text: String, streaming: Boolean, onLink: (String) -> Unit) {
+    private fun renderInto(base: Context, container: LinearLayout, text: String, streaming: Boolean, onLink: (String) -> Unit, colorOf: (Int) -> Int) {
+        val res = object : android.content.res.Resources(base.resources.assets, base.resources.displayMetrics, base.resources.configuration) {
+            override fun getColor(id: Int): Int = colorOf(id)
+            override fun getColor(id: Int, theme: android.content.res.Resources.Theme?): Int = colorOf(id)
+        }
+        val c = object : android.content.ContextWrapper(base) { override fun getResources(): android.content.res.Resources = res }
         try {
             val blocks = visibleBlocks(parse(text, streaming))
             val existing = (0 until container.childCount).map { container.getChildAt(it) }

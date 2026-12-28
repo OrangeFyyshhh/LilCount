@@ -5,6 +5,17 @@ import com.orangefish.lilcount.DataStore
 import org.json.JSONArray
 import org.json.JSONObject
 
+const val WS_DEFAULT = "default"
+const val WS_BOOK_PREFIX = "book:"
+const val SLOT_MAIN = "main"
+const val SLOT_READER = "reader"
+internal fun bookWorkspace(bookId: String): String = if (bookId.isBlank()) WS_DEFAULT else WS_BOOK_PREFIX + bookId
+internal fun normWorkspace(raw: String?): String = when {
+    raw == WS_DEFAULT -> WS_DEFAULT
+    raw != null && raw.startsWith(WS_BOOK_PREFIX) && raw.length > WS_BOOK_PREFIX.length && raw.length <= 200 -> raw
+    else -> WS_DEFAULT
+}
+
 /** 当前会话状态（spec ascii-core §2.2）：nullable override，null = 跟随配置默认。 */
 data class SessionState(val sessionId: String, val profileId: String, val modelOverride: String?, val effortOverride: String?)
 
@@ -30,11 +41,11 @@ data class QueuedMessage(val id: String, val text: String, val createdAt: Long)
  */
 internal class SessionStore(private val ds: DataStore?) {
 
-    fun start(runId: String, at: Long, sessionId: String = "legacy") {
+    fun start(runId: String, at: Long, sessionId: String = "legacy", workspace: String = WS_DEFAULT) {
         ds?.withDb { db ->
             db.execSQL(
-                "INSERT OR REPLACE INTO agent_run (id, started_at, session_id) VALUES (?,?,?)",
-                arrayOf<Any?>(runId, at, sessionId)
+                "INSERT OR REPLACE INTO agent_run (id, started_at, session_id, workspace) VALUES (?,?,?,?)",
+                arrayOf<Any?>(runId, at, sessionId, normWorkspace(workspace))
             )
         }
     }
@@ -86,7 +97,8 @@ internal class SessionStore(private val ds: DataStore?) {
     }
 
     /** 会话历史聚合（只列有消息的 session，按 updated_at DESC, session_id DESC；分页）。 */
-    fun sessions(limit: Int, offset: Int): String {
+    fun sessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): String {
+        val ws = workspace
         val lim = limit.coerceIn(1, 100)
         val off = if (offset < 0) 0 else offset
         val empty = JSONObject().put("sessions", JSONArray()).put("total", 0).toString()
@@ -94,10 +106,10 @@ internal class SessionStore(private val ds: DataStore?) {
         val out = ArrayList<SessionSummary>()
         db.rawQuery(
             "SELECT r.session_id, (SELECT m2.content FROM agent_msg m2 JOIN agent_run r2 ON m2.run_id=r2.id " +
-                "WHERE r2.session_id=r.session_id AND m2.role='user' ORDER BY m2.id ASC LIMIT 1) AS first_user, " +
+                "WHERE r2.session_id=r.session_id AND r2.workspace=r.workspace AND m2.role='user' ORDER BY m2.id ASC LIMIT 1) AS first_user, " +
                 "MAX(m.created_at) AS updated_at, COUNT(m.id) AS cnt FROM agent_run r JOIN agent_msg m ON m.run_id=r.id " +
-                "GROUP BY r.session_id ORDER BY updated_at DESC, r.session_id DESC LIMIT ? OFFSET ?",
-            arrayOf(lim.toString(), off.toString())
+                "WHERE r.workspace=? GROUP BY r.session_id ORDER BY updated_at DESC, r.session_id DESC LIMIT ? OFFSET ?",
+            arrayOf(ws, lim.toString(), off.toString())
         ).use { c ->
             while (c.moveToNext()) {
                 val first = if (c.isNull(1)) null else c.getString(1)
@@ -106,8 +118,8 @@ internal class SessionStore(private val ds: DataStore?) {
         }
         var total = 0
         db.rawQuery(
-            "SELECT COUNT(*) FROM (SELECT r.session_id FROM agent_run r JOIN agent_msg m ON m.run_id=r.id GROUP BY r.session_id)",
-            null
+            "SELECT COUNT(*) FROM (SELECT r.session_id FROM agent_run r JOIN agent_msg m ON m.run_id=r.id WHERE r.workspace=? GROUP BY r.session_id)",
+            arrayOf(ws)
         ).use { c -> if (c.moveToFirst()) total = c.getInt(0) }
         val arr = JSONArray()
         for (s in out) arr.put(
@@ -115,6 +127,22 @@ internal class SessionStore(private val ds: DataStore?) {
                 .put("updatedAt", s.updatedAt).put("count", s.count)
         )
         return JSONObject().put("sessions", arr).put("total", total).toString()
+    }
+
+    fun workspaces(): List<String> {
+        val db: SQLiteDatabase = ds?.withDb { it } ?: return emptyList()
+        val out = LinkedHashSet<String>()
+        db.rawQuery("SELECT workspace FROM agent_run WHERE workspace != 'default' GROUP BY workspace ORDER BY MAX(started_at) DESC", null).use { c ->
+            while (c.moveToNext()) { val w = normWorkspace(c.getString(0)); if (w != WS_DEFAULT) out.add(w) }
+        }
+        return out.toList()
+    }
+
+    fun workspaceOfSession(sessionId: String): String? {
+        val db: SQLiteDatabase = ds?.withDb { it } ?: return null
+        return db.rawQuery("SELECT workspace FROM agent_run WHERE session_id=? ORDER BY started_at DESC LIMIT 1", arrayOf(sessionId)).use { c ->
+            if (c.moveToFirst()) normWorkspace(c.getString(0)) else null
+        }
     }
 
     /* ---------------- agent_session / agent_queue（v5） ---------------- */

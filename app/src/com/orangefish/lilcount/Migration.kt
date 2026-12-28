@@ -227,6 +227,17 @@ object Migration {
         Schema.DDL_V6.forEach { db.execSQL(it) }
     }
 
+    /** reader-ask-ai v7：agent_run 补 workspace 列与索引，旧行全归 default，幂等。 */
+    fun migrateV7InTx(db: SQLiteDatabase) {
+        var hasCol = false
+        db.rawQuery("PRAGMA table_info(agent_run)", null).use { c ->
+            while (c.moveToNext()) if (c.getString(1) == "workspace") { hasCol = true; break }
+        }
+        if (!hasCol) db.execSQL("ALTER TABLE agent_run ADD COLUMN workspace TEXT NOT NULL DEFAULT 'default'")
+        db.execSQL("UPDATE agent_run SET workspace='default' WHERE workspace IS NULL OR workspace=''")
+        Schema.DDL_V7.forEach { db.execSQL(it) }
+    }
+
     /** 从 from 版本一路升到 [Schema.USER_VERSION]（只加不改；调用方已 BEGIN 并负责写 user_version）。 */
     fun migrateTo(db: SQLiteDatabase, from: Int) {
         if (from < 2) migrateV2InTx(db)
@@ -234,6 +245,7 @@ object Migration {
         if (from < 4) migrateV4InTx(db)
         if (from < 5) migrateV5InTx(db)
         if (from < 6) migrateV6InTx(db)
+        if (from < 7) migrateV7InTx(db)
     }
 
     /**
