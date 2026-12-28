@@ -432,8 +432,86 @@ class ReaderAskSelectionTest : S2TestBase() {
         assertTrue(ls.isOpen && BackDispatcher.dispatch()); assertFalse(ls.isOpen); assertNotNull(r.findViewWithTag<View>("reader-ask-card"))
         var overlayHits = 0; val reg = BackDispatcher.register(BackDispatcher.LEVEL_OVERLAY) { overlayHits++; true }
         assertTrue(BackDispatcher.dispatch()); assertEquals(1, overlayHits); assertNotNull(r.findViewWithTag<View>("reader-ask-card")); reg.cancel()
-        (field(r, "askState") as ReaderAskState).beginRun("rrBusy", "q", "quote")
-        assertTrue(BackDispatcher.dispatch()); assertNull(r.findViewWithTag<View>("reader-ask-card")); assertTrue(r.isReaderOpen()); r.close(true)
+        r.close(true)
+        openStore(EMPTY); val gate = java.util.concurrent.CountDownLatch(1); val hit = java.util.concurrent.CountDownLatch(1)
+        ReaderTestServer { _, _, _, out -> out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n".toByteArray()); out.flush(); hit.countDown(); gate.await(30, TimeUnit.SECONDS) }.use { srv ->
+            try {
+                cfg(srv.port, ds); val r2 = newReader(); val w2 = AgentWiring(appCtx, ds, sink); r2.setAgentWiring(w2); openPage(r2); openAskUi(r2)
+                (tag(r2, "reader-ask-input") as EditText).setText("慢run取消验证")
+                tag(r2, "reader-ask-submit").performClick(); assertTrue(hit.await(5, TimeUnit.SECONDS)); assertTrue(w2.isReaderRunning())
+                assertTrue(BackDispatcher.dispatch()); assertNull(r2.findViewWithTag<View>("reader-ask-card")); assertTrue(r2.isReaderOpen())
+                waitUntil { !w2.isReaderRunning() }; r2.close(true)
+            } finally { gate.countDown() }
+        }
+    }
+
+    private fun withRecentBBlock(block: (ReaderScreen, AgentWiring, EditText, View) -> Unit) {
+        openStore(EMPTY); val s = createForTest(appCtx, ds)
+        s.sessionStart("raA", 100, "sOldA", "book:b1"); s.appendMessage("raA", "user", "旧会话A的问题AAA", null, 100); s.appendMessage("raA", "assistant", "会话A的回答AAA", null, 101)
+        s.sessionStart("rbB", 200, "sNewB", "book:b1"); s.appendMessage("rbB", "user", "最近会话B的问题BBB", null, 200); s.appendMessage("rbB", "assistant", "会话B的回答BBB", null, 201)
+        ReaderTestServer { _, _, _, out -> writeSseHttp(out, sseText("B会话的新回答")) }.use { srv ->
+            cfg(srv.port, ds); val r = newReader(); val w = AgentWiring(appCtx, ds, sink); r.setAgentWiring(w); openPage(r)
+            openAskUi(r); tag(r, "reader-ask-history").performClick(); waitUntil { all(r).count { it.tag == "reader-ask-history-item" } >= 2 }
+            all(r).filter { it.tag == "reader-ask-history-item" }.first { row -> all(row).filterIsInstance<TextView>().any { it.text.toString().contains("旧会话A") } }.performClick()
+            waitUntil { (field(r, "askState") as ReaderAskState).sessionId == "sOldA" && all(r).any { it is TextView && it.text.toString().contains("会话A的回答AAA") } }
+            tag(r, "reader-ask-close").performClick(); openAskUi(r)
+            waitUntil { field(r, "recentSessionId") == "sNewB" && (field(r, "askState") as ReaderAskState).sessionId == "sOldA" && tag(r, "reader-ask-session-choice").visibility == View.VISIBLE }
+            try { block(r, w, tag(r, "reader-ask-input") as EditText, tag(r, "reader-ask-submit")) } finally { r.close(true) }
+        }
+    }
+    private fun assertSingleRunIn(sid: String, q: String, r: ReaderScreen, w: AgentWiring) {
+        val st = field(r, "askState") as ReaderAskState
+        assertEquals(1, st.turns.count { it.question == q }); assertEquals(sid, st.sessionId); assertEquals(sid, w.prefs.currentSessionId(SLOT_READER))
+        val boxTexts = all(tag(r, "reader-ask-thread-box")).filterIsInstance<TextView>().joinToString("\n") { it.text.toString() }
+        assertEquals(1, boxTexts.split(q).size - 1); assertTrue(boxTexts.contains("最近会话B的问题BBB")); assertFalse(boxTexts.contains("旧会话A的问题AAA"))
+        rawDb().use { db -> db.rawQuery("SELECT session_id FROM agent_run WHERE id LIKE 'rr%'", null).use { c -> var n = 0; while (c.moveToNext()) { assertEquals(sid, c.getString(0)); n++ }; assertEquals(1, n) } }
+    }
+
+    @Test fun A22_pendingDirectSubmitIgnoresSecondSubmit() = withRecentBBlock { r, w, input, submit ->
+        input.setText("连点提交的问题Q"); shadowOf(Looper.getMainLooper()).idle(); submit.performClick()
+        Thread.sleep(80)
+        assertFalse("切换窗口内提交按钮未禁用", submit.isEnabled)
+        assertEquals("切换窗口内选择条未隐藏", View.GONE, tag(r, "reader-ask-session-choice").visibility)
+        submit.performClick(); shadowOf(Looper.getMainLooper()).idle()
+        waitUntil { val st = field(r, "askState") as ReaderAskState; st.activeRunId == null && st.turns.any { it.question == "连点提交的问题Q" && it.answer.toString().contains("B会话的新回答") } }
+        Thread.sleep(150); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("", input.text.toString()); assertSingleRunIn("sNewB", "连点提交的问题Q", r, w)
+    }
+
+    @Test fun A23_pendingDirectSubmitIgnoresFreshInWindow() = withRecentBBlock { r, w, input, submit ->
+        input.setText("窗口内改点新会话Q"); shadowOf(Looper.getMainLooper()).idle(); submit.performClick()
+        tag(r, "reader-ask-fresh").performClick()
+        assertEquals("窗口内点新会话不应改写 prefs 会话", "sOldA", w.prefs.currentSessionId(SLOT_READER))
+        Thread.sleep(80); shadowOf(Looper.getMainLooper()).idle()
+        waitUntil { val st = field(r, "askState") as ReaderAskState; st.activeRunId == null && st.turns.any { it.question == "窗口内改点新会话Q" && it.answer.toString().contains("B会话的新回答") } }
+        assertSingleRunIn("sNewB", "窗口内改点新会话Q", r, w)
+    }
+
+    @Test fun A24_positionAskCardRealLayoutTwoRoundsStaysAboveKeyboard() {
+        openStore(EMPTY); val r = newReader(); openPage(r); openAskUi(r)
+        val st = field(r, "askState") as ReaderAskState; st.loadPairs("sK", (1..6).map { "第${it}轮问题".repeat(10) to "第${it}轮详细回答".repeat(30) })
+        val rebuild = r.javaClass.getDeclaredMethod("rebuildThread").apply { isAccessible = true }; rebuild.invoke(r)
+        val pos = r.javaClass.getDeclaredMethod("positionAskCard").apply { isAccessible = true }
+        val syncMode = r.javaClass.getDeclaredMethod("syncAskMode").apply { isAccessible = true }
+        val card = tag(r, "reader-ask-card"); val disp0 = (r.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay; val sh = shadowOf(disp0)
+        val dmH = r.context.resources.displayMetrics.heightPixels; val inp = tag(r, "reader-ask-input") as EditText
+        val cancel = tag(r, "reader-ask-cancel"); val submit = tag(r, "reader-ask-submit")
+        try {
+            for ((vw, vh, kh) in listOf(intArrayOf(360, 640, 360), intArrayOf(360, 640, 380), intArrayOf(390, 844, 380))) {
+                val w = r.context.dp(vw.toFloat()); val h = r.context.dp(vh.toFloat()); val kb = r.context.dp(kh.toFloat())
+                sh.setHeight(h); layout(r, w, h); val topNoKb = card.top
+                sh.setHeight(kb); pos.invoke(r); layout(r, w, h); pos.invoke(r); layout(r, w, h)
+                assertTrue("${vw}x$vh kb=$kh 卡片底部越界: top=${card.top} h=${card.height} bottom=${card.top + card.height} limit=$kb", card.top + card.height <= kb)
+                assertTrue("取消越界: bottom=${topIn(cancel, r) + cancel.height} limit=$kb", topIn(cancel, r) + cancel.height <= kb)
+                assertTrue("提问越界: bottom=${topIn(submit, r) + submit.height} limit=$kb", topIn(submit, r) + submit.height <= kb)
+                st.mode = ReaderAskMode.HISTORY; syncMode.invoke(r); pos.invoke(r); layout(r, w, h)
+                val hn = tag(r, "reader-ask-new"); assertTrue("历史模式新提问越界: ${topIn(hn, r) + hn.height} > $kb", topIn(hn, r) + hn.height <= kb)
+                st.mode = ReaderAskMode.QA; syncMode.invoke(r)
+                sh.setHeight(h); pos.invoke(r); layout(r, w, h)
+                assertEquals(2, inp.minLines); assertEquals(4, inp.maxLines); assertEquals("键盘收起锚点未复原", topNoKb, card.top)
+            }
+        } finally { sh.setHeight(dmH) }
+        r.close(true)
     }
 
     @Test fun A21_readerConfirmResultSkipsMainSystemMessageButToasts() {
