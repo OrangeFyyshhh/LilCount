@@ -4,6 +4,12 @@ import android.content.Context
 import com.orangefish.lilcount.DataStore
 import org.json.JSONObject
 
+interface ReaderAskListener {
+    fun onReaderDelta(json: String)
+    fun onReaderDone(json: String)
+    fun onReaderDegraded(json: String)
+}
+
 /**
  * 唯一构造点（split §2「谁写 wiring」）：`AgentServicesFactory.create(...)` 只在这里调一次。
  *
@@ -27,6 +33,38 @@ class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
     }
 
     private val loop = AgentLoop(prefs, svc, http, sink)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val readerListeners = java.util.concurrent.CopyOnWriteArrayList<ReaderAskListener>()
+    @Volatile private var readerConfirmHandler: java.util.function.Consumer<String>? = null
+    private val readerLoop = AgentLoop(prefs, svc, http, ReaderLoopSink(), SLOT_READER)
+
+    private inner class ReaderLoopSink : AgentSink {
+        private fun dispatch(block: () -> Unit) {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block() else mainHandler.post(block)
+        }
+        override fun delta(json: String) = dispatch { readerListeners.toTypedArray().forEach { it.onReaderDelta(json) } }
+        override fun done(json: String) = dispatch { readerListeners.toTypedArray().forEach { it.onReaderDone(json) } }
+        override fun degraded(json: String) = dispatch { readerListeners.toTypedArray().forEach { it.onReaderDegraded(json) } }
+        override fun confirm(json: String) { readerConfirmHandler?.accept(json) }
+    }
+
+    fun setReaderConfirmHandler(cb: java.util.function.Consumer<String>?) { readerConfirmHandler = cb }
+    fun addReaderListener(l: ReaderAskListener) { readerListeners.addIfAbsent(l) }
+    fun removeReaderListener(l: ReaderAskListener) { readerListeners.remove(l) }
+    fun isReaderRunning(): Boolean = readerLoop.busy()
+    fun sendReader(text: String, contextBlock: String, bookId: String? = null): String {
+        if (!bookId.isNullOrBlank()) prefs.setWorkspace(bookWorkspace(bookId), SLOT_READER)
+        return readerLoop.send(text, contextBlock)
+    }
+    fun cancelReader(runId: String): String = readerLoop.cancel(runId)
+    fun historyFor(sessionId: String, limit: Int): String = try {
+        svc.recentMessages(if (limit <= 0) 40 else limit, sessionId)
+    } catch (_: Exception) { "{\"messages\":[]}" }
+    fun historyWorkspaces(): String = try {
+        val arr = org.json.JSONArray().put(WS_DEFAULT)
+        svc.workspaces().forEach { val w = normWorkspace(it); if (w != WS_DEFAULT) arr.put(w) }
+        JSONObject().put("workspaces", arr).toString()
+    } catch (_: Exception) { "{\"workspaces\":[\"default\"]}" }
 
     /* ---------------- 桥（spec §2 表） ---------------- */
 
@@ -119,8 +157,8 @@ class AgentWiring(ctx: Context, ds: DataStore?, private val sink: AgentSink) {
     }
 
     /** 会话历史列表（agent-history §2.6）。 */
-    fun historySessions(limit: Int, offset: Int): String = try {
-        svc.historySessions(limit, offset)
+    fun historySessions(limit: Int, offset: Int, workspace: String = WS_DEFAULT): String = try {
+        svc.historySessions(limit, offset, normWorkspace(workspace))
     } catch (e: Exception) {
         "{\"sessions\":[],\"total\":0}"
     }

@@ -13,7 +13,7 @@ object Schema {
      *  S4：3 → 4 记忆表补 updated_at（design/agent/spec-memory-updated-at.md）。
      *  ascii-core：4 → 5 追加会话 override 与队列表（design/ascii-core/spec.md §2.4）。
      *  agent-history：5 → 6 给 agent_run 补 session_id 与索引（design/agent-history/spec.md §2.1）。 */
-    const val USER_VERSION = 6
+    const val USER_VERSION = 7
 
     /** 白名单（spec-s1 §8.1 + spec-s2 §6）：裸标识符小写后必须命中这里。meta / sqlite_master /
      *  pragma_* / 表值函数 / load_extension / fts3_tokenizer 永不在白名单。
@@ -137,5 +137,10 @@ object Schema {
     /** agent-history v6：agent_run 归属会话索引；列本身由 Migration.migrateV6InTx 幂等补。 */
     val DDL_V6 = listOf(
         "CREATE INDEX IF NOT EXISTS idx_run_session ON agent_run(session_id, started_at)"
+    )
+
+    /** reader-ask-ai v7：工作区会话索引；workspace 列由 migrateV7InTx 幂等补。 */
+    val DDL_V7 = listOf(
+        "CREATE INDEX IF NOT EXISTS idx_run_ws_session ON agent_run(workspace, session_id, started_at)"
     )
 }

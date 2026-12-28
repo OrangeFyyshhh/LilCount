@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Handler
@@ -21,12 +22,14 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.orangefish.lilcount.DataStore
 import com.orangefish.lilcount.R
+import com.orangefish.lilcount.agent.*
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -446,11 +449,73 @@ class ReaderScrollView(context: Context) : View(context) {
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG); private val hits = ArrayList<Pair<RectF, RdFlowItem.Pic>>()
     private var downX = 0f; private var downY = 0f; private var dragTop = 0; private var dragging = false; private var horizontal = false
     private var nextFired = false; private var prevFired = false; private var pendingNext = false; private var stale = false
-    fun setFlow(flow: RdFlow, anchorOff: Int = 0) { this.flow = flow; maxScroll = max(0, flow.height - contentHeight); top = if (anchorOff == Int.MAX_VALUE) maxScroll else flow.yAt(anchorOff).coerceIn(0, maxScroll); nextFired = false; prevFired = false; pendingNext = false; dragging = false; horizontal = false; stale = true; recycleVel(); scroller.forceFinished(true); invalidate(); onScroll() }
+    fun setFlow(flow: RdFlow, anchorOff: Int = 0) { clearSelection(); this.flow = flow; maxScroll = max(0, flow.height - contentHeight); top = if (anchorOff == Int.MAX_VALUE) maxScroll else flow.yAt(anchorOff).coerceIn(0, maxScroll); nextFired = false; prevFired = false; pendingNext = false; dragging = false; horizontal = false; stale = true; recycleVel(); scroller.forceFinished(true); buildSel(flow); invalidate(); onScroll() }
+    private fun buildSel(f: RdFlow) {
+        val out = ArrayList<SelLine>()
+        for (i in f.items.indices) { val it = f.items[i] as? RdFlowItem.Line ?: continue; val n = f.items.getOrNull(i + 1) as? RdFlowItem.Line; out.add(SelLine(out.size, it.text, it.srcOff, it.y, it.h, paddingLeft.toFloat(), n == null || n.srcOff > it.srcOff + it.srcLen)) }
+        selLines = out
+    }
+    var selRange: SelRange? = null; var selLines: List<SelLine> = emptyList(); var selRects: List<SelRect> = emptyList()
+    var selectionColor: Int = context.color(T.color.highlight); var handleColor: Int = context.color(T.color.accent)
+    var onSelChanged: ((SelRange?, List<SelRect>, Boolean) -> Unit)? = null
+    internal var dragEdge: Boolean? = null; internal var suppressOriginalTap = false; internal var longPressConsumedGesture = false
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG); private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val selDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent) = true
+        override fun onLongPress(e: MotionEvent) { onSelLongPress(e.x, e.y) }
+    })
+    internal fun offsetY(): Float = (paddingTop - top).toFloat()
+    fun clearSelection() { selRange = null; selRects = emptyList(); dragEdge = null; suppressOriginalTap = false; longPressConsumedGesture = false; invalidate() }
+    internal fun recomputeSelRects() { val r = selRange; selRects = if (r == null || paint == null) emptyList() else ReaderSelection.highlightRects(selLines, r, paint!!, offsetY()) }
+    internal fun selectAt(x: Float, y: Float): Boolean {
+        val p = paint ?: return false; if (hits.any { it.first.contains(x, y) }) return false
+        val h = ReaderSelection.hitTest(selLines, x, y, p, offsetY()) ?: return false
+        val r = ReaderSelection.initialRange(selLines, h.first, h.second)
+        if (r.isEmpty() || ReaderSelection.extractText(selLines, r).isEmpty()) { clearSelection(); return false }
+        selRange = r; recomputeSelRects(); invalidate(); return true
+    }
+    private fun onSelLongPress(x: Float, y: Float) { if (selectAt(x, y)) { suppressOriginalTap = true; longPressConsumedGesture = true; dragEdge = false; onSelChanged?.invoke(selRange, selRects, false) } }
+    private fun handleCenters(): Pair<android.graphics.PointF, android.graphics.PointF>? {
+        if (selRange == null || selRects.isEmpty()) return null; val dy = context.dp(T.space.xs).toFloat()
+        return android.graphics.PointF(selRects.first().left, selRects.first().bottom + dy) to android.graphics.PointF(selRects.last().right, selRects.last().bottom + dy)
+    }
+    private fun drawSelHighlights(canvas: Canvas) { if (selRects.isEmpty()) return; selPaint.color = selectionColor; for (r in selRects) canvas.drawRect(r.left, r.top, r.right, r.bottom, selPaint) }
+    private fun drawSelOverlay(canvas: Canvas) {
+        if (selRange == null || selRects.isEmpty()) return; val r = context.dp(T.space.m) / 2f; handlePaint.color = handleColor
+        handleCenters()?.let { canvas.drawCircle(it.first.x, it.first.y, r, handlePaint); canvas.drawCircle(it.second.x, it.second.y, r, handlePaint) }
+    }
+    private fun selTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                selDetector.onTouchEvent(e); if (selRange == null) return false
+                val hc = handleCenters(); val tr = context.dp(T.size.touch) / 2f; var hit: Boolean? = null
+                if (hc != null) { val d0 = Math.hypot((e.x - hc.first.x).toDouble(), (e.y - hc.first.y).toDouble()); val d1 = Math.hypot((e.x - hc.second.x).toDouble(), (e.y - hc.second.y).toDouble()); if (minOf(d0, d1) <= tr) hit = d0 <= d1 }
+                cancelMotion()
+                if (hit != null) { dragEdge = hit; longPressConsumedGesture = false; onSelChanged?.invoke(selRange, selRects, true) }
+                else { dragEdge = null; suppressOriginalTap = true; longPressConsumedGesture = false }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                selDetector.onTouchEvent(e); if (dragEdge == null && !(selRange != null && suppressOriginalTap)) return false
+                val cur = selRange ?: return true; val h = ReaderSelection.hitTest(selLines, e.x, e.y, paint ?: return true, offsetY())
+                if (h != null) { selRange = if (dragEdge == true) ReaderSelection.adjust(cur, cur.endRow, cur.endChar, h.first, h.second) else ReaderSelection.adjust(cur, cur.startRow, cur.startChar, h.first, h.second); recomputeSelRects(); invalidate(); onSelChanged?.invoke(selRange, selRects, true) }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                selDetector.onTouchEvent(e)
+                if (dragEdge != null) { dragEdge = null; suppressOriginalTap = false; recycleVel(); val r = selRange; if (r == null || r.isEmpty() || ReaderSelection.extractText(selLines, r).isEmpty()) clearSelection() else recomputeSelRects(); onSelChanged?.invoke(selRange, selRects, false); invalidate(); return true }
+                if (suppressOriginalTap) { suppressOriginalTap = false; if (longPressConsumedGesture) { longPressConsumedGesture = false; onSelChanged?.invoke(selRange, selRects, false) } else { clearSelection(); onSelChanged?.invoke(null, emptyList(), false) }; recycleVel(); return true }
+                return false
+            }
+            MotionEvent.ACTION_CANCEL -> { selDetector.onTouchEvent(e); if (dragEdge != null || suppressOriginalTap) { dragEdge = null; suppressOriginalTap = false; longPressConsumedGesture = false; onSelChanged?.invoke(selRange, selRects, false) }; return false }
+        }
+        return false
+    }
     fun position(): Int = flow?.offAt(top) ?: 0
     fun cancelMotion() { scroller.forceFinished(true); pendingNext = false; dragging = false; horizontal = false; recycleVel(); invalidate() }
     private fun recycleVel() { velocity?.recycle(); velocity = null }
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (selTouch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> { scroller.forceFinished(true); pendingNext = false; stale = false; downX = event.x; downY = event.y; dragTop = top; dragging = false; horizontal = false; nextFired = false; prevFired = false; recycleVel(); velocity = VelocityTracker.obtain(); velocity?.addMovement(event); return true }
             MotionEvent.ACTION_POINTER_DOWN -> { dragging = false; horizontal = true; recycleVel(); return true }
@@ -489,7 +554,8 @@ class ReaderScrollView(context: Context) : View(context) {
         if (!scroller.isFinished) postInvalidateOnAnimation()
     }
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas); val f = flow ?: return; val p = paint ?: return; hits.clear(); canvas.save(); canvas.clipRect(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom); canvas.translate(paddingLeft.toFloat(), (paddingTop - top).toFloat())
+        super.onDraw(canvas); val f = flow ?: return; val p = paint ?: return; hits.clear(); canvas.save(); canvas.clipRect(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)
+        drawSelHighlights(canvas); canvas.translate(paddingLeft.toFloat(), (paddingTop - top).toFloat())
         val cw = contentWidth; val fmTop = p.fontMetrics.top; val bottomY = top + contentHeight; val start = f.indexAt(top)
         for (i in start until f.items.size) {
             val it = f.items[i]; if (it.y > bottomY) break; if (it.y + it.h < top) continue
@@ -502,7 +568,7 @@ class ReaderScrollView(context: Context) : View(context) {
                 }
             }
         }
-        canvas.restore()
+        canvas.restore(); drawSelOverlay(canvas)
     }
 }
 /** 一页的绘制与点击分区：左 1/3 上一页、右 1/3 下一页、中间 1/3 呼出控制层。 */
@@ -537,7 +603,71 @@ class ReaderPageView(context: Context) : View(context) {
     val contentWidth: Int get() = max(1, width - paddingLeft - paddingRight)
     val contentHeight: Int get() = max(1, height - paddingTop - paddingBottom)
     companion object { const val CURL_BOW = 0.06f; const val CURL_BAND = 0.045f; const val CURL_SHADOW = 0.06f }
-    fun setPage(pg: RdPage?) { cancelTurn(); page = pg; invalidate() }
+    fun setPage(pg: RdPage?) {
+        clearSelection(); cancelTurn(); page = pg
+        val out = ArrayList<SelLine>(); var y = paddingTop; val items = pg?.items.orEmpty()
+        for (i in items.indices) when (val it = items[i]) {
+            is RdItem.Line -> { val n = items.getOrNull(i + 1) as? RdItem.Line; out.add(SelLine(out.size, it.text, it.srcOff, y, lineHeight, paddingLeft.toFloat(), n == null || n.srcOff > it.srcOff + it.text.length)); y += lineHeight }
+            is RdItem.Pic -> y += it.height
+        }
+        selLines = out; invalidate()
+    }
+    var selRange: SelRange? = null; var selLines: List<SelLine> = emptyList(); var selRects: List<SelRect> = emptyList()
+    var selectionColor: Int = context.color(T.color.highlight); var handleColor: Int = context.color(T.color.accent)
+    var onSelChanged: ((SelRange?, List<SelRect>, Boolean) -> Unit)? = null
+    internal var dragEdge: Boolean? = null; internal var suppressOriginalTap = false; internal var longPressConsumedGesture = false
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG); private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val selDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent) = true
+        override fun onLongPress(e: MotionEvent) { onSelLongPress(e.x, e.y) }
+    })
+    internal fun offsetY(): Float = 0f
+    fun clearSelection() { selRange = null; selRects = emptyList(); dragEdge = null; suppressOriginalTap = false; longPressConsumedGesture = false; invalidate() }
+    internal fun recomputeSelRects() { val r = selRange; selRects = if (r == null || paint == null) emptyList() else ReaderSelection.highlightRects(selLines, r, paint!!, offsetY()) }
+    internal fun selectAt(x: Float, y: Float): Boolean {
+        val p = paint ?: return false; if (imageHits.any { it.first.contains(x, y) }) return false
+        val h = ReaderSelection.hitTest(selLines, x, y, p, offsetY()) ?: return false
+        val r = ReaderSelection.initialRange(selLines, h.first, h.second)
+        if (r.isEmpty() || ReaderSelection.extractText(selLines, r).isEmpty()) { clearSelection(); return false }
+        selRange = r; recomputeSelRects(); invalidate(); return true
+    }
+    private fun onSelLongPress(x: Float, y: Float) { if (selectAt(x, y)) { suppressOriginalTap = true; longPressConsumedGesture = true; dragEdge = false; onSelChanged?.invoke(selRange, selRects, false) } }
+    private fun handleCenters(): Pair<android.graphics.PointF, android.graphics.PointF>? {
+        if (selRange == null || selRects.isEmpty()) return null; val dy = context.dp(T.space.xs).toFloat()
+        return android.graphics.PointF(selRects.first().left, selRects.first().bottom + dy) to android.graphics.PointF(selRects.last().right, selRects.last().bottom + dy)
+    }
+    private fun drawSelHighlights(canvas: Canvas) { if (selRects.isEmpty()) return; selPaint.color = selectionColor; for (r in selRects) canvas.drawRect(r.left, r.top, r.right, r.bottom, selPaint) }
+    private fun drawSelOverlay(canvas: Canvas) {
+        if (selRange == null || selRects.isEmpty()) return; val r = context.dp(T.space.m) / 2f; handlePaint.color = handleColor
+        handleCenters()?.let { canvas.drawCircle(it.first.x, it.first.y, r, handlePaint); canvas.drawCircle(it.second.x, it.second.y, r, handlePaint) }
+    }
+    private fun selTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                selDetector.onTouchEvent(e); if (selRange == null) return false
+                val hc = handleCenters(); val tr = context.dp(T.size.touch) / 2f; var hit: Boolean? = null
+                if (hc != null) { val d0 = Math.hypot((e.x - hc.first.x).toDouble(), (e.y - hc.first.y).toDouble()); val d1 = Math.hypot((e.x - hc.second.x).toDouble(), (e.y - hc.second.y).toDouble()); if (minOf(d0, d1) <= tr) hit = d0 <= d1 }
+                cancelTurn()
+                if (hit != null) { dragEdge = hit; longPressConsumedGesture = false; onSelChanged?.invoke(selRange, selRects, true) }
+                else { dragEdge = null; suppressOriginalTap = true; longPressConsumedGesture = false }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                selDetector.onTouchEvent(e); if (dragEdge == null && !(selRange != null && suppressOriginalTap)) return false
+                val cur = selRange ?: return true; val h = ReaderSelection.hitTest(selLines, e.x, e.y, paint ?: return true, offsetY())
+                if (h != null) { selRange = if (dragEdge == true) ReaderSelection.adjust(cur, cur.endRow, cur.endChar, h.first, h.second) else ReaderSelection.adjust(cur, cur.startRow, cur.startChar, h.first, h.second); recomputeSelRects(); invalidate(); onSelChanged?.invoke(selRange, selRects, true) }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                selDetector.onTouchEvent(e)
+                if (dragEdge != null) { dragEdge = null; suppressOriginalTap = false; recycleVel(); val r = selRange; if (r == null || r.isEmpty() || ReaderSelection.extractText(selLines, r).isEmpty()) clearSelection() else recomputeSelRects(); onSelChanged?.invoke(selRange, selRects, false); invalidate(); return true }
+                if (suppressOriginalTap) { suppressOriginalTap = false; if (longPressConsumedGesture) { longPressConsumedGesture = false; onSelChanged?.invoke(selRange, selRects, false) } else { clearSelection(); onSelChanged?.invoke(null, emptyList(), false) }; recycleVel(); return true }
+                return false
+            }
+            MotionEvent.ACTION_CANCEL -> { selDetector.onTouchEvent(e); if (dragEdge != null || suppressOriginalTap) { dragEdge = null; suppressOriginalTap = false; longPressConsumedGesture = false; onSelChanged?.invoke(selRange, selRects, false) }; return false }
+        }
+        return false
+    }
     fun cancelTurn() { val a = anim; anim = null; a?.cancel(); turnP = 0f; turnPage = null; turnDir = 0; dragging = false; swallow = false; recycleVel(); invalidate() }
     private fun recycleVel() { velocity?.recycle(); velocity = null }
     private fun resetTurn() { turnP = 0f; turnPage = null; turnDir = 0; dragging = false; invalidate() }
@@ -555,9 +685,10 @@ class ReaderPageView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas); paint ?: return; imageHits.clear(); val tp = turnPage
         if (tp != null && turnP > 0f) { if (turnP >= 1f) drawPage(canvas, tp, false) else drawTurn(canvas, turnP, turnDir, tp) } else { val pg = page ?: return; drawPage(canvas, pg, true) }
+        if (turnPage == null || turnP == 0f) drawSelOverlay(canvas)
     }
     private fun drawPage(canvas: Canvas, pg: RdPage, recordHits: Boolean) {
-        val p = paint ?: return; var y = paddingTop.toFloat()
+        val p = paint ?: return; if (recordHits) drawSelHighlights(canvas); var y = paddingTop.toFloat()
         for (item in pg.items) when (item) {
             is RdItem.Line -> { canvas.drawText(item.text, paddingLeft.toFloat(), y - p.fontMetrics.top, p); y += lineHeight }
             is RdItem.Pic -> {
@@ -588,6 +719,7 @@ class ReaderPageView(context: Context) : View(context) {
     }
     private fun makeBand(tx: Float, cx: Float, bx: Float, T: Float, B: Float, gy: Float, shift: Float) { bandPath.reset(); bandPath.moveTo(tx, T); bandPath.quadTo(cx, gy, bx, B); bandPath.lineTo(bx + shift, B); bandPath.quadTo(cx + shift, gy, tx + shift, T); bandPath.close() }
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (selTouch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (anim != null) { val complete = animComplete; val d = turnDir; val a = anim; anim = null; a?.cancel(); if (complete) commitTurn(d) else resetTurn(); swallow = true; recycleVel(); return true }
@@ -635,8 +767,8 @@ class ReaderScreen(
     private val skin = ReaderSkin(context)
     private var readerNight = ReaderTheme.resolve(ReaderTheme.load(context), context.isNight()) == ReaderTheme.NIGHT
     private val themed = ArrayList<Pair<TextView, Int>>()
-    private val pageView = ReaderPageView(context)
-    private val scrollView = ReaderScrollView(context)
+    internal val pageView = ReaderPageView(context)
+    internal val scrollView = ReaderScrollView(context)
     private val stateHost = StateView(context)
     private val topBar = LinearLayout(context)
     private val headerTitle = TextView(context)
@@ -682,6 +814,17 @@ class ReaderScreen(
     private var safeBottom = 0
     private val saveRun = Runnable { saveProgress() }
     private var lastChromeAt = 0L
+    private var askWiring: AgentWiring? = null; private var askState = ReaderAskState(); private var askQuote: SelectionQuote? = null
+    private var askCard: LinearLayout? = null; private var choiceMade = false; private var recentSessionId: String? = null; private var askCardGen = 0
+    private var threadBox: LinearLayout? = null; private var threadScroll: ScrollView? = null; private var threadCapH = 300
+    private var askInput: EditText? = null; private var submitBtn: TextView? = null; private var cancelBtn: TextView? = null; private var askErrorView: TextView? = null
+    private var qaPanel: LinearLayout? = null; private var historyPanel: LinearLayout? = null; private var historyListBox: LinearLayout? = null; private var historyEmpty: TextView? = null
+    private var askFooter: LinearLayout? = null; private var askChoiceBar: LinearLayout? = null
+    private val askBgs = ArrayList<Triple<View, Int, Float>>(); private val askTints = ArrayList<Pair<TextView, Int>>()
+    private var askLayoutListener: android.view.ViewTreeObserver.OnGlobalLayoutListener? = null
+    private var outsideTouchActive = false; private var linkSheet: BottomSheet? = null
+    private var histItems = ArrayList<HistoryItem>(); private var histTotal = 0; private var histLoading = false
+    private lateinit var selActionBar: TextView
     private val scrollUi = Runnable { lastChromeAt = System.currentTimeMillis(); refreshChrome() }
     private val bigRun = Runnable {
         if (loading) stateHost.showEmpty("这本书有点大，再等等", "正在排版…", null, null)
@@ -724,6 +867,17 @@ class ReaderScreen(
         buildTopBar()
         addView(stateHost, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         stateHost.visibility = View.GONE
+        pageView.selectionColor = readerColor(T.color.highlight); pageView.handleColor = readerColor(T.color.accent)
+        scrollView.selectionColor = readerColor(T.color.highlight); scrollView.handleColor = readerColor(T.color.accent)
+        pageView.onSelChanged = { r, rects, d -> onTextSel(pageView, r, rects, d) }
+        scrollView.onSelChanged = { r, rects, d -> onTextSel(scrollView, r, rects, d) }
+        selActionBar = TextView(context).apply {
+            tag = "reader-sel-action"; text = "问 AI"; contentDescription = "问 AI"; applyFont(T.font.caption, null)
+            gravity = Gravity.CENTER; minHeight = context.dp(T.size.touch); elevation = context.dp(T.space.s).toFloat()
+            setPadding(context.dp(T.space.l), context.dp(T.space.s), context.dp(T.space.l), context.dp(T.space.s))
+            visibility = View.GONE; setOnClickListener { openAskFromSelection() }
+        }
+        addView(selActionBar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)); paintAskThemes()
         setOnApplyWindowInsetsListener { _, insets ->
             safeTop = insets.topPx()
             safeBottom = insets.bottomPx()
@@ -851,6 +1005,10 @@ class ReaderScreen(
         pageView.curlBack = readerColor(T.color.surface3); pageView.curlBack2 = readerColor(T.color.surface2)
         pageView.curlEdge = readerColor(T.color.sep); pageView.curlShadow = readerColor(T.color.scrim)
         for ((tv, res) in themed) tv.setTextColor(readerColor(res))
+        pageView.selectionColor = readerColor(T.color.highlight); pageView.handleColor = readerColor(T.color.accent)
+        scrollView.selectionColor = readerColor(T.color.highlight); scrollView.handleColor = readerColor(T.color.accent)
+        if (linkSheet?.isOpen == true) { linkSheet?.dismiss(immediate = true); linkSheet = null }
+        paintAskThemes(); if (askCard != null) rebuildThread()
         sheet?.colorOf = { readerColor(it) }
         zoom?.setBackgroundColor(readerColor(T.color.scrim))
         pageView.invalidate()
@@ -887,6 +1045,7 @@ class ReaderScreen(
     }
 
     fun close(silent: Boolean = false) {
+        closeAskCard(); clearTextSelection()
         if (!opened) return
         if (!silent) saveProgress()
         handler.removeCallbacks(saveRun)
@@ -913,6 +1072,8 @@ class ReaderScreen(
     }
 
     private fun onBack(): Boolean {
+        if (linkSheet?.isOpen == true) { linkSheet?.dismiss(); return true }
+        if (askCard != null) { closeAskCard(); return true }
         if (zoom != null) {
             closeZoom()
             return true
@@ -976,6 +1137,7 @@ class ReaderScreen(
     }
 
     private fun loadChapter(startOff: Int = 0, resume: Boolean = false, landAtEnd: Boolean = false) {
+        clearTextSelection()
         val ch = chapters.optJSONObject(chapter) ?: return
         chars = ch.optInt("chars", 0)
         val href = ch.optString("href", "")
@@ -1131,6 +1293,7 @@ class ReaderScreen(
         return false
     }
     private fun showCached(c: RdCached, landAtEnd: Boolean) {
+        clearTextSelection()
         handler.removeCallbacks(bigRun)
         generation++
         loading = false
@@ -1164,6 +1327,7 @@ class ReaderScreen(
     }
 
     private fun refreshPage() {
+        clearTextSelection()
         val pg = pages.getOrNull(pageIndex) ?: return
         pageView.setPage(pg)
         pageView.invalidate()
@@ -1178,20 +1342,29 @@ class ReaderScreen(
 
     private fun currentPosition(): Pair<Int, Int> { val off = if (format == ReaderSettings.FORMAT_SCROLL) segmentStart + scrollView.position() else pages.getOrNull(pageIndex)?.start ?: 0; return chapter to off }
     private fun refreshChrome() { val off = currentPosition().second; val f = if (chars > 0) (off.toFloat() / chars).coerceIn(0f, 1f) else 0f; renderFooter(f, if (format == ReaderSettings.FORMAT_SCROLL) null else "${pageIndex + 1}/${pages.size} 页"); scheduleSave() }
-    private fun onScrollChanged() { scheduleSave(); val now = System.currentTimeMillis(); if (now - lastChromeAt >= 100L) { lastChromeAt = now; refreshChrome() } else { handler.removeCallbacks(scrollUi); handler.postDelayed(scrollUi, 120L) } }
+    private fun onScrollChanged() {
+        scheduleSave(); val now = System.currentTimeMillis(); if (now - lastChromeAt >= 100L) { lastChromeAt = now; refreshChrome() } else { handler.removeCallbacks(scrollUi); handler.postDelayed(scrollUi, 120L) }
+        val sr = scrollView.selRange
+        if (format == ReaderSettings.FORMAT_SCROLL && sr != null) {
+            if (!ReaderSelection.isVisible(scrollView.selLines, sr, scrollView.paddingTop.toFloat(), (scrollView.height - scrollView.paddingBottom).toFloat(), scrollView.offsetY())) clearTextSelection()
+            else { scrollView.selRects = ReaderSelection.highlightRects(scrollView.selLines, sr, textPaint, scrollView.offsetY()); scrollView.invalidate() }
+        }
+    }
     private fun buildFlow(): RdFlow { val w = scrollView.contentWidth; val cap = max(1, scrollView.contentHeight); return RdFlow.layout(lastBlocks, w, textPaint, scrollView.lineHeight) { name -> min(picHeight(name, imageDims, w), cap) } }
     private fun showActiveView() { val page = format == ReaderSettings.FORMAT_PAGE; pageView.visibility = if (page) View.VISIBLE else View.INVISIBLE; scrollView.visibility = if (page) View.INVISIBLE else View.VISIBLE }
     private fun applyFormat(next: String) {
         val target = ReaderSettings.normFormat(next); if (target == format) return
+        clearTextSelection()
         val keep = currentPosition().second; pageView.cancelTurn(); scrollView.cancelMotion(); format = target
         if (lastBlocks.isNotEmpty() && !loading) { if (format == ReaderSettings.FORMAT_SCROLL) { pages = emptyList(); pageIndex = 0; flow = buildFlow(); scrollView.setFlow(flow!!, (keep - segmentStart).coerceIn(0, max(0, segChars))) } else repaginate(keep) }
         showActiveView(); refreshChrome()
     }
-    private fun applyStyle(next: String) { val target = ReaderSettings.normStyle(next); if (target == style) return; style = target; pageView.style = target; pageView.cancelTurn(); pageView.invalidate() }
+    private fun applyStyle(next: String) { clearTextSelection(); val target = ReaderSettings.normStyle(next); if (target == style) return; style = target; pageView.style = target; pageView.cancelTurn(); pageView.invalidate() }
     private fun scrollNext() { if (!canTurn()) return; if (segmentStart + segChars < chars) { loadChapter(min(chars, segmentStart + segChars), false); return }; if (chapter < chapters.length() - 1) goToChapter(chapter + 1, landAtEnd = false) else Toast.show(this, "已经是最后一页") }
     private fun scrollPrev() { if (!canTurn()) return; if (segmentStart > 0) { loadChapter(max(0, segmentStart - MAX_CHAPTER), false); return }; if (chapter > 0) goToChapter(chapter - 1, landAtEnd = true) else Toast.show(this, "已经是第一页") }
     private fun openSettings() {
         if (tocOpen || settingsOpen || sheet != null) return
+        clearTextSelection()
         settingsOpen = true; scrollView.cancelMotion(); pageView.cancelTurn()
         sheet = BottomSheet(this, "阅读设置", buildSettingsContent(), colorOf = { readerColor(it) }) { sheet = null; settingsOpen = false }
         sheet?.show()
@@ -1249,6 +1422,7 @@ class ReaderScreen(
     }
 
     private fun cycleFont() {
+        clearTextSelection()
         val keep = currentPosition().second
         fontLevel = (fontLevel + 1) % fonts.size
         applyFont()
@@ -1272,6 +1446,7 @@ class ReaderScreen(
 
     private fun openToc() {
         if (tocOpen || settingsOpen || sheet != null) return
+        clearTextSelection()
         tocOpen = true
         scrollView.cancelMotion(); pageView.cancelTurn()
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -1375,6 +1550,7 @@ class ReaderScreen(
 
     private fun openImage(name: String) {
         val bmp = imageCache[name] ?: return
+        clearTextSelection()
         closeZoom()
         val host = FrameLayout(context).apply { setBackgroundColor(readerColor(T.color.scrim)) }
         val zv = ZoomView(context).apply {
@@ -1406,6 +1582,7 @@ class ReaderScreen(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        clearTextSelection(); positionAskCard()
         if (!opened || (lastBlocks.isEmpty() && pages.isEmpty()) || (w == oldw && h == oldh)) return
         val keep = currentPosition().second
         clearChapterCache()
@@ -1419,6 +1596,7 @@ class ReaderScreen(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        closeAskCard(); clearTextSelection()
         handler.removeCallbacksAndMessages(null)
         scrollView.cancelMotion(); pageView.cancelTurn()
         back?.cancel()
@@ -1426,6 +1604,352 @@ class ReaderScreen(
         for (b in imageCache.values) if (!b.isRecycled) b.recycle()
         imageCache.clear()
         clearChapterCache()
+    }
+
+    /* ---------------- 选中文字与问 AI（M2） ---------------- */
+
+    fun setAgentWiring(w: AgentWiring) { askWiring = w }
+    private fun clearTextSelection() {
+        pageView.clearSelection(); scrollView.clearSelection()
+        if (::selActionBar.isInitialized) selActionBar.visibility = View.GONE
+    }
+
+    private fun onTextSel(v: View, range: SelRange?, rects: List<SelRect>, dragging: Boolean) {
+        if (controlsOn && range != null && !dragging) { controlsOn = false; topBar.visibility = View.INVISIBLE }; val bar = selActionBar
+        val active = if (v === pageView) pageView.selRange != null else scrollView.selRange != null
+        if (range == null || rects.isEmpty() || dragging || controlsOn || askCard != null || !active) { bar.visibility = View.GONE; return }
+        bar.measure(MeasureSpec.makeMeasureSpec(max(1, width), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val bw = bar.measuredWidth; val bh = bar.measuredHeight.coerceAtLeast(context.dp(T.size.touch)); val l = context.dp(T.space.l)
+        val left = (((rects.first().left + rects.last().right) / 2f - bw / 2f).toInt()).coerceIn(l, maxOf(l, width - bw - l))
+        val topLimit = safeTop + l; val aboveTop = (rects.first().top - context.dp(T.space.s) - bh).toInt()
+        val top = if (aboveTop >= topLimit) aboveTop else maxOf(topLimit, minOf((height - safeBottom - l - bh).toInt(), (rects.last().bottom + context.dp(T.space.s)).toInt()))
+        bar.layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = left; topMargin = top }
+        bar.visibility = View.VISIBLE
+    }
+
+    private fun openAskFromSelection() {
+        val usePage = pageView.selRange != null
+        val lines = if (usePage) pageView.selLines else scrollView.selLines
+        val r = (if (usePage) pageView.selRange else scrollView.selRange) ?: return
+        val rects = if (usePage) pageView.selRects else scrollView.selRects
+        val text = ReaderSelection.extractText(lines, r, ReaderSelection.MAX_QUOTE_CHARS); if (text.isBlank()) { clearTextSelection(); return }
+        val anchor = rects.firstOrNull()?.top ?: (safeTop + context.dp(T.space.l)).toFloat()
+        clearTextSelection(); openAskCard(SelectionQuote(bookId, bookTitle, chapter, chapterTitle(), text, anchor))
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val card = askCard
+        if (card != null) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val r = Rect(); card.getGlobalVisibleRect(r)
+                outsideTouchActive = !r.contains(ev.rawX.toInt(), ev.rawY.toInt())
+                if (outsideTouchActive) { hideAskKeyboard(); return true }
+            } else if (outsideTouchActive) {
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) outsideTouchActive = false
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private val readerListener = object : ReaderAskListener {
+        override fun onReaderDelta(json: String) {
+            if (askCard == null) return
+            try { val o = JSONObject(json); val rid = o.optString("runId"); when (o.optString("kind")) {
+                "text" -> if (askState.appendDelta(rid, o.optString("text"))) updateTurnRow(rid, false)
+                "tool" -> if (askState.onToolStatus(rid)) updateTurnRow(rid, false)
+            } } catch (_: Exception) {}
+        }
+        override fun onReaderDone(json: String) {
+            try { val o = JSONObject(json); val rid = o.optString("runId")
+                if (askState.finish(rid, o.optString("stop", "done"), o.optString("error").takeIf { it.isNotBlank() })) updateTurnRow(rid, true)
+            } catch (_: Exception) {}
+        }
+        override fun onReaderDegraded(json: String) {
+            try { if (askCard != null && JSONObject(json).optString("runId") == askState.activeRunId) { askState.errorText = "网络或模型暂时不可用，已保留部分回答"; renderAskError() } } catch (_: Exception) {}
+        }
+    }
+
+    private fun bgAsk(v: View, res: Int, rad: Float) { askBgs.add(Triple(v, res, rad)); v.background = rounded(readerColor(res), context.dp(rad).toFloat()) }
+    private fun askTv(text: String, tok: FontToken, colorRes: Int, tagStr: String? = null, onClick: (() -> Unit)? = null): TextView = TextView(context).apply {
+        tag = tagStr; this.text = text; applyFont(tok, null); setTextColor(readerColor(colorRes)); askTints.add(this to colorRes); gravity = Gravity.CENTER_VERTICAL
+        if (onClick != null) { minHeight = context.dp(T.size.touch); isClickable = true; setOnClickListener { onClick() } }
+    }
+    private fun askLp(h: Int = LayoutParams.WRAP_CONTENT, top: Float = T.space.xs) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, h).apply { topMargin = context.dp(top) }
+
+    private fun paintAskThemes() {
+        for ((v, res, rad) in askBgs) v.background = rounded(readerColor(res), context.dp(rad).toFloat())
+        for ((t, res) in askTints) t.setTextColor(readerColor(res))
+        if (::selActionBar.isInitialized) { selActionBar.setTextColor(readerColor(T.color.ink)); selActionBar.background = rounded(readerColor(T.color.surface), context.dp(T.radius.pill).toFloat(), strokePx = context.hairline(), strokeColor = readerColor(T.color.line)) }
+        askInput?.setHintTextColor(readerColor(T.color.ink3))
+        askCard?.background = rounded(readerColor(T.color.surface2), context.dp(T.radius.sheet).toFloat(), strokePx = context.hairline(), strokeColor = readerColor(T.color.line))
+    }
+
+    private fun openAskCard(quote: SelectionQuote) {
+        closeAskCard(); if (zoom != null) closeZoom()
+        askQuote = quote; askState = ReaderAskState(); choiceMade = false; recentSessionId = null
+        val w = askWiring
+        if (w != null) w.prefs.setWorkspace(bookWorkspace(quote.bookId), SLOT_READER)
+        val card = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "reader-ask-card"; setPadding(context.dp(T.space.m), context.dp(T.space.m), context.dp(T.space.m), context.dp(T.space.m)); elevation = context.dp(T.space.s).toFloat() }
+        val header = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val tagChip = askTv("问 AI", T.font.micro, T.color.ink2, "reader-ask-tag").apply { bgAsk(this, T.color.surface3, T.radius.chip); setPadding(context.dp(T.space.s), context.dp(T.space.xs), context.dp(T.space.s), context.dp(T.space.xs)) }
+        header.addView(tagChip)
+        header.addView(askTv(chapterTitle(), T.font.micro, T.color.ink3, "reader-ask-source").apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = context.dp(T.space.s) })
+        header.addView(askTv("历史", T.font.caption, T.color.accent, "reader-ask-history") { openReaderHistory() }.apply { contentDescription = "阅读问答历史"; gravity = Gravity.CENTER; setPadding(context.dp(T.space.s), 0, context.dp(T.space.s), 0) })
+        header.addView(askTv("×", T.font.title, T.color.ink2, "reader-ask-close") { closeAskCard() }.apply { contentDescription = "关闭问答框"; gravity = Gravity.CENTER }, LinearLayout.LayoutParams(context.dp(T.size.touch), context.dp(T.size.touch)))
+        card.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        val choiceBar = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "reader-ask-session-choice"; visibility = View.GONE; setPadding(0, context.dp(T.space.xs), 0, context.dp(T.space.xs)) }
+        choiceBar.addView(askTv("本书已有阅读问答", T.font.micro, T.color.ink3))
+        val cRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        cRow.addView(askTv("继续上次", T.font.caption, T.color.ink, "reader-ask-continue") { continueRecentSession() }.apply { gravity = Gravity.CENTER; bgAsk(this, T.color.surface, T.radius.pill); setPadding(context.dp(T.space.m), context.dp(T.space.s), context.dp(T.space.m), context.dp(T.space.s)) })
+        cRow.addView(askTv("新会话", T.font.caption, T.color.onAccent, "reader-ask-fresh") { chooseFreshSession() }.apply { gravity = Gravity.CENTER; bgAsk(this, T.color.accent, T.radius.pill); setPadding(context.dp(T.space.m), context.dp(T.space.s), context.dp(T.space.m), context.dp(T.space.s)) }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(T.space.s) })
+        choiceBar.addView(cRow, askLp(LayoutParams.WRAP_CONTENT))
+        card.addView(choiceBar, askLp(LayoutParams.WRAP_CONTENT, 0f)); askChoiceBar = choiceBar
+
+        val qBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; bgAsk(this, T.color.surface, T.radius.card); setPadding(context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s)) }
+        qBox.addView(askTv("《${quote.bookTitle}》 · ${chapterTitle()}", T.font.micro, T.color.ink2, "reader-ask-quote-title"))
+        qBox.addView(askTv(quote.shortSnippet(80), T.font.caption, T.color.ink3, "reader-ask-quote-text").apply { maxLines = 2 }, askLp(LayoutParams.WRAP_CONTENT, 0f))
+        card.addView(qBox, askLp(LayoutParams.WRAP_CONTENT))
+
+        val qa = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "reader-ask-qa-panel" }
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "reader-ask-thread-box" }
+        val ts = object : ScrollView(context) { override fun onMeasure(w: Int, h: Int) { super.onMeasure(w, MeasureSpec.makeMeasureSpec(threadCapH, MeasureSpec.AT_MOST)) } }
+        ts.tag = "reader-ask-thread-scroll"; ts.addView(box); ts.visibility = View.GONE; qa.addView(ts, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val input = EditText(context).apply {
+            tag = "reader-ask-input"; hint = "就选中内容提问…"; minLines = 2; maxLines = 4; gravity = Gravity.TOP or Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE; isVerticalScrollBarEnabled = true
+            applyFont(T.font.body, null); setTextColor(readerColor(T.color.ink)); setHintTextColor(readerColor(T.color.ink3)); bgAsk(this, T.color.surface, T.radius.card)
+            setPadding(context.dp(T.space.m), context.dp(T.space.m), context.dp(T.space.m), context.dp(T.space.m))
+            addTextChangedListener(object : android.text.TextWatcher { override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}; override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { refreshAskButtons() }; override fun afterTextChanged(e: android.text.Editable?) {} })
+        }
+        qa.addView(input, askLp(LayoutParams.WRAP_CONTENT)); card.addView(qa, askLp(LayoutParams.WRAP_CONTENT)); qaPanel = qa; threadBox = box; threadScroll = ts; askInput = input
+
+        val hp = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "reader-ask-history-panel"; visibility = View.GONE }
+        val hAct = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        hAct.addView(askTv("新提问", T.font.caption, T.color.accent, "reader-ask-new") { chooseFreshSession() }.apply { gravity = Gravity.CENTER; setPadding(context.dp(T.space.m), 0, context.dp(T.space.m), 0) })
+        hAct.addView(askTv("返回", T.font.caption, T.color.ink2, "reader-ask-history-back") { askState.mode = ReaderAskMode.QA; syncAskMode() }.apply { gravity = Gravity.CENTER; setPadding(context.dp(T.space.m), 0, context.dp(T.space.m), 0) }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(T.space.s) })
+        hp.addView(hAct)
+        val hList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        hp.addView(hList, askLp(LayoutParams.WRAP_CONTENT, 0f)); historyListBox = hList
+        val hEmpty = askTv("还没有阅读问答", T.font.micro, T.color.ink3, "reader-ask-history-empty").apply { visibility = View.GONE }; hp.addView(hEmpty); historyEmpty = hEmpty
+        card.addView(hp, askLp(LayoutParams.WRAP_CONTENT)); historyPanel = hp
+
+        card.addView(askTv("", T.font.caption, T.color.accent, "reader-ask-error").apply { visibility = View.GONE }); askErrorView = card.getChildAt(card.childCount - 1) as TextView
+        val foot = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        foot.addView(askTv("取消", T.font.body, T.color.ink2, "reader-ask-cancel") {
+            val rid = askState.activeRunId; if (rid != null) { askWiring?.cancelReader(rid); refreshAskButtons() } else closeAskCard()
+        }.apply { contentDescription = "取消"; gravity = Gravity.CENTER; setPadding(context.dp(T.space.m), context.dp(T.space.s), context.dp(T.space.m), context.dp(T.space.s)) })
+        foot.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        foot.addView(askTv("提问", T.font.caption, T.color.onAccent, "reader-ask-submit") { submitAsk() }.apply { contentDescription = "提问"; gravity = Gravity.CENTER; bgAsk(this, T.color.accent, T.radius.pill); setPadding(context.dp(T.space.l), context.dp(T.space.s), context.dp(T.space.l), context.dp(T.space.s)) })
+        card.addView(foot, askLp(LayoutParams.WRAP_CONTENT, T.space.s)); askFooter = foot; askCard = card; cancelBtn = foot.getChildAt(0) as TextView; submitBtn = foot.getChildAt(2) as TextView
+        paintAskThemes(); refreshAskButtons()
+        addView(card, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)); positionAskCard()
+        card.alpha = 0f; card.animate().alpha(1f).setDuration(context.motionDuration(T.motion.fast)).setInterpolator(android.view.animation.PathInterpolator(T.motion.ease.x1, T.motion.ease.y1, T.motion.ease.x2, T.motion.ease.y2)).start()
+        val listener = object : android.view.ViewTreeObserver.OnGlobalLayoutListener { override fun onGlobalLayout() { positionAskCard() } }
+        askLayoutListener = listener; viewTreeObserver.addOnGlobalLayoutListener(listener)
+        if (w != null) {
+            w.addReaderListener(readerListener)
+            val gen = askCardGen; val ws = bookWorkspace(quote.bookId); val sid = w.prefs.currentSessionId(SLOT_READER); val restore = !w.prefs.isDraft(SLOT_READER)
+            Thread {
+                val hs = runCatching { w.historySessions(1, 0, ws) }.getOrDefault("{}")
+                val o = try { JSONObject(hs) } catch (_: Exception) { null }
+                val total = o?.optInt("total", 0) ?: 0
+                val first = try { o?.optJSONArray("sessions")?.optJSONObject(0)?.optString("sessionId", "") } catch (_: Exception) { "" }.orEmpty()
+                val hist = if (restore) runCatching { w.historyFor(sid, 60) }.getOrNull() else null
+                handler.post {
+                    if (gen != askCardGen || askCard == null) return@post
+                    if (hist != null && askState.turns.isEmpty() && !choiceMade) { askState.loadPairs(sid, pairHistoryMessages(hist)); rebuildThread() }
+                    if (total > 0) { recentSessionId = first; if (!choiceMade) askChoiceBar?.visibility = View.VISIBLE }
+                    positionAskCard()
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        focusAskInput()
+    }
+
+    private fun focusAskInput() { val inp = askInput ?: return; inp.requestFocus(); (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)?.showSoftInput(inp, 0) }
+    private fun hideAskKeyboard() { (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)?.hideSoftInputFromWindow((askInput ?: this).windowToken, 0) }
+
+    private fun rebuildThread() {
+        val box = threadBox ?: return; box.removeAllViews(); val turns = askState.turns
+        threadScroll?.visibility = if (turns.isEmpty()) View.GONE else View.VISIBLE
+        for (t in turns) {
+            val wrap = FrameLayout(context).apply { tag = "reader-ask-user-msg"; addView(askTv(t.question, T.font.caption, T.color.ink).apply { bgAsk(this, T.color.surface, T.radius.card); setPadding(context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s), context.dp(T.space.s)) }, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END)) }
+            box.addView(wrap, askLp(LayoutParams.WRAP_CONTENT, T.space.s))
+            val ai = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "reader-ask-ai-msg" }
+            box.addView(ai, askLp(LayoutParams.WRAP_CONTENT, T.space.s))
+            if (t.answer.isNotEmpty()) { ai.visibility = View.VISIBLE; AgentMarkdown.bind(context, ai, t.answer.toString(), t.streaming, { showReaderLinkSheet(it) }, { readerColor(it) }) } else ai.visibility = View.GONE
+            val st = askTv(t.status, T.font.micro, T.color.ink3, "reader-ask-status"); st.visibility = if (t.status.isBlank()) View.GONE else View.VISIBLE
+            box.addView(st, askLp(LayoutParams.WRAP_CONTENT, T.space.xs))
+        }
+        refreshAskButtons(); positionAskCard()
+    }
+
+    private fun updateTurnRow(rid: String, done: Boolean) {
+        val i = askState.turns.indexOfLast { it.runId == rid }; val box = threadBox ?: return
+        if (i < 0 || box.childCount <= 3 * i + 2) return
+        val t = askState.turns[i]; val ai = box.getChildAt(3 * i + 1) as? LinearLayout ?: return; val st = box.getChildAt(3 * i + 2) as? TextView
+        if (t.answer.isNotEmpty()) {
+            ai.visibility = View.VISIBLE
+            if (done) AgentMarkdown.bindLive(context, ai, t.answer.toString(), true, android.os.SystemClock.uptimeMillis(), { showReaderLinkSheet(it) }, { readerColor(it) })
+            else AgentMarkdown.bindLive(context, ai, t.answer.toString(), false, android.os.SystemClock.uptimeMillis(), { showReaderLinkSheet(it) }, { readerColor(it) })
+        } else ai.visibility = View.GONE
+        if (st != null) { st.text = t.status; st.visibility = if (t.status.isBlank()) View.GONE else View.VISIBLE }
+        if (done) { refreshAskButtons(); renderAskError() }
+    }
+
+    private fun refreshAskButtons() {
+        val busy = askState.activeRunId != null; val hasQ = askInput?.text?.toString()?.trim()?.isNotEmpty() == true
+        submitBtn?.let { it.isEnabled = !busy && hasQ; it.alpha = if (it.isEnabled) 1f else 0.45f; it.text = if (busy) "思考中…" else "提问"; it.contentDescription = "提问" }
+        cancelBtn?.let { it.text = if (busy) "停止" else "取消"; it.contentDescription = if (busy) "停止生成" else "取消" }
+        renderAskError()
+    }
+    private fun renderAskError() { askErrorView?.let { it.text = askState.errorText.orEmpty(); it.visibility = if (askState.errorText.isNullOrBlank()) View.GONE else View.VISIBLE } }
+
+    private fun submitAsk() {
+        if (askState.activeRunId != null) return
+        val input = askInput ?: return; val q = input.text.toString().trim(); if (q.isEmpty()) return
+        val quote = askQuote ?: return
+        val w = askWiring ?: run { askState.errorText = "智能体还没准备好，稍后再试"; renderAskError(); return }
+        if (!w.prefs.configured()) { askState.errorText = "请先到智能体页设置里填模型 key"; renderAskError(); return }
+        if (!choiceMade && recentSessionId != null) { w.prefs.openSession(recentSessionId!!, SLOT_READER); askState.sessionId = recentSessionId; choiceMade = true; askChoiceBar?.visibility = View.GONE }
+        val raw = w.sendReader(q, quote.contextBlock(q), quote.bookId)
+        if (raw.startsWith("ERROR")) {
+            askState.errorText = when {
+                raw.contains("E_BUSY") -> "上一轮还没结束"
+                raw.contains("E_SYNTAX") || raw.contains("还没配好模型") -> "请先到智能体页设置里填模型 key"
+                else -> raw.lineSequence().firstOrNull().orEmpty().replace(Regex("^ERROR\\s+[^:：]*[:：]\\s*"), "").ifEmpty { raw }
+            }
+            renderAskError(); return
+        }
+        val rid = try { JSONObject(raw).optString("runId", "") } catch (_: Exception) { "" }
+        if (rid.isNotEmpty() && askState.beginRun(rid, q, quote.text)) {
+            askState.sessionId = w.prefs.currentSessionId(SLOT_READER); choiceMade = true; askChoiceBar?.visibility = View.GONE
+            input.setText(""); hideAskKeyboard(); rebuildThread(); threadScroll?.post { threadScroll?.fullScroll(View.FOCUS_DOWN) }
+        } else { askState.errorText = "上一轮还没结束"; renderAskError() }
+    }
+
+    private fun continueRecentSession() {
+        val w = askWiring ?: return; val ws = bookWorkspace(askQuote?.bookId.orEmpty()); val gen = askCardGen; val known = recentSessionId
+        Thread {
+            val target = known ?: runCatching { JSONObject(w.historySessions(1, 0, ws)).optJSONArray("sessions")?.optJSONObject(0)?.optString("sessionId", "") }.getOrNull().orEmpty()
+            val raw = if (target.isNotBlank()) w.historyFor(target, 60) else null
+            handler.post {
+                if (gen != askCardGen || askCard == null) return@post
+                if (raw != null && target.isNotBlank()) { w.prefs.openSession(target, SLOT_READER); askState.loadPairs(target, pairHistoryMessages(raw)) }
+                choiceMade = true; askChoiceBar?.visibility = View.GONE; askState.mode = ReaderAskMode.QA; syncAskMode(); rebuildThread()
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun chooseFreshSession() {
+        val w = askWiring ?: return
+        w.prefs.setWorkspace(bookWorkspace(askQuote?.bookId.orEmpty()), SLOT_READER); w.prefs.newSession(SLOT_READER)
+        askState.resetForNewSession(); choiceMade = true; askChoiceBar?.visibility = View.GONE
+        askState.mode = ReaderAskMode.QA; syncAskMode(); rebuildThread(); focusAskInput()
+    }
+
+    private fun syncAskMode() {
+        val hist = askState.mode == ReaderAskMode.HISTORY
+        qaPanel?.visibility = if (hist) View.GONE else View.VISIBLE; historyPanel?.visibility = if (hist) View.VISIBLE else View.GONE
+        askFooter?.visibility = if (hist) View.GONE else View.VISIBLE
+        if (hist) renderReaderHistory(); positionAskCard()
+    }
+
+    private fun openReaderHistory() {
+        if (askState.activeRunId != null) { askState.errorText = "先停止这一轮"; renderAskError(); return }
+        askState.mode = ReaderAskMode.HISTORY; choiceMade = true; askChoiceBar?.visibility = View.GONE
+        syncAskMode(); loadReaderHistory(true)
+    }
+
+    private fun loadReaderHistory(reset: Boolean) {
+        val w = askWiring ?: return; if (histLoading) return
+        histLoading = true; if (reset) histItems.clear(); renderReaderHistory()
+        val gen = askCardGen; val off = histItems.size; val ws = bookWorkspace(askQuote?.bookId.orEmpty())
+        Thread {
+            val raw = runCatching { w.historySessions(20, off, ws) }.getOrDefault("{\"sessions\":[],\"total\":0}")
+            handler.post {
+                if (gen != askCardGen || askCard == null) return@post
+                histLoading = false
+                histTotal = try { JSONObject(raw).optInt("total", 0) } catch (_: Exception) { 0 }
+                val parsed = parseHistorySessions(raw); if (reset) histItems.clear()
+                val seen = histItems.mapTo(HashSet()) { it.sessionId }; histItems.addAll(parsed.filter { it.sessionId !in seen })
+                renderReaderHistory(); positionAskCard()
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun renderReaderHistory() {
+        val box = historyListBox ?: return; box.removeAllViews(); val now = System.currentTimeMillis()
+        for (item in histItems) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL; tag = "reader-ask-history-item"; minimumHeight = context.dp(T.size.touch); isClickable = true; contentDescription = item.title
+                setPadding(context.dp(T.space.xs), context.dp(T.space.s), context.dp(T.space.xs), context.dp(T.space.s))
+                setOnClickListener { openReaderHistorySession(item.sessionId) }
+            }
+            row.addView(askTv(item.title, T.font.body, T.color.ink).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            row.addView(askTv("${historyTime(item.updatedAt, now)} · ${item.count} 条", T.font.micro, T.color.ink3))
+            box.addView(row, askLp(LayoutParams.WRAP_CONTENT, 0f))
+        }
+        if (histTotal > histItems.size || histLoading) box.addView(askTv(if (histLoading) "正在加载…" else "加载更多", T.font.caption, T.color.accent, "reader-ask-load-more") { if (!histLoading) loadReaderHistory(false) }.apply { gravity = Gravity.CENTER })
+        historyEmpty?.visibility = if (histTotal == 0 && !histLoading) View.VISIBLE else View.GONE
+    }
+
+    private fun openReaderHistorySession(sid: String) {
+        val w = askWiring ?: return; val gen = askCardGen
+        Thread {
+            val raw = w.historyFor(sid, 60)
+            handler.post {
+                if (gen != askCardGen || askCard == null) return@post
+                w.prefs.openSession(sid, SLOT_READER); askState.loadPairs(sid, pairHistoryMessages(raw))
+                askState.mode = ReaderAskMode.QA; syncAskMode(); rebuildThread()
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun positionAskCard() {
+        val card = askCard ?: return; if (width <= 0 || height <= 0) return
+        val l = context.dp(T.space.l); val cw = minOf(width - 2 * l, context.dp(420f)).coerceAtLeast(1); val topLimit = safeTop + l
+        val vis = Rect(); getWindowVisibleDisplayFrame(vis); val kb = vis.bottom
+        val bottomLimit = maxOf(topLimit + context.dp(T.size.touch), if (kb > 0 && kb < height - context.dp(80f)) kb else height - safeBottom - l)
+        threadCapH = (((bottomLimit - topLimit) * 0.55f).toInt()).coerceAtMost(context.dp(320f)).coerceAtLeast(context.dp(80f))
+        card.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val ch = card.measuredHeight; val anchor = (askQuote?.anchorTop ?: topLimit.toFloat()); val s = context.dp(T.space.s)
+        val below = bottomLimit - (anchor + s).toInt(); val above = (anchor - s).toInt() - topLimit
+        var top = when { below >= ch -> (anchor + s).toInt(); above >= ch && above > below -> (anchor - ch - s).toInt(); else -> topLimit }
+        if (top + ch > bottomLimit) top = maxOf(topLimit, bottomLimit - ch)
+        val lp = (card.layoutParams as? LayoutParams) ?: LayoutParams(cw, LayoutParams.WRAP_CONTENT)
+        lp.width = cw; lp.height = LayoutParams.WRAP_CONTENT; lp.leftMargin = ((width - cw) / 2).coerceIn(l, maxOf(l, width - cw - l)); lp.topMargin = maxOf(topLimit, top); card.layoutParams = lp
+    }
+
+    private fun closeAskCard() {
+        askCardGen++; linkSheet?.dismiss(immediate = true); linkSheet = null
+        askWiring?.removeReaderListener(readerListener)
+        askState.activeRunId?.let { askWiring?.cancelReader(it) }
+        hideAskKeyboard()
+        askLayoutListener?.let { try { viewTreeObserver.removeOnGlobalLayoutListener(it) } catch (_: Exception) {} }; askLayoutListener = null
+        askCard?.let { removeView(it) }; askCard = null; askBgs.clear(); askTints.clear()
+        threadBox = null; threadScroll = null; askInput = null; submitBtn = null; cancelBtn = null; askErrorView = null
+        qaPanel = null; historyPanel = null; historyListBox = null; historyEmpty = null; askFooter = null; askChoiceBar = null
+        outsideTouchActive = false; histItems.clear(); histTotal = 0; histLoading = false
+    }
+
+    private fun showReaderLinkSheet(url: String) {
+        if (!AgentMarkdown.isSafeLink(url) || linkSheet?.isOpen == true) return
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fun ltv(s: String, col: Int) = TextView(context).apply { text = s; applyFont(T.font.caption, null); setTextColor(readerColor(col)) }
+        fun lbtn(s: String, onClick: () -> Unit) = ltv(s, T.color.accent).apply { gravity = Gravity.CENTER; minHeight = context.dp(T.size.touch); isClickable = true; setOnClickListener { onClick() }; setBackground(rounded(readerColor(T.color.surface2), context.dp(T.radius.chip).toFloat())); setPadding(context.dp(T.space.m), 0, context.dp(T.space.m), 0) }
+        content.addView(ltv(android.net.Uri.parse(url).host.orEmpty().ifBlank { url }, T.color.ink2))
+        content.addView(ltv(url, T.color.accent).apply { setTextIsSelectable(true) }, askLp(LayoutParams.WRAP_CONTENT))
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(lbtn("取消") { linkSheet?.dismiss() })
+        row.addView(lbtn("打开链接") {
+            if (AgentMarkdown.isSafeLink(url)) runCatching { val it = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)); if (context !is android.app.Activity) it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK); context.startActivity(it) }.onFailure { Toast.show(this@ReaderScreen, "无法打开链接") }
+            linkSheet?.dismiss(); linkSheet = null
+        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(T.space.s) })
+        content.addView(row, askLp(LayoutParams.WRAP_CONTENT, T.space.m))
+        linkSheet = BottomSheet(this, "打开外部链接", content, colorOf = { readerColor(it) }) { linkSheet = null }; linkSheet?.show()
     }
 
     companion object {

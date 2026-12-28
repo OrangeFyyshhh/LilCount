@@ -95,7 +95,7 @@ class AgentHistoryTest : S2TestBase() {
         openStore(EMPTY)
         val s = createForTest(appCtx, ds)
         rawDb().use { db ->
-            assertEquals(6, userVersion(db))
+            assertEquals(7, userVersion(db))
             db.rawQuery("SELECT session_id FROM agent_run WHERE id='r1'", null).use { c ->
                 assertTrue(c.moveToFirst()); assertEquals("legacy", c.getString(0))
             }

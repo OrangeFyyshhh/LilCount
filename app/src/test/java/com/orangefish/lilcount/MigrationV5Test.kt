@@ -21,7 +21,7 @@ class MigrationV5Test : S2TestBase() {
     }
     private fun schema(db: SQLiteDatabase): List<String> {
         val out = ArrayList<String>()
-        db.rawQuery("SELECT name, sql FROM sqlite_master WHERE name NOT IN ('agent_session','agent_queue','agent_run','idx_run_session') ORDER BY name", null)
+        db.rawQuery("SELECT name, sql FROM sqlite_master WHERE name NOT IN ('agent_session','agent_queue','agent_run','idx_run_session','idx_run_ws_session') ORDER BY name", null)
             .use { c -> while (c.moveToNext()) out.add(c.getString(0) + "|" + (if (c.isNull(1)) "" else c.getString(1))) }
         return out
     }
@@ -37,7 +37,7 @@ class MigrationV5Test : S2TestBase() {
     @Test fun newDbZeroToFiveCreatesBothTablesAndHidesFromWhitelist() {
         openStore(EMPTY)
         rawDb().use { db ->
-            assertEquals(6, userVersion(db)); val t = tables(db)
+            assertEquals(7, userVersion(db)); val t = tables(db)
             assertTrue(t.contains("agent_session")); assertTrue(t.contains("agent_queue"))
             assertTrue(runCols(db).contains("session_id"))
             assertFalse(Schema.TABLES.contains("agent_session")); assertFalse(Schema.TABLES.contains("agent_queue"))
@@ -64,7 +64,7 @@ class MigrationV5Test : S2TestBase() {
         }
         openStore(EMPTY)
         rawDb().use { db ->
-            assertEquals(6, userVersion(db)); val t = tables(db)
+            assertEquals(7, userVersion(db)); val t = tables(db)
             assertTrue(t.contains("agent_session")); assertTrue(t.contains("agent_queue"))
             assertTrue(runCols(db).contains("session_id"))
             assertEquals(beforeSchema, schema(db)); assertEquals(beforeCounts, oldCounts(db))

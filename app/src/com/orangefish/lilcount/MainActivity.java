@@ -736,6 +736,7 @@ public class MainActivity extends Activity {
                         if (sidebar != null) sidebar.onContentChanged();
                         return Unit.INSTANCE;
                     });
+            readerScreen.setAgentWiring(agent);
             root.addView(readerScreen, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
@@ -768,6 +769,7 @@ public class MainActivity extends Activity {
                         () -> confirmCenter != null && confirmCenter.onBack());
             }
         });
+        if (agent != null) agent.setReaderConfirmHandler(json -> { if (confirmCenter != null) confirmCenter.onCard(json); });
     }
 
     /** C2：重建后把 CardRegistry 内存里的待确认卡重新挂到新的全局确认层。 */
@@ -824,8 +826,11 @@ public class MainActivity extends Activity {
         if (agentScreen != null) agentScreen.addSystemMessage(msg);
     }
 
+    private void addMsgUnlessReader(boolean fromReader, String msg) { if (!fromReader) addSystemMessage(msg); }
+
     /** M6：确认卡结果处理（语义同 AgentScreen），再刷新侧边栏当前页。 */
     private void onConfirmResult(ConfirmCardData card, String button, String raw) {
+        boolean fromReader = card.getRunId() != null && card.getRunId().startsWith("rr");
         org.json.JSONObject o = null;
         try { o = new org.json.JSONObject(raw); } catch (Throwable ignored) {}
         Object mirror = o == null ? null : o.opt("mirror");
@@ -839,26 +844,26 @@ public class MainActivity extends Activity {
                 case "book_delete": msg = "没删"; break;
                 default: break;
             }
-            if (!msg.isEmpty()) addSystemMessage(msg);
+            if (!msg.isEmpty()) addMsgUnlessReader(fromReader, msg);
             toastRoot("已取消");
         } else {
             String kind = o == null ? "" : o.optString("kind", "");
             if ("ledger".equals(kind)) {
-                addSystemMessage("已记下");
+                addMsgUnlessReader(fromReader, "已记下");
                 toastRoot("已记下");
             } else if ("memory".equals(kind)) {
                 boolean keep = "keep".equals(button);
-                addSystemMessage(keep ? "已放入待处理 · 去记忆页查看" : "记住了");
+                addMsgUnlessReader(fromReader, keep ? "已放入待处理 · 去记忆页查看" : "记住了");
                 toastRoot(keep ? "先放着" : "记住了");
             } else if ("proposal".equals(kind)) {
-                addSystemMessage("方案已更新到 v" + o.optInt("version", 0) + " · 查看");
+                addMsgUnlessReader(fromReader, "方案已更新到 v" + o.optInt("version", 0) + " · 查看");
                 toastRoot("方案已更新");
             } else if ("book_delete".equals(kind)) {
                 String book = o.optString("book", "");
                 if (!book.isEmpty()) {
                     if (BookStore.delete(this, book)) {
                         if (agent != null) agent.dropBookIndex(book);
-                        addSystemMessage("已删除这本书");
+                        addMsgUnlessReader(fromReader, "已删除这本书");
                         toastRoot("已删除");
                     } else {
                         toastRoot("删不掉，再试一次");

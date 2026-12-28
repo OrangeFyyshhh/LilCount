@@ -65,7 +65,7 @@ class S2MigrationV2Test : S2TestBase() {
     fun migratesToV2AndIsIdempotent() {
         openStore(RAW)
         rawDb().use { db ->
-            assertEquals("user_version 必须是 6（agent-history v6）", 6, userVersion(db))
+            assertEquals("user_version 必须是 7（reader-ask-ai v7）", 7, userVersion(db))
             val t = tables(db)
             for (n in V2_TABLES) assertTrue("缺表 $n", t.contains(n))
             for (n in listOf("ledger", "portfolio", "pref", "meta", "v_ledger", "v_month", "v_cat", "v_portfolio")) {
@@ -134,7 +134,7 @@ class S2MigrationV2Test : S2TestBase() {
         }
         openStore(RAW)
         rawDb().use { db ->
-            assertEquals(6, userVersion(db))
+            assertEquals(7, userVersion(db))
             val t = tables(db)
             for (n in V2_TABLES) assertTrue("v1→v2 缺表 $n", t.contains(n))
             assertEquals("S1 数据不丢", 1, count("ledger"))
@@ -150,6 +150,6 @@ class S2MigrationV2Test : S2TestBase() {
         assertTrue("agent_run 不得进白名单", !Schema.TABLES.contains("agent_run"))
         assertTrue("agent_msg 不得进白名单", !Schema.TABLES.contains("agent_msg"))
         assertTrue("book_vec 不进白名单", !Schema.TABLES.contains("book_vec"))
-        assertEquals(6, Schema.USER_VERSION)
+        assertEquals(7, Schema.USER_VERSION)
     }
 }
