@@ -951,3 +951,34 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 **未决问题（Codex 设计时标 `Q` 交回，不自行拍板）**：`Q1` Markdown 库选型与本机可获取性；`Q2` 流式增量渲染策略（未闭合语法如何处理）；`Q3` 工作区数据模型、旧数据迁移口径、阅读工作区历史的查看入口；`Q4` 阅读问答是否携带书名 / 章节 / 选中原文作为上下文；`Q5` 选区是否允许跨段 / 跨页、图片是否不可选；`Q6` 浮动框文案与主按钮语义。
 
 **流程与并行约束**：两个需求各 1 个独立 Codex 设计会话（`design/agent-markdown/`、`design/reader-ask-ai/`）。M1 与 M2（工作区改造）都会改 `ui/AgentScreen.kt` 与 agent 会话层，**实现必须串行**（先两份 spec 定稿，再按合并基线依次派 pi worker / 合并），不并行改同一文件。spec 阶段不做 git 写操作，由协调者统一提交。
+
+#### 拍板更新（2026-12-26，用户逐条确认，覆盖上文相应口径）
+
+- **M2 工作区模型改判**：工作区 = 一个文件夹，**一本书一个工作区**（`workspace` 一列取值 `book:<bookId>`，**不加 `book_id` 列、不建新表**）；同一本书的新旧会话都在该书工作区里，不同书互不串；进书提问时**可选「继续上次 / 新会话」**，无旧会话时直接新会话；书内浮动框保留「历史」面板（只列本书）。
+- **主页面「历史」改判**：**能看到书的工作区文件夹**，名字为 `<书名> 工作区`（默认工作区仍是主聊天）；可自由切换，**默认停在上次选择的位置**（`pref` 持久化，不删旧键）；在书工作区里打开会话继续聊，归属仍是那本书的工作区。**不再采用上文「主页面历史只看默认工作区」的口径。**
+- **Q4 定稿**：每轮注入「书名 + 章节名 + 选中原文（≤1200 码点）+ 问题」，只进当轮请求、不落 `agent_msg`，浮动框顶部保留引用卡。
+- **Q5 / Q6 定稿**：选区限当前页 / 当前已加载 segment 内跨行跨段，不跨页不跨章，图片不可选；文案为顶部「问 AI」、占位「就选中内容提问…」、左下「取消」（生成中「停止」）、右下「提问」（生成中「思考中…」）。
+- **Q7 改判为 B**：阅读问答走**独立运行通道**（`readerLoop`），与主聊天**真正并行**，不再用 `E_BUSY` 互相拦截；事件与取消严格隔离，阅读确认卡只进阅读确认 handler。
+- **Q8（新增）**：阅读浮动框里的 AI 回答**复用 M1 的 `AgentMarkdown`**（不再用纯文本），链接点击统一先弹确认再交系统浏览器。
+- **用户工作约束（写入 spec §0 硬约束）**：最佳性能、最少代码、最完整的功能实现；不为了解耦牺牲这三项，不顺手重构无关代码。
+- **M1 流式口径改判（B 方案）**：取消「流式未闭合语法实时隐藏 / 收敛」与「解析前字符串转义」两套启发式；未闭合语法流式与终帧一致按字面量显示（不吞字、不反向闪动）；唯一后处理是 AST 层「数字两侧单 `*` 还原」。
+
+#### M1 完成记录（2026-12-26，评审 approve）
+
+- **S1 设计（Codex）**：`design/agent-markdown/spec.md`（8 节 + S2 契约）；选型 `org.commonmark:commonmark` + `commonmark-ext-gfm-tables` + `commonmark-ext-gfm-strikethrough` **0.21.0**（BSD-2-Clause、Java 7 字节码，匹配本项目 `jvmTarget 1.8` 且不开 R8；0.22+ 为 Java 11 字节码故不选）；3 行依赖由协调者加入 `app/build.gradle.kts`（`d727db0`）并实测 `:app:dependencies` 可解析。
+- **S2 实现（pi worker）**：`AgentMarkdown.kt`（新建）+ `AgentScreen.kt`（删除旧 `object MarkdownMini`，`TAG_LIVE` 改挂 `LinearLayout` 并改调 `bindLive`）+ `AgentMarkdownTest.kt`（新建）；合并 `806ae3f`。
+- **S3 评审 4 轮**：
+  - R1 `review-20261226.md` **changes-required**（0 blocker / 5 major / 4 minor / 2 nit，G 项通过）→ S4 修复合并 `f07f6d5`。
+  - R2 `review-20261226-r2.md` **changes-required**（2 major）→ S4 R2 合并 `efe01cf`；协调者自查发现解析前转义污染代码块与中文斜体，退回收窄后合并 `3615dc8`。
+  - R3 `review-20261226-r3.md` **changes-required**（3 major）→ 根因是「解析前改原文」+「解析后未闭合收敛」两套启发式；**用户拍板 B 方案**，spec 改判 `4e0ba91`，S4 R3（删代码为主）合并 `d928d0e`。
+  - R4 `review-20261226-r4.md` **approve**（0 blocker / 0 major / 0 minor，G 项通过）。
+- **取舍**：AI 打字时已写完的段落照常实时排版；未闭合的 `**` / 半截表格 / 未写完的代码围栏会短暂原样显示，写完立刻变成排版（用户已确认接受）。
+- **验证**：主分支全量 `testDebugUnitTest` → **52 个 XML / 396 tests / 0 failures / 0 errors / 0 skipped**；`AgentMarkdown.kt` 334 行（上限 430）、`AgentMarkdownTest.kt` 417 行（上限 420）、`AgentScreen.kt` 本轮零改动；`AgentMarkdown` 对外接缝签名（`parse` / `bind` / `bindLive` / `renderCollapsedText` / `isSafeLink`）自始未变。
+- **未做 / 留待用户验收**：真机实测由用户验收；**未 push，未改版本号 / 包名**。
+
+#### M2 进度（2026-12-26）
+
+- **S1 设计（Codex）**：`design/reader-ask-ai/spec.md` 已按上述拍板定稿（提交 `7a5de86`），Q3–Q8 无未决项；视觉示意 `design/reader-ask-ai/mock/index.html`（用户已看过并认可造型）。
+- **S2 实现（pi worker）**：M1 复审 approve 后已派发（单 worker 串行，不拆并行），基线 `4ad8160`；改动上限生产 ≤1354 行、测试 ≤900 行（spec §8.7）。
+- **待办**：S2 交回 → 合并 → 新 Codex 会话只读评审（含 §10.6 G 项）→ 修复直至 approve → 用户验收。
+
