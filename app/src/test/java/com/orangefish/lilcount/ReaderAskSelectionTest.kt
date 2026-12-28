@@ -341,4 +341,110 @@ class ReaderAskSelectionTest : S2TestBase() {
         assertEquals(listOf("问1" to "答1", "问2" to ""), pairs)
         st.loadPairs("sx", pairs); assertEquals(2, st.turns.size); st.resetForNewSession(); assertTrue(st.turns.isEmpty() && st.sessionId == null)
     }
+
+    private fun disp(v: View, action: Int, x: Float, y: Float): Boolean {
+        val t = SystemClock.uptimeMillis(); val e = MotionEvent.obtain(t, t, action, x, y, 0)
+        try { return v.dispatchTouchEvent(e) } finally { e.recycle() }
+    }
+    private fun topIn(v: View, root: View): Int { var y = 0; var c: View? = v; while (c != null && c !== root) { y += c.top; c = c.parent as? View }; return y }
+    private fun openAskUi(r: ReaderScreen) {
+        val ln = r.pageView.selLines.first { it.text.contains("甲段") }
+        longPress(r.pageView, ln.left + 2f, ln.top + 10f); (tag(r, "reader-sel-action") as TextView).performClick()
+    }
+
+    @Test fun A16_directSubmitWithoutChoiceSwitchesUiAndRunToRecentSession() {
+        openStore(EMPTY); val s = createForTest(appCtx, ds)
+        s.sessionStart("raA", 100, "sOldA", "book:b1"); s.appendMessage("raA", "user", "旧会话A的问题AAA", null, 100); s.appendMessage("raA", "assistant", "会话A的回答AAA", null, 101)
+        s.sessionStart("rbB", 200, "sNewB", "book:b1"); s.appendMessage("rbB", "user", "最近会话B的问题BBB", null, 200); s.appendMessage("rbB", "assistant", "会话B的回答BBB", null, 201)
+        ReaderTestServer { _, _, _, out -> writeSseHttp(out, sseText("B会话的新回答")) }.use { srv ->
+            cfg(srv.port, ds); val r = newReader(); val w = AgentWiring(appCtx, ds, sink); r.setAgentWiring(w); openPage(r)
+            openAskUi(r); tag(r, "reader-ask-history").performClick()
+            waitUntil { all(r).count { it.tag == "reader-ask-history-item" } >= 2 }
+            all(r).filter { it.tag == "reader-ask-history-item" }.first { row -> all(row).filterIsInstance<TextView>().any { it.text.toString().contains("旧会话A") } }.performClick()
+            waitUntil { (field(r, "askState") as ReaderAskState).sessionId == "sOldA" && all(r).any { it is TextView && it.text.toString().contains("会话A的回答AAA") } }
+            tag(r, "reader-ask-close").performClick(); assertNull(r.findViewWithTag<View>("reader-ask-card")); assertEquals("sOldA", w.prefs.currentSessionId(SLOT_READER))
+            openAskUi(r)
+            waitUntil { field(r, "recentSessionId") == "sNewB" && (field(r, "askState") as ReaderAskState).sessionId == "sOldA" && tag(r, "reader-ask-session-choice").visibility == View.VISIBLE }
+            val card = tag(r, "reader-ask-card"); val input = all(card).filterIsInstance<EditText>().first { it.tag == "reader-ask-input" }
+            input.setText("直接提问的新问题Q"); all(card).filterIsInstance<TextView>().first { it.tag == "reader-ask-submit" }.performClick()
+            waitUntil { val st = field(r, "askState") as ReaderAskState; st.activeRunId == null && st.turns.any { it.answer.toString().contains("B会话的新回答") } }
+            val boxTexts = all(tag(r, "reader-ask-thread-box")).filterIsInstance<TextView>().joinToString("\n") { it.text.toString() }
+            assertFalse("界面残留旧会话 A 问答: $boxTexts", boxTexts.contains("旧会话A的问题AAA") || boxTexts.contains("会话A的回答AAA"))
+            assertTrue("界面未展示最近会话 B 上下文: $boxTexts", boxTexts.contains("最近会话B的问题BBB") && boxTexts.contains("会话B的回答BBB"))
+            assertTrue(boxTexts.contains("直接提问的新问题Q") && boxTexts.contains("B会话的新回答"))
+            assertEquals(1, (field(r, "askState") as ReaderAskState).turns.count { it.question == "直接提问的新问题Q" }); assertEquals("", input.text.toString())
+            assertEquals("sNewB", w.prefs.currentSessionId(SLOT_READER))
+            rawDb().use { db -> db.rawQuery("SELECT session_id FROM agent_run ORDER BY started_at DESC LIMIT 1", null).use { c -> assertTrue(c.moveToFirst()); assertEquals("sNewB", c.getString(0)) } }
+            r.close(true)
+        }
+    }
+
+    @Test fun A17_linkSheetBackdropTouchClosesSheetOnlyAndOutsideSequenceSwallowed() {
+        val r = newReader(); openPage(r); openAskUi(r); layout(r, r.context.dp(390f), r.context.dp(844f))
+        val pg = field(r, "pageIndex") as Int
+        assertTrue(disp(r, MotionEvent.ACTION_DOWN, 1f, 1f)); assertTrue(disp(r, MotionEvent.ACTION_MOVE, 1f, 20f)); assertTrue(disp(r, MotionEvent.ACTION_UP, 1f, 20f))
+        assertEquals(pg, field(r, "pageIndex") as Int); assertNotNull(r.findViewWithTag<View>("reader-ask-card")); assertFalse(field(r, "outsideTouchActive") as Boolean)
+        r.javaClass.getDeclaredMethod("showReaderLinkSheet", String::class.java).apply { isAccessible = true }.invoke(r, "https://example.com/m")
+        shadowOf(Looper.getMainLooper()).idle(); val ls = field(r, "linkSheet") as BottomSheet; assertTrue(ls.isOpen)
+        layout(r, r.context.dp(390f), r.context.dp(844f))
+        assertTrue(disp(r, MotionEvent.ACTION_DOWN, 1f, 1f)); assertTrue(disp(r, MotionEvent.ACTION_UP, 1f, 1f))
+        val bd = all(r).first { it.contentDescription == "关闭弹层" }; val rq = bd.javaClass.getDeclaredField("mRunQueue").apply { isAccessible = true }.get(bd)
+        if (rq != null) rq.javaClass.getMethod("executeActions", android.os.Handler::class.java).invoke(rq, android.os.Handler(Looper.getMainLooper()))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("点遮罩未关闭 linkSheet", ls.isOpen); assertNotNull(r.findViewWithTag<View>("reader-ask-card")); r.close(true)
+    }
+
+    @Test fun A18_historyBoundedScrollAndKeyboardBottomLimit() {
+        openStore(EMPTY); val s = createForTest(appCtx, ds)
+        for (i in 0 until 15) { val sid = "sH$i"; s.sessionStart("rh$i", 1000L + i, sid, "book:b1"); s.appendMessage("rh$i", "user", "历史问题第${i}号内容", null, 1000L + i); s.appendMessage("rh$i", "assistant", "历史回答第${i}号内容", null, 3000L + i) }
+        val r = newReader(); r.setAgentWiring(AgentWiring(appCtx, ds, sink)); openPage(r); openAskUi(r)
+        tag(r, "reader-ask-history").performClick(); waitUntil { all(r).count { it.tag == "reader-ask-history-item" } == 15 }
+        layout(r, r.context.dp(390f), r.context.dp(844f))
+        val l = r.context.dp(T.space.l); val topLimit = (field(r, "safeTop") as Int) + l; val noKbBottom = r.height - (field(r, "safeBottom") as Int) - l; val card = tag(r, "reader-ask-card")
+        assertTrue("历史模式卡片超出可用高: h=${card.height}, avail=${noKbBottom - topLimit}", card.height <= noKbBottom - topLimit)
+        var p = (field(r, "historyListBox") as View).parent; var hScroll: android.widget.ScrollView? = null
+        while (p != null && p !== card) { if (p is android.widget.ScrollView) { hScroll = p; break }; p = p.parent }
+        assertNotNull("历史列表未放进 ScrollView", hScroll); assertTrue(hScroll!!.height in 1..(noKbBottom - topLimit))
+        for (bTag in listOf("reader-ask-new", "reader-ask-history-back")) { val b = tag(r, bTag); val bt = topIn(b, r); assertTrue("$bTag 出屏: top=$bt bottom=${bt + b.height} limit=$noKbBottom", bt >= topLimit && bt + b.height <= noKbBottom) }
+        r.close(true)
+    }
+
+    @Test fun A19_keyboardBottomLimitKeepsMultiTurnCardAboveIme() {
+        openStore(EMPTY); val r = newReader(); openPage(r); openAskUi(r)
+        val st = field(r, "askState") as ReaderAskState; st.loadPairs("sK", (1..6).map { "第${it}轮问题".repeat(10) to "第${it}轮详细回答".repeat(30) })
+        r.javaClass.getDeclaredMethod("rebuildThread").apply { isAccessible = true }.invoke(r)
+        val card = tag(r, "reader-ask-card"); val disp0 = (r.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay; val sh = shadowOf(disp0)
+        val kbBottom = r.context.dp(460f); sh.setHeight(kbBottom)
+        try {
+            r.javaClass.getDeclaredMethod("positionAskCard").apply { isAccessible = true }.invoke(r)
+            val vis = android.graphics.Rect(); r.getWindowVisibleDisplayFrame(vis); val lp = card.layoutParams as ViewGroup.MarginLayoutParams
+            assertEquals(kbBottom, vis.bottom)
+            assertTrue("键盘下卡片底部越界: top=${lp.topMargin} ch=${card.measuredHeight} bottom=${lp.topMargin + card.measuredHeight} limit=$kbBottom", lp.topMargin + card.measuredHeight <= kbBottom)
+            assertTrue(all(card).filterIsInstance<EditText>().first { it.tag == "reader-ask-input" }.measuredHeight > 0)
+        } finally { sh.setHeight(r.context.resources.displayMetrics.heightPixels) }
+        r.close(true)
+    }
+
+    @Test fun A20_backDispatcherLinkSheetAndAskCardPriority() {
+        val r = newReader(); openPage(r); openAskUi(r)
+        r.javaClass.getDeclaredMethod("showReaderLinkSheet", String::class.java).apply { isAccessible = true }.invoke(r, "https://example.com/b")
+        shadowOf(Looper.getMainLooper()).idle(); val ls = field(r, "linkSheet") as BottomSheet
+        assertTrue(ls.isOpen && BackDispatcher.dispatch()); assertFalse(ls.isOpen); assertNotNull(r.findViewWithTag<View>("reader-ask-card"))
+        var overlayHits = 0; val reg = BackDispatcher.register(BackDispatcher.LEVEL_OVERLAY) { overlayHits++; true }
+        assertTrue(BackDispatcher.dispatch()); assertEquals(1, overlayHits); assertNotNull(r.findViewWithTag<View>("reader-ask-card")); reg.cancel()
+        (field(r, "askState") as ReaderAskState).beginRun("rrBusy", "q", "quote")
+        assertTrue(BackDispatcher.dispatch()); assertNull(r.findViewWithTag<View>("reader-ask-card")); assertTrue(r.isReaderOpen()); r.close(true)
+    }
+
+    @Test fun A21_readerConfirmResultSkipsMainSystemMessageButToasts() {
+        openStore(EMPTY); val act = MainActivity()
+        val ascreen = AgentScreen(appCtx, AgentWiring(appCtx, ds, sink)); val rv = android.widget.FrameLayout(appCtx)
+        for ((n, v) in listOf("agentScreen" to ascreen, "rootView" to rv)) MainActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.set(act, v)
+        val m = MainActivity::class.java.getDeclaredMethod("onConfirmResult", ConfirmCardData::class.java, String::class.java, String::class.java).apply { isAccessible = true }
+        val st = field(ascreen, "state") as AgentUiState; val tf = Toast::class.java.getDeclaredField("lastText").apply { isAccessible = true }
+        m.invoke(act, ConfirmCardData("c1", "ledger", "t", "", "", "", emptyList(), "rrRun1"), "ok", "{\"kind\":\"ledger\"}"); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("rr 确认结果写进了主聊天系统消息", 0, st.messages.size); assertEquals("已记下", tf.get(null))
+        m.invoke(act, ConfirmCardData("c2", "ledger", "t", "", "", "", emptyList(), "rMain1"), "ok", "{\"kind\":\"ledger\"}"); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, st.messages.size)
+    }
 }

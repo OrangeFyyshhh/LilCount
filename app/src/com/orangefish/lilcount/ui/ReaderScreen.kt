@@ -1638,17 +1638,16 @@ class ReaderScreen(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        val card = askCard
-        if (card != null) {
+        val card = askCard; val overlayOpen = linkSheet?.isOpen == true || sheet?.isOpen == true || zoom != null
+        if (card != null && !overlayOpen) {
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                val r = Rect(); card.getGlobalVisibleRect(r)
-                outsideTouchActive = !r.contains(ev.rawX.toInt(), ev.rawY.toInt())
+                outsideTouchActive = !(ev.x >= card.left && ev.x < card.right && ev.y >= card.top && ev.y < card.bottom)
                 if (outsideTouchActive) { hideAskKeyboard(); return true }
             } else if (outsideTouchActive) {
                 if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) outsideTouchActive = false
                 return true
             }
-        }
+        } else outsideTouchActive = false
         return super.dispatchTouchEvent(ev)
     }
 
@@ -1731,7 +1730,8 @@ class ReaderScreen(
         hAct.addView(askTv("返回", T.font.caption, T.color.ink2, "reader-ask-history-back") { askState.mode = ReaderAskMode.QA; syncAskMode() }.apply { gravity = Gravity.CENTER; setPadding(context.dp(T.space.m), 0, context.dp(T.space.m), 0) }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(T.space.s) })
         hp.addView(hAct)
         val hList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        hp.addView(hList, askLp(LayoutParams.WRAP_CONTENT, 0f)); historyListBox = hList
+        val hs = object : ScrollView(context) { override fun onMeasure(w: Int, h: Int) { super.onMeasure(w, MeasureSpec.makeMeasureSpec(threadCapH, MeasureSpec.AT_MOST)) } }
+        hs.tag = "reader-ask-history-scroll"; hs.addView(hList); hp.addView(hs, askLp(LayoutParams.WRAP_CONTENT, 0f)); historyListBox = hList
         val hEmpty = askTv("还没有阅读问答", T.font.micro, T.color.ink3, "reader-ask-history-empty").apply { visibility = View.GONE }; hp.addView(hEmpty); historyEmpty = hEmpty
         card.addView(hp, askLp(LayoutParams.WRAP_CONTENT)); historyPanel = hp
 
@@ -1809,7 +1809,15 @@ class ReaderScreen(
 
     private fun submitAsk() {
         if (askState.activeRunId != null) return
-        val input = askInput ?: return; val q = input.text.toString().trim(); if (q.isEmpty()) return
+        val q = askInput?.text?.toString()?.trim().orEmpty(); if (q.isEmpty()) return
+        val target = recentSessionId
+        if (!choiceMade && target != null && askState.sessionId != target) { choiceMade = true; continueRecentSession(q); return }
+        sendAskNow(q)
+    }
+
+    private fun sendAskNow(q: String) {
+        if (askState.activeRunId != null) return
+        val input = askInput ?: return
         val quote = askQuote ?: return
         val w = askWiring ?: run { askState.errorText = "智能体还没准备好，稍后再试"; renderAskError(); return }
         if (!w.prefs.configured()) { askState.errorText = "请先到智能体页设置里填模型 key"; renderAskError(); return }
@@ -1830,7 +1838,7 @@ class ReaderScreen(
         } else { askState.errorText = "上一轮还没结束"; renderAskError() }
     }
 
-    private fun continueRecentSession() {
+    private fun continueRecentSession(pending: String? = null) {
         val w = askWiring ?: return; val ws = bookWorkspace(askQuote?.bookId.orEmpty()); val gen = askCardGen; val known = recentSessionId
         Thread {
             val target = known ?: runCatching { JSONObject(w.historySessions(1, 0, ws)).optJSONArray("sessions")?.optJSONObject(0)?.optString("sessionId", "") }.getOrNull().orEmpty()
@@ -1838,7 +1846,7 @@ class ReaderScreen(
             handler.post {
                 if (gen != askCardGen || askCard == null) return@post
                 if (raw != null && target.isNotBlank()) { w.prefs.openSession(target, SLOT_READER); askState.loadPairs(target, pairHistoryMessages(raw)) }
-                choiceMade = true; askChoiceBar?.visibility = View.GONE; askState.mode = ReaderAskMode.QA; syncAskMode(); rebuildThread()
+                choiceMade = true; askChoiceBar?.visibility = View.GONE; askState.mode = ReaderAskMode.QA; syncAskMode(); rebuildThread(); pending?.let { sendAskNow(it) }
             }
         }.apply { isDaemon = true; start() }
     }
@@ -1913,14 +1921,24 @@ class ReaderScreen(
         val l = context.dp(T.space.l); val cw = minOf(width - 2 * l, context.dp(420f)).coerceAtLeast(1); val topLimit = safeTop + l
         val vis = Rect(); getWindowVisibleDisplayFrame(vis); val kb = vis.bottom
         val bottomLimit = maxOf(topLimit + context.dp(T.size.touch), if (kb > 0 && kb < height - context.dp(80f)) kb else height - safeBottom - l)
-        threadCapH = (((bottomLimit - topLimit) * 0.55f).toInt()).coerceAtMost(context.dp(320f)).coerceAtLeast(context.dp(80f))
-        card.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val avail = bottomLimit - topLimit; val minCap = context.dp(80f)
+        threadCapH = ((avail * 0.55f).toInt()).coerceAtMost(context.dp(320f)).coerceAtLeast(minCap)
+        val inp = askInput; if (inp != null && (inp.minLines != 2 || inp.maxLines != 4)) { inp.minLines = 2; inp.maxLines = 4 }
+        val msW = MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY); val msU = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        card.measure(msW, msU); var guard = 0
+        while (card.measuredHeight > avail && guard++ < 8) {
+            val next = (threadCapH - (card.measuredHeight - avail)).coerceAtLeast(minCap)
+            if (next < threadCapH) threadCapH = next
+            else if (inp != null && inp.maxLines > 1 && askState.mode != ReaderAskMode.HISTORY) { inp.minLines = 1; inp.maxLines = 1 } else break
+            card.measure(msW, msU)
+        }
+        if (card.measuredHeight > avail) card.measure(msW, MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST))
         val ch = card.measuredHeight; val anchor = (askQuote?.anchorTop ?: topLimit.toFloat()); val s = context.dp(T.space.s)
         val below = bottomLimit - (anchor + s).toInt(); val above = (anchor - s).toInt() - topLimit
         var top = when { below >= ch -> (anchor + s).toInt(); above >= ch && above > below -> (anchor - ch - s).toInt(); else -> topLimit }
         if (top + ch > bottomLimit) top = maxOf(topLimit, bottomLimit - ch)
         val lp = (card.layoutParams as? LayoutParams) ?: LayoutParams(cw, LayoutParams.WRAP_CONTENT)
-        lp.width = cw; lp.height = LayoutParams.WRAP_CONTENT; lp.leftMargin = ((width - cw) / 2).coerceIn(l, maxOf(l, width - cw - l)); lp.topMargin = maxOf(topLimit, top); card.layoutParams = lp
+        lp.width = cw; lp.height = LayoutParams.WRAP_CONTENT; lp.leftMargin = ((width - cw) / 2).coerceIn(l, maxOf(l, width - cw - l)); lp.topMargin = top.coerceIn(topLimit, maxOf(topLimit, bottomLimit - ch)); card.layoutParams = lp
     }
 
     private fun closeAskCard() {
