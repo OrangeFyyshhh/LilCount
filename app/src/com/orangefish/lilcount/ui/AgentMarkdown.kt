@@ -29,16 +29,12 @@ internal object AgentMarkdown {
     private val parser: Parser by lazy {
         Parser.builder().extensions(listOf(TablesExtension.create(), StrikethroughExtension.create())).build()
     }
+    @Suppress("UNUSED_PARAMETER")
     fun parse(text: String, streaming: Boolean): Node {
-        val norm = escapeIntrawordStar(text.replace("\r\n", "\n"))
+        val norm = text.replace("\r\n", "\n")
         return try {
-            var work = if (streaming) promoteStreamingTable(dropPartialFenceLastLine(norm)) else norm
-            var doc = parser.parse(work) as? Document ?: Document()
-            if (streaming && isPendingTableLastLine(doc, work)) {
-                work = work.trimEnd('\n').substringBeforeLast('\n', "")
-                doc = parser.parse(work) as? Document ?: Document()
-            }
-            if (streaming) convergeTailInline(doc)
+            val doc = parser.parse(norm) as? Document ?: Document()
+            restoreDigitStarEmphasis(doc)
             doc
         } catch (_: RuntimeException) { Document().apply { appendChild(Paragraph().apply { appendChild(Text(norm)) }) } } }
     fun bind(context: Context, container: LinearLayout, text: String, streaming: Boolean, onLinkClick: (String) -> Unit) {
@@ -87,53 +83,7 @@ internal object AgentMarkdown {
     }
     private fun plainFallback(c: Context, text: String) = TextView(c).apply { applyFont(T.font.body, T.color.ink); setLineSpacing(0f, 1.35f); setTextIsSelectable(true); this.text = text.replace("\r\n", "\n") }
 
-    /* ---------------- 流式预览稳定化（只改渲染副本 AST，不改原文） ---------------- */
-    private fun dropPartialFenceLastLine(s: String): String {
-        val nl = s.lastIndexOf('\n'); val t = (if (nl < 0) s else s.substring(nl + 1)).trim()
-        return if (t.length in 1..2 && (t.all { it == '`' } || t.all { it == '~' })) (if (nl < 0) "" else s.substring(0, nl)) else s }
-    private val delimCell = Regex("^:?-+:?$")
-    private fun isDelimRow(line: String): Boolean {
-        val t = line.trim(); if (!t.contains('-') || !t.contains('|')) return false
-        return t.removePrefix("|").removeSuffix("|").split('|').all { delimCell.matches(it.trim()) } }
-    private fun promoteStreamingTable(s: String): String {
-        val lines = s.split('\n'); val out = ArrayList<String>()
-        for ((i, line) in lines.withIndex()) {
-            if (i > 0 && out.last().isNotBlank() && !out.last().trimStart().startsWith('|') &&
-                line.trimStart().startsWith('|') && unescapedPipes(line) >= 2 && i + 1 < lines.size && isDelimRow(lines[i + 1])
-            ) out.add("")
-            out.add(line)
-        }
-        return out.joinToString("\n")
-    }
-    private fun isPendingTableLastLine(doc: Document, work: String): Boolean {
-        var last: Node? = doc.lastChild; while (last != null && last !is Block) last = last.previous
-        if (last !is Paragraph) return false
-        val line = work.trimEnd('\n').substringAfterLast('\n')
-        return line.trimStart().startsWith('|') && unescapedPipes(line) >= 2 }
-    private fun unescapedPipes(s: String): Int {
-        var n = 0; var i = 0; while (i < s.length) { if (s[i] == '\\') { i += 2; continue }; if (s[i] == '|') n++; i++ }; return n }
-    private fun isEscaped(s: String, idx: Int): Boolean {
-        var bs = 0; var j = idx - 1; while (j >= 0 && s[j] == '\\') { bs++; j-- }; return bs % 2 == 1 }
-    private fun escapeIntrawordStar(s: String): String {
-        val out = ArrayList<String>(s.length / 40 + 8); var fenceCh = ' '; var fenceLen = 0; var tick = 0
-        for (line in s.split('\n')) {
-            val t = line.trimStart(' '); val fc = t.firstOrNull() ?: ' '; val run = t.takeWhile { it == fc }.length
-            val isFenceLine = line.length - t.length <= 3 && run >= 3 && (fc == '`' || fc == '~')
-            if (fenceLen > 0 || isFenceLine || line.startsWith("    ") || line.startsWith("\t")) {
-                if (fenceLen > 0) { if (fc == fenceCh && run >= fenceLen && t.drop(run).isBlank()) fenceLen = 0 }
-                else if (isFenceLine) { fenceCh = fc; fenceLen = run; tick = 0 }
-                out.add(line); continue
-            }
-            val b = StringBuilder(line.length); var j = 0
-            while (j < line.length) {
-                val c = line[j]
-                if (c == '`') { var r = 0; while (j + r < line.length && line[j + r] == '`') r++; tick = if (tick == r) 0 else if (tick == 0) r else tick; b.append(line, j, j + r); j += r; continue }
-                if (tick == 0 && c == '*' && j > 0 && j + 1 < line.length && line[j - 1] in '0'..'9' && line[j + 1] in '0'..'9' && !isEscaped(line, j)) b.append('\\')
-                b.append(c); j++
-            }
-            if (line.isBlank()) tick = 0; out.add(b.toString())
-        }
-        return out.joinToString("\n") }
+    /* ---------------- AST 层「数字两侧单 * 还原」（只改渲染副本 AST，不改原文） ---------------- */
     private fun prevVisibleChar(n: Node): Char? {
         var cur: Node? = n
         while (cur != null) {
@@ -143,67 +93,26 @@ internal object AgentMarkdown {
                 val t = plainText(p); if (t.isNotEmpty()) return t.last(); p = p.previous }
             val par = cur.parent; if (par == null || par is Block) return null; cur = par }
         return null }
-    private fun convergeTailInline(root: Node) {
-        var last: Text? = null
+    private fun nextVisibleChar(n: Node): Char? {
+        var cur: Node? = n
+        while (cur != null) {
+            var p = cur.next
+            while (p != null) {
+                if (p is SoftLineBreak || p is HardLineBreak) return '\n'
+                val t = plainText(p); if (t.isNotEmpty()) return t.first(); p = p.next }
+            val par = cur.parent; if (par == null || par is Block) return null; cur = par }
+        return null }
+    private fun restoreDigitStarEmphasis(root: Node) {
+        val targets = ArrayList<Emphasis>()
         fun walk(n: Node) {
-            if (n is Text && n.literal.isNotEmpty() && !insideLinkOrCode(n)) last = n
+            if (n is Emphasis && prevVisibleChar(n) in '0'..'9' && nextVisibleChar(n) in '0'..'9') targets.add(n)
             var ch = n.firstChild; while (ch != null) { walk(ch); ch = ch.next } }
         walk(root)
-        var block: Node? = last ?: return
-        while (block != null && block !is Paragraph && block !is Heading) block = block.parent
-        val texts = ArrayList<Text>()
-        fun collect(n: Node) {
-            if (n is Text && n.literal.isNotEmpty() && !insideLinkOrCode(n)) texts.add(n)
-            var ch = n.firstChild; while (ch != null) { collect(ch); ch = ch.next } }
-        block?.let { collect(it) } ?: return
-        fun bestIn(s: String, prevStart: Char?): Triple<Int, Int, String>? { var best: Triple<Int, Int, String>? = null
-            for (tok in listOf("**", "__", "~~")) {
-                var i = s.lastIndexOf(tok)
-                while (i >= 0) {
-                    if (i + 2 < s.length && !s[i + 2].isWhitespace() && !isEscaped(s, i)) { if ((best?.first ?: -1) < i) best = Triple(i, 2, tok); break }
-                    i = s.lastIndexOf(tok, i - 1)
-                }
-            }
-            if (best == null) {
-                var i = s.length - 1
-                while (i >= 0 && best == null) {
-                    if (s[i] == '`' && !isEscaped(s, i) && (i == 0 || s[i - 1] != '`')) {
-                        var j = i; while (j < s.length && s[j] == '`') j++
-                        if (j < s.length && !s[j].isWhitespace()) best = Triple(i, j - i, "code") }
-                    i-- }
-            }
-            if (best == null) {
-                var i = s.length - 1
-                while (i >= 0 && best == null) {
-                    val ch = s[i]
-                    if ((ch == '*' || ch == '_') && i + 1 < s.length && (i == 0 || s[i - 1] != ch) && s[i + 1] != ch &&
-                        (if (i == 0) prevStart == null || prevStart.isWhitespace() else s[i - 1].isWhitespace()) && !s[i + 1].isWhitespace() && !isEscaped(s, i)
-                    ) best = Triple(i, 1, ch.toString())
-                    i--
-                }
-            }
-            return best }
-        for (k in texts.size - 1 downTo 0) {
-            val s = texts[k].literal; val b = bestIn(s, prevVisibleChar(texts[k])) ?: continue
-            val (pos, dlen, kind) = b; val rest = s.substring(pos + dlen); val tn = texts[k]
-            val repl: Node = when (kind) { "**", "__" -> StrongEmphasis(); "~~" -> Strikethrough(); "code" -> Code(rest); else -> Emphasis() }
-            if (repl !is Code) repl.appendChild(Text(rest)); tn.literal = s.substring(0, pos)
-            var nx = tn.next
-            while (nx != null) { val after = nx.next; if (repl is Code) { repl.literal += plainText(nx); nx.unlink() } else repl.appendChild(nx); nx = after }
-            if (tn.literal.isEmpty()) { tn.insertBefore(repl); tn.unlink() } else tn.insertAfter(repl)
-            break
+        for (i in targets.indices.reversed()) {
+            val em = targets[i]
+            em.insertBefore(Text("*" + plainText(em) + "*"))
+            em.unlink()
         }
-        // 交叉半截 `**...*...**` 被拆出的孤立 `*` 尾巴仅在流式预览并入相邻强调样式，不改源字符串，终帧仍按 CommonMark
-        for (tn in texts) {
-            val s = tn.literal; val nx = tn.next
-            if (s.endsWith('*') && !isEscaped(s, s.lastIndex) && (nx is Emphasis || nx is StrongEmphasis)) {
-                val strong = StrongEmphasis(); nx.insertBefore(strong); nx.unlink(); strong.appendChild(nx)
-                tn.literal = s.trimEnd('*'); if (tn.literal.isEmpty()) tn.unlink()
-            }
-        }
-    }
-    private fun insideLinkOrCode(n: Node): Boolean {
-        var p = n.parent; while (p != null) { if (p is Link || p is Code) return true; p = p.parent }; return false
     }
 
     /* ---------------- 块级视图构建与指纹复用 ---------------- */

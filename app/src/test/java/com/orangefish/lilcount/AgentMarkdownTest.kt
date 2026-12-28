@@ -168,83 +168,80 @@ val sum = a + b // 代码原样
         tvs(box).forEach { assertNotEquals("复制", it.text.toString()); assertFalse(it.contentDescription?.contains("复制") == true) }
     }
 
-    /* A2：流式未闭合收敛、尾帧不吞字、节流与块复用 */
-    @Test fun streamingPreviewAndFinalFrameRules() {
+    /* A2：流式与终帧一致、未闭合按字面量、不吞字、数字两侧单 * 还原、节流与块复用 */
+    private fun linksIn(n: Node): List<Link> = buildList {
+        fun walk(x: Node) { if (x is Link) add(x); var ch = x.firstChild; while (ch != null) { walk(ch); ch = ch.next } }
+        walk(n)
+    }
+    private fun tvTexts(box: View) = tvs(box).map { it.text.toString() }
+    private fun sameStreamAndFinal(box: LinearLayout, src: String): Pair<List<String>, String> {
+        AgentMarkdown.bind(ctx, box, src, true, lnk); val texts = tvTexts(box); val visible = visibleText(box); val count = box.childCount
+        AgentMarkdown.bind(ctx, box, src, false, lnk)
+        assertEquals("流式与终帧逐块一致 <$src>", tvTexts(box), texts); assertEquals("流式与终帧块数一致 <$src>", box.childCount, count)
+        return texts to visible
+    }
+    @Test fun closedSyntaxRendersImmediatelyInStreaming() {
         val box = LinearLayout(ctx)
-        val link: (String) -> Unit = {}
-        AgentMarkdown.bind(ctx, box, "**加", true, link)
-        assertEquals("加", visibleText(box))
-        assertTrue(spanAt(tvs(box).first(), "加", StyleSpan::class.java).isNotEmpty())
-        AgentMarkdown.bind(ctx, box, "**加粗**", true, link)
-        assertEquals("加粗", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "前文 **加", true, link)
-        assertEquals("前文 加", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "`abc", true, link)
-        assertEquals("abc", visibleText(box))
-        assertTrue(spanAt(tvs(box).first(), "abc", TypefaceSpan::class.java).isNotEmpty())
-        AgentMarkdown.bind(ctx, box, "3 * 4", true, link)
-        assertEquals("3 * 4", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "---", true, link)
-        assertEquals("", visibleText(box))
-        assertEquals(1, box.childCount); assertFalse(box.getChildAt(0) is TextView)
-        AgentMarkdown.bind(ctx, box, "```kotlin\nval a = 1", true, link)
-        assertTrue(visibleText(box).contains("val a = 1")); assertTrue(visibleText(box).contains("kotlin")); assertFalse(visibleText(box).contains("```"))
-        AgentMarkdown.bind(ctx, box, "```kotlin\nval a = 12", true, link); assertTrue(visibleText(box).contains("val a = 12"))
-        AgentMarkdown.bind(ctx, box, "```kotlin\nval a = 1\n```", true, link); assertTrue(visibleText(box).contains("val a = 1")); assertFalse(visibleText(box).contains("```"))
-        // 未输满 3 个字符的纯围栏符号行流式隐藏、终帧保留
-        AgentMarkdown.bind(ctx, box, "前文\n``", true, link); assertEquals("前文", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "前文\n``", false, link); assertTrue(visibleText(box).contains("``"))
-        // 未闭合表格
-        AgentMarkdown.bind(ctx, box, "前文\n| A | B |", true, link); assertTrue(visibleText(box).contains("前文")); assertFalse(visibleText(box).contains("|"))
-        AgentMarkdown.bind(ctx, box, "前文\n| A | B |\n| --- | --- |\n| 1 | 2", true, link)
-        assertTrue(all(box).any { it is TableLayout }); for (s in listOf("A", "B", "1", "2")) assertTrue(visibleText(box).contains(s))
-        assertFalse(visibleText(box).contains("|")); AgentMarkdown.bind(ctx, box, "前文\n| A | B |\n普通文字", true, link); assertTrue(visibleText(box).contains("| A | B |"))
-        // 终帧保留未配对定界符字面量
-        AgentMarkdown.bind(ctx, box, "末尾 **未闭合", false, link); assertEquals("末尾 **未闭合", visibleText(box))
-        assertTrue(AgentMarkdown.bindLive(ctx, box, "末尾 **未闭合", true, 5000L, link)); assertTrue(visibleText(box).contains("**未闭合"))
-    }
-    @Test fun streamingCrossLineCrossDelimAndStrike() {
-        val box = LinearLayout(ctx); val l: (String) -> Unit = {}; val src = "前文 **加\n继续输入"
-        AgentMarkdown.bind(ctx, box, src, true, l); assertEquals("跨软换行未闭合 ** 不应露出", "前文 加\n继续输入", visibleText(box))
-        val tv = tvs(box).first()
-        assertTrue("加 应带粗体", spanAt(tv, "加", StyleSpan::class.java).any { it.style and Typeface.BOLD != 0 })
-        assertTrue("软换行后的继续输入也应带粗体预览", spanAt(tv, "继续输入", StyleSpan::class.java).any { it.style and Typeface.BOLD != 0 })
-        AgentMarkdown.bind(ctx, box, src, false, l); assertEquals("终帧应按 CommonMark 保留 ** 字面量", "前文 **加\n继续输入", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "~~未闭合", true, l)
-        assertEquals("未闭合", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "未闭合", StrikethroughSpan::class.java).isNotEmpty())
-        AgentMarkdown.bind(ctx, box, "~~未闭合", false, l); assertEquals("~~未闭合", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "**bold *italic** after", true, l)
-        assertFalse("交叉半截定界符不应残留孤立 *，实际: ${visibleText(box)}", visibleText(box).contains("*")); assertTrue(spanAt(tvs(box).first(), "bold", StyleSpan::class.java).any { it.style and Typeface.BOLD != 0 })
-        AgentMarkdown.bind(ctx, box, "**bold *italic** after", false, l); assertTrue("终帧仍按 CommonMark 保留交叉字面量", visibleText(box).contains("*"))
-        AgentMarkdown.bind(ctx, box, "`code\nline", true, l); assertEquals("code\nline", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "code", TypefaceSpan::class.java).isNotEmpty())
-        AgentMarkdown.bind(ctx, box, "前文 *", true, l); assertEquals("前文 *", visibleText(box))
-    }
-    @Test fun streamingCrossBlockLiteralAndIntrawordStarKept() {
-        val box = LinearLayout(ctx); val l = lnk
-        val expected = mapOf("5*3*4" to "5*3*4", "a_b_c" to "a_b_c", "前文 **加\n\n继续输入" to "前文 **加继续输入", "**加\n\n1. 第一条" to "**加1.第一条")
-        for ((src, exp) in expected) {
-            AgentMarkdown.bind(ctx, box, src, true, l); val streamTvs = tvs(box).map { it.text.toString() }
-            assertEquals("流式不应吞字 <$src>", exp, visibleText(box))
-            AgentMarkdown.bind(ctx, box, src, false, l)
-            assertEquals("终帧不应吞字 <$src>", exp, visibleText(box))
-            assertEquals("跨块字面量流式与终帧 TextView 文本一致 <$src>", tvs(box).map { it.text.toString() }, streamTvs)
-        }
-        AgentMarkdown.bindLive(ctx, box, "5*3*4", false, 10_000L, l)
-        assertEquals("5*3*4", visibleText(box))
-        assertTrue(AgentMarkdown.bindLive(ctx, box, "5*3*4", true, 10_010L, l)); assertEquals("5*3*4", visibleText(box))
-        AgentMarkdown.bind(ctx, box, "前文 **加\n\n继续输入", true, l); assertEquals(listOf("前文 **加", "继续输入"), tvs(box).map { it.text.toString() })
-        AgentMarkdown.bind(ctx, box, "`code`*x", true, l); assertEquals("`code` 后紧邻非行首 * 不得当行首吞掉", "code*x", visibleText(box))
         for (st in listOf(true, false)) {
-            AgentMarkdown.bind(ctx, box, "这是*重点*内容", st, l)
-            assertEquals("中文两侧斜体不应露出 *", "这是重点内容", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "重点", StyleSpan::class.java).any { it.style and Typeface.ITALIC != 0 })
-            AgentMarkdown.bind(ctx, box, "word*em*word", st, l)
-            assertEquals("wordemword", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "em", StyleSpan::class.java).any { it.style and Typeface.ITALIC != 0 })
-            AgentMarkdown.bind(ctx, box, "```kotlin\na*b*c\n```", st, l); assertFalse("代码块不得含反斜杠: ${visibleText(box)}", visibleText(box).contains('\\')); mustTv(box, "a*b*c")
-            AgentMarkdown.bind(ctx, box, "~~~\na*b*c\n~~~", st, l); mustTv(box, "a*b*c")
-            AgentMarkdown.bind(ctx, box, "    a*b*c", st, l); mustTv(box, "a*b*c")
-            AgentMarkdown.bind(ctx, box, "`a*b*c`", st, l); assertEquals("行内代码逐字保留", "a*b*c", visibleText(box)); assertFalse(visibleText(box).contains('\\'))
-            AgentMarkdown.bind(ctx, box, "5*3*4", st, l); assertEquals("5*3*4", visibleText(box))
+            AgentMarkdown.bind(ctx, box, "**加粗**", st, lnk); assertEquals("加粗", visibleText(box)); assertTrue(spanAt(tvs(box).first(), "加粗", StyleSpan::class.java).any { it.style and Typeface.BOLD != 0 })
+            AgentMarkdown.bind(ctx, box, "# 标题", st, lnk); val h = mustTv(box, "标题"); assertEquals(T.font.num.sizeSp, h.textSize / h.resources.displayMetrics.scaledDensity, 0.5f); assertFalse(visibleText(box).contains("#"))
+            AgentMarkdown.bind(ctx, box, "| A | B |\n| --- | --- |\n| 1 | 2 |", st, lnk); assertTrue(all(box).any { it is TableLayout }); assertFalse(visibleText(box).contains("|"))
         }
+        AgentMarkdown.bind(ctx, box, "---", true, lnk); assertEquals("", visibleText(box)); assertEquals(1, box.childCount); assertFalse(box.getChildAt(0) is TextView)
+        AgentMarkdown.bind(ctx, box, "3 * 4", true, lnk); assertEquals("3 * 4", visibleText(box))
+        AgentMarkdown.bind(ctx, box, "```kotlin\nval a = 1", true, lnk); assertTrue(visibleText(box).contains("val a = 1")); assertTrue(visibleText(box).contains("kotlin")); assertFalse(visibleText(box).contains("```"))
+    }
+    @Test fun unclosedSyntaxLiteralAndIdenticalAcrossStreamingAndFinal() {
+        val box = LinearLayout(ctx)
+        for (src in listOf("**加", "__加", "~~未闭合", "`abc", "前文 *", "末尾 **未闭合", "前文\n``", "看 [文字](https://exa")) assertEquals("未闭合按字面量 <$src>", src, sameStreamAndFinal(box, src).second)
+        AgentMarkdown.bind(ctx, box, "**加", true, lnk); assertFalse("未闭合 ** 不应带粗体 span", tvs(box).any { spanAt(it, "加", StyleSpan::class.java).any { s -> s.style and Typeface.BOLD != 0 } })
+        AgentMarkdown.bind(ctx, box, "`abc", true, lnk); assertFalse("未闭合反引号不应带等宽 span", spanAt(tvs(box).first(), "abc", TypefaceSpan::class.java).isNotEmpty())
+        AgentMarkdown.bind(ctx, box, "看 [文字](https://exa", true, lnk); assertTrue(tvs(box).none { spanAt(it, "文字", ClickableSpan::class.java).isNotEmpty() })
+        for (src in listOf("前文 **加\n继续输入", "前文 **加\n\n继续输入", "前文 **加\n\n`code`", "前文 **加\n\n---", "前文 **加\n\n```kotlin\nval a = 1\n```", "**加\n\n1. 第一条")) assertTrue("未闭合 ** 字面量保留 <$src>", sameStreamAndFinal(box, src).second.contains("**"))
+        for (st in listOf(true, false)) for (prefix in listOf("前文\n", "前文\n\n")) {
+            AgentMarkdown.bind(ctx, box, prefix + "| A | B |", st, lnk); assertTrue(visibleText(box).contains("| A | B |")); assertFalse(all(box).any { it is TableLayout })
+        }
+        sameStreamAndFinal(box, "前文\n| A | B |\n| --- | --- |\n| 1 | 2") // 无空行纯 CommonMark 按段落处理，流式终帧一致
+        for (st in listOf(true, false)) {
+            AgentMarkdown.bind(ctx, box, "前文\n\n| A | B |\n| --- | --- |\n| 1 | 2", st, lnk)
+            assertTrue(all(box).any { it is TableLayout }); assertFalse(visibleText(box).contains("|")); for (s in listOf("A", "B", "1", "2")) assertTrue("表格含 $s", visibleText(box).contains(s))
+        }
+        assertTrue(AgentMarkdown.bindLive(ctx, box, "**加", false, 5000L, lnk)); assertEquals("**加", visibleText(box)); assertTrue(AgentMarkdown.bindLive(ctx, box, "**加", true, 5000L, lnk)); assertEquals("**加", visibleText(box))
+        val state = AgentUiState(); state.beginSend("q", "r1"); state.onDelta("{\"runId\":\"r1\",\"kind\":\"text\",\"text\":\"**加\"}"); state.flushPendingToLive()
+        assertEquals("原文不被渲染器改写", "**加", state.messages.last { it.role == AgentRole.ASSISTANT }.text)
+    }
+    @Test fun escapedDelimitersNotSwallowed() {
+        val box = LinearLayout(ctx)
+        for (st in listOf(true, false)) for ((src, exp) in listOf("\\*斜体" to "*斜体", "\\`abc" to "`abc", "\\*5*3*4" to "*5*3*4")) {
+            AgentMarkdown.bind(ctx, box, src, st, lnk); assertEquals("已转义定界符不被吞 <$src>", exp, visibleText(box))
+            assertFalse("不应有斜体 span <$src>", tvs(box).any { spanAt(it, exp, StyleSpan::class.java).any { s -> s.style and Typeface.ITALIC != 0 } })
+            assertFalse("不应有等宽 span <$src>", src.contains('`') && tvs(box).any { spanAt(it, exp, TypefaceSpan::class.java).isNotEmpty() })
+        }
+    }
+    @Test fun digitFlankedStarLiteralAndIntrawordItalic() {
+        val box = LinearLayout(ctx)
+        for (st in listOf(true, false)) {
+            AgentMarkdown.bind(ctx, box, "5*3*4", st, lnk); assertEquals("数字两侧单 * 保持字面量", "5*3*4", visibleText(box)); assertFalse(spanAt(tvs(box).first(), "3", StyleSpan::class.java).any { it.style and Typeface.ITALIC != 0 })
+            for ((src, word) in listOf("这是*重点*内容" to "重点", "word*em*word" to "em", "a*3*b" to "3", "５*3*４" to "3")) {
+                AgentMarkdown.bind(ctx, box, src, st, lnk); assertEquals(src.replace("*", ""), visibleText(box)); assertTrue("$word 应为斜体", spanAt(tvs(box).first(), word, StyleSpan::class.java).any { it.style and Typeface.ITALIC != 0 })
+            }
+        }
+    }
+    @Test fun codeAndAutolinkNeverContainBackslash() {
+        val box = LinearLayout(ctx); val problems = mutableListOf<String>()
+        for (st in listOf(true, false)) {
+            val cases = mapOf(
+                "```kotlin\n5*3*4\n```" to "5*3*4", "~~~\n5*3*4\n~~~" to "5*3*4", "    5*3*4" to "5*3*4",
+                "> ~~~\n> 5*3*4\n> ~~~" to "5*3*4", "> ```\n> 5*3*4\n> ```" to "5*3*4", ">     5*3*4" to "5*3*4",
+                "- 项\n  ~~~\n  5*3*4\n  ~~~" to "5*3*4", "- 项\n\n      5*3*4" to "5*3*4", "`5*3*4`" to "5*3*4",
+                "```kotlin\na*b*c\n```" to "a*b*c", "`a*b*c`" to "a*b*c", "<div>\n5*3*4\n</div>" to "5*3*4")
+            for ((src, exp) in cases) { AgentMarkdown.bind(ctx, box, src, st, lnk); if (!visibleText(box).contains(exp) || visibleText(box).contains('\\')) problems.add("代码/HTML 含反斜杠或丢字 st=$st <$src> 实际: ${visibleText(box).replace("\n", "\\n")}") }
+            AgentMarkdown.bind(ctx, box, "<https://example.com/5*3*4>", st, lnk)
+            if (visibleText(box).contains('\\')) problems.add("自动链接可见文本含反斜杠 st=$st 实际: ${visibleText(box)}")
+            val links = linksIn(AgentMarkdown.parse("<https://example.com/5*3*4>", st))
+            if (links.size != 1 || links[0].destination != "https://example.com/5*3*4" || links[0].destination.contains('\\')) problems.add("Link.destination 被写入反斜杠 st=$st 实际: ${links.map { it.destination }}")
+        }
+        assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
     @Test fun inlineCodeColorAndStyleCoexist() {
         val box = LinearLayout(ctx); val l = lnk
