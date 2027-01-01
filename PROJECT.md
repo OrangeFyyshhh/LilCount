@@ -1052,6 +1052,15 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - **最终口径**：旧 WebView 冷启动自动检查 / 自动弹层 / `#sheetUpdate` / `#rowUpdate` / 7 个更新桥接方法全部删除；`updateIgnored` 单一存储（`pref` 表），旧 `localStorage` 记录启动时幂等搬迁（pref 已有值不覆盖、写成功才清 localStorage、失败留键重试）；`updateHint` 7 天 TTL；`seedAvailable` 保护 `need_permission`；`openUpdateFromColdStart` 先预检、失败 `popPage()` 回退；`decide()` 统一判定（busy / 开页失败 → 只写 hint）。
 - **验证（主分支，协调者复核）**：全量 `testDebugUnitTest --rerun-tasks` → **55 XML / 432 tests / 0 failures / 0 errors / 0 skipped**；`node --check app/assets/app.js` exit 0；`app/**` 相对基线 `5a475ed` **净减 −251 行**（ADDED 354 / DELETED 605）；本批 10 个改动文件 §10.6 三条均 0 命中；`UpdateManager.java`、`AndroidManifest.xml`（versionCode 46 / versionName 0.41.3 未改）、Gradle、`build.ps1` 零 diff。
 - **已知口径**：关闭原生页开关（`UiFlags`，当前无界面入口）退回旧界面后，旧界面不再提供应用内更新 —— 用户已接受。
-- **未做**：本批次**未发版**、未改版本号；待用户验收后决定是否升版发布。
+- **未做**：本批次原计划不发版；用户验收后已同意升版发布（见下方发版记录）。
+
+#### 发版记录（2027-01-01，0.41.4）
+
+- 用户同意发版并升版本号：`versionCode 47` / `versionName 0.41.4`（`chore(release): 0.41.4`，`624e31d`）。
+- 验证：`node --check app/assets/app.js` exit 0；全量 `testDebugUnitTest --rerun-tasks` → **55 XML / 432 tests / 0 failures / 0 errors / 0 skipped**；`AGENTS.md §10.6` 三条：G1 排除 `design/`、`AGENTS.md` 后 **0 行**；G2 仅既有测试夹具 `S4AgentConfigTest.kt` 7 行假值；G3 **0 命中**。
+- 构建：`build.ps1 -Version 0.41.4` → `out/LilCount-0.41.4.apk`（1,595,520 字节，SHA-256 `730e27168d58a123f89bdfe5cd5031ae3c9dce7b5a49d427c131e3fbcd104767`；签名证书 SHA-256 `255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28` 同基线；包名 / 显示名 / versionCode 47 / versionName 0.41.4 已核）。
+- 源码：main 推送至 GitHub（`364ffd4..624e31d`），tag `v0.41.4` 指向 `624e31d`。
+- 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.4.apk`，提交 `a603d65`）与 GitHub Release `v0.41.4`（标题 `LilCount 0.41.4 - 冷启动自动检查更新 + 更新页权限返回刷新`）；两边回下载校验 size 1,595,520、SHA-256 `730e2716…d104767` 与 `update.json` 完全一致。
+- **新功能实测（模拟器，已装 46）**：冷启动自动弹出「有新版本 v0.41.4」更新页（包大小 1.5 MB · SHA `730e2716`），**未自动下载 / 安装**；同版本再次冷启动**不再弹**（24 小时节流生效）。
 
 
