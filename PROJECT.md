@@ -994,6 +994,7 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
   - R5 `review-20261226-r5.md` **approve**（0 blocker / 0 major，G 项通过）。
 - **最终口径**：长按选中正文（选区限当前页 / 当前已加载 segment，图片不可选）→ 唯一「问 AI」按钮 → 阅读页内圆角浮动框（可输入 / 取消 / 提交，回答走 M1 `AgentMarkdown`）→ 批注 / 高亮不落库 → 每次打开浮动框为该书工作区新会话草稿（首次发送才落库，同次打开多轮同会话）→ 旧会话只能从顶栏「历史」进入（加载期间提交禁用、忽略改选、失败回滚并提示）→ 主页面「历史」可见 `默认工作区` 与 `<书名> 工作区` 文件夹、默认停在上次选择 → 阅读问答走独立 `readerLoop` 与主聊天真正并行、事件 / 取消 / 确认卡隔离。
 - **验证**：主分支全量 `testDebugUnitTest --rerun-tasks` → **54 个 XML / 420 tests / 0 failures / 0 errors / 0 skipped**；生产累计新增 989 行（上限 1315）、`ReaderScreen.kt` 530 行（上限 555）、测试累计 1028 行（上限 1090）。
-- **未做 / 留待用户验收**：真机 / 模拟器冒烟（真实 IME 高度与 adjust、长按与手柄手势、真实 `ConfirmCenter` 遮挡、四主题 × 360dp 可读性）由协调者在 approve 后执行；**未 push，未改版本号 / 包名**。
+- **未做 / 留待用户验收**：真机 / 模拟器冒烟（真实 IME 高度与 adjust、长按与手柄手势、真实 `ConfirmCenter` 遮挡、四主题 × 360dp 可读性）待执行；**未 push，未改版本号 / 包名**。
+- **本地验收包（2026-12-29）**：`build.ps1 -Version 0.41.2-m1m2` 构建成功，产物 `out/LilCount-0.41.2-m1m2.apk`（1560 KB；`versionCode 45` / `versionName 0.41.2` 未改，包名与显示名已核）；仅本地产物，**未发版、未上传**。
 
 
