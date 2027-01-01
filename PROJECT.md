@@ -982,3 +982,18 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - **S2 实现（pi worker）**：M1 复审 approve 后已派发（单 worker 串行，不拆并行），基线 `4ad8160`；改动上限生产 ≤1354 行、测试 ≤900 行（spec §8.7）。
 - **待办**：S2 交回 → 合并 → 新 Codex 会话只读评审（含 §10.6 G 项）→ 修复直至 approve → 用户验收。
 
+#### M2 完成记录（2026-12-29，评审 approve）
+
+- **S1 设计（Codex）**：`design/reader-ask-ai/spec.md`（8 节 + §8 S2 契约），视觉示意 `design/reader-ask-ai/mock/index.html`（用户已认可造型）；Q3–Q8 全部拍板后定稿，中途按用户拍板两次改判（默认新会话草稿 + 旧会话只能走「历史」）。
+- **S2 实现（pi worker）**：`ReaderSelection.kt`（选区纯函数）、`ReaderAskState.kt`（纯 Kotlin 状态）、`ReaderScreen.kt`（自绘选区 / 手柄 / 操作条 / 浮动框 / 历史面板 / 键盘避让）、`Schema.kt` + `Migration.kt`（v6 → v7 只加 `workspace` 列）、`SessionStore.kt` / `AgentPrefs.kt` / `AgentLoop.kt` / `AgentWiring.kt` / `AgentServices(Impl).kt`（工作区、双通道、事件隔离）、`AgentScreen.kt`（历史文件夹胶囊 + 持久化）、`MainActivity.java`（3 处接线）、`AgentMarkdown.kt`（批准条件项：末尾默认 `colorOf` 配色参数）；合并 `a94e454`。
+- **S3 评审 5 轮**：
+  - R1 `review-20261226.md` **changes-required**（3 major）→ S4 R1 合并 `ca3623b`（直接提问会话一致 / 弹层遮罩可关 / 浮动框高度）。
+  - R2 `review-20261226-r2.md` **changes-required**（2 major）→ S4 R2 合并 `eddbe16`（在途态防重入 / 真实布局高度约束）。
+  - R3 `review-20261226-r3.md` **changes-required**（2 major）→ **用户拍板改判**：书内**默认新会话草稿**、**旧会话只能通过「历史」进入**，删除整套「继续上次 / 新会话」选择条与自动续接；spec 改判 `94cc35d`，S4 R3 合并 `013b19b`。
+  - R4 `review-20261226-r4.md` **changes-required**（1 major：无键盘时浮动框溢出、按钮被压成 0 高）→ S4 R4 合并 `1d6a285`（压缩循环去掉 `isKb` 限制）。
+  - R5 `review-20261226-r5.md` **approve**（0 blocker / 0 major，G 项通过）。
+- **最终口径**：长按选中正文（选区限当前页 / 当前已加载 segment，图片不可选）→ 唯一「问 AI」按钮 → 阅读页内圆角浮动框（可输入 / 取消 / 提交，回答走 M1 `AgentMarkdown`）→ 批注 / 高亮不落库 → 每次打开浮动框为该书工作区新会话草稿（首次发送才落库，同次打开多轮同会话）→ 旧会话只能从顶栏「历史」进入（加载期间提交禁用、忽略改选、失败回滚并提示）→ 主页面「历史」可见 `默认工作区` 与 `<书名> 工作区` 文件夹、默认停在上次选择 → 阅读问答走独立 `readerLoop` 与主聊天真正并行、事件 / 取消 / 确认卡隔离。
+- **验证**：主分支全量 `testDebugUnitTest --rerun-tasks` → **54 个 XML / 420 tests / 0 failures / 0 errors / 0 skipped**；生产累计新增 989 行（上限 1315）、`ReaderScreen.kt` 530 行（上限 555）、测试累计 1028 行（上限 1090）。
+- **未做 / 留待用户验收**：真机 / 模拟器冒烟（真实 IME 高度与 adjust、长按与手柄手势、真实 `ConfirmCenter` 遮挡、四主题 × 360dp 可读性）由协调者在 approve 后执行；**未 push，未改版本号 / 包名**。
+
+
