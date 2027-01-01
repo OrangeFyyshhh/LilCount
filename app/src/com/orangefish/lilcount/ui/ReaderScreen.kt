@@ -1904,7 +1904,7 @@ class ReaderScreen(
         setCap(ts, LayoutParams.WRAP_CONTENT); setCap(hs, LayoutParams.WRAP_CONTENT)
         val msW = MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY); val msU = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         card.measure(msW, msU); var guard = 0
-        if (isKb) while (card.measuredHeight > avail && guard++ < 12) {
+        while (card.measuredHeight > avail && guard++ < 12) {
             val next = (threadCapH - (card.measuredHeight - avail)).coerceAtLeast(minCap)
             if (next < threadCapH) threadCapH = next
             else if (inp != null && inp.maxLines > 1 && askState.mode != ReaderAskMode.HISTORY) { inp.minLines = 1; inp.maxLines = 1 }

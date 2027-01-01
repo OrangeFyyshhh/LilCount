@@ -382,6 +382,13 @@ class ReaderAskSelectionTest : S2TestBase() {
     private fun loadHist(r: ReaderScreen, sid: String) { r.javaClass.getDeclaredMethod("openReaderHistorySession", String::class.java).apply { isAccessible = true }.invoke(r, sid) }
     private fun histRow(r: ReaderScreen, q: String) = all(r).first { it.tag == "reader-ask-history-item" && all(it).filterIsInstance<TextView>().any { t -> t.text.toString().contains(q) } }
     private fun openQuote(r: ReaderScreen, bookId: String) { r.javaClass.getDeclaredMethod("openAskCard", SelectionQuote::class.java).apply { isAccessible = true }.invoke(r, SelectionQuote(bookId, "书$bookId", 0, "第一章", "选区原文片段", 100f)) }
+    private fun assertNoKbFit(r: ReaderScreen, scroll: android.widget.ScrollView, btnTags: List<String>, inpCheck: Boolean, label: String) {
+        val card = tag(r, "reader-ask-card"); val l = r.context.dp(T.space.l); val topLim = (field(r, "safeTop") as Int) + l; val lim = r.height - (field(r, "safeBottom") as Int) - l; val avail = lim - topLim
+        assertTrue("$label 卡片越界 [${card.top},${card.top + card.height}] limit=[$topLim,$lim]", card.top >= topLim && card.top + card.height <= lim)
+        if (inpCheck) { val inp = askInputOf(r); assertTrue("$label input=[${topIn(inp, r)},${topIn(inp, r) + inp.height}] lim=$lim", inp.height > 0 && topIn(inp, r) + inp.height <= lim) }
+        for (b in btnTags) { val v = tag(r, b); assertTrue("$label $b=[${topIn(v, r)},${topIn(v, r) + v.height}] lim=$lim", v.height > 0 && topIn(v, r) + v.height <= lim) }
+        assertTrue("$label 列表高=${scroll.height} avail=$avail", scroll.height >= r.context.dp(40f) && scroll.height <= avail && (scroll.getChildAt(0).height > scroll.height || scroll.canScrollVertically(1)))
+    }
 
     @Test fun A16_directSubmitStartsFreshDraftNotRecentSessions() {
         openStore(EMPTY); val s = createForTest(appCtx, ds)
@@ -432,6 +439,9 @@ class ReaderAskSelectionTest : S2TestBase() {
         while (p != null && p !== card) { if (p is android.widget.ScrollView) { hScroll = p; break }; p = p.parent }
         assertNotNull("历史列表未放进 ScrollView", hScroll); assertTrue(hScroll!!.height in 1..(noKbBottom - topLimit))
         for (bTag in listOf("reader-ask-new", "reader-ask-history-back")) { val b = tag(r, bTag); val bt = topIn(b, r); assertTrue("$bTag 出屏: top=$bt bottom=${bt + b.height} limit=$noKbBottom", bt >= topLimit && bt + b.height <= noKbBottom) }
+        val dispA = (r.context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay; val shA = shadowOf(dispA); val dmHA = appCtx.resources.displayMetrics.heightPixels
+        val posA = r.javaClass.getDeclaredMethod("positionAskCard").apply { isAccessible = true }
+        try { for (c in listOf(intArrayOf(360, 640), intArrayOf(390, 844))) { val w = r.context.dp(c[0].toFloat()); val h = r.context.dp(c[1].toFloat()); shA.setHeight(h); posA.invoke(r); layout(r, w, h); posA.invoke(r); layout(r, w, h); assertNoKbFit(r, hScroll!!, listOf("reader-ask-new", "reader-ask-history-back"), false, "15历史${c[0]}x${c[1]}") } } finally { shA.setHeight(dmHA) }
         r.close(true)
     }
 
@@ -528,7 +538,7 @@ class ReaderAskSelectionTest : S2TestBase() {
                     fun two(w: Int, h: Int) { pos.invoke(r); layout(r, w, h); pos.invoke(r); layout(r, w, h) }
                     for (c in group) {
                         val w = ctx.dp(c[0].toFloat()); val h = ctx.dp(c[1].toFloat()); val kb = ctx.dp(c[2].toFloat()); val label = "${c[0]}x${c[1]} kb=${c[2]} fs=$fs"
-                        sh.setHeight(h); state.mode = ReaderAskMode.QA; sync.invoke(r); two(w, h); val topNoKb = card.top
+                        sh.setHeight(h); state.mode = ReaderAskMode.QA; sync.invoke(r); two(w, h); val topNoKb = card.top; val tsLpNoKb = ts.layoutParams.height; val hsLpNoKb = hs.layoutParams.height; if (c[1] >= 800) { assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, tsLpNoKb); assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, hsLpNoKb) }
                         sh.setHeight(kb); two(w, h)
                         assertTrue("$label QA 卡片越界 top=${card.top} bottom=${card.top + card.height}", card.top >= topLim && card.top + card.height <= kb)
                         assertEquals(View.VISIBLE, ts.visibility); assertTrue("$label tsH=${ts.height} < 40dp", ts.height >= ctx.dp(40f)); assertTrue(ts.getChildAt(0).height > ts.height || ts.canScrollVertically(1))
@@ -539,8 +549,25 @@ class ReaderAskSelectionTest : S2TestBase() {
                         for (b in listOf("reader-ask-new", "reader-ask-history-back")) assertTrue("$label $b 越界", topIn(tag(r, b), r) + tag(r, b).height <= kb)
                         sh.setHeight(h); state.mode = ReaderAskMode.QA; sync.invoke(r); two(w, h)
                         assertEquals(2, inp.minLines); assertEquals(4, inp.maxLines); assertEquals("键盘收起锚点未复原 $label", topNoKb, card.top); assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, card.layoutParams.height)
-                        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, ts.layoutParams.height); assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, hs.layoutParams.height)
+                        assertEquals("自然高放不下/放得下时 ts 限高应与收起前一致 $label", tsLpNoKb, ts.layoutParams.height); assertEquals("hs 限高应与收起前一致 $label", hsLpNoKb, hs.layoutParams.height)
                     }
+                } finally { r.close(true) }
+            }
+            for (fs in listOf(1.0f, 1.3f)) {
+                val cfg = android.content.res.Configuration(appCtx.resources.configuration).apply { fontScale = fs }
+                val ctx = appCtx.createConfigurationContext(cfg); val r = newReader(ctx); r.setAgentWiring(AgentWiring(appCtx, ds, sink)); openPage(r); openAskUi(r)
+                try {
+                    val state = askSt(r); val sync = r.javaClass.getDeclaredMethod("syncAskMode").apply { isAccessible = true }; val pos = r.javaClass.getDeclaredMethod("positionAskCard").apply { isAccessible = true }; val reb = r.javaClass.getDeclaredMethod("rebuildThread").apply { isAccessible = true }
+                    val ts = tag(r, "reader-ask-thread-scroll") as android.widget.ScrollView
+                    state.loadPairs("sLong", (1..6).map { "第${it}轮很长的问题内容用于无键盘压缩测试".repeat(4) to "第${it}轮很长的回答内容".repeat(25) })
+                    for (c in listOf(intArrayOf(360, 640), intArrayOf(390, 844))) {
+                        val w = ctx.dp(c[0].toFloat()); val h = ctx.dp(c[1].toFloat()); sh.setHeight(h); state.mode = ReaderAskMode.QA; sync.invoke(r); reb.invoke(r)
+                        pos.invoke(r); layout(r, w, h); pos.invoke(r); layout(r, w, h); assertNoKbFit(r, ts, listOf("reader-ask-cancel", "reader-ask-submit"), true, "6长问答${c[0]}x${c[1]}fs=$fs")
+                    }
+                    state.loadPairs("sMid", (1..4).map { "第${it}轮中间档问题".repeat(2) to "第${it}轮中间档回答内容".repeat(8) }); reb.invoke(r)
+                    val w = ctx.dp(360f); val h = ctx.dp(640f); sh.setHeight(h); pos.invoke(r); layout(r, w, h); pos.invoke(r); layout(r, w, h)
+                    assertTrue("中间档未触发压缩 tsLp=${ts.layoutParams.height} threadH=${ts.getChildAt(0).height} tsH=${ts.height}", ts.layoutParams.height != ViewGroup.LayoutParams.WRAP_CONTENT)
+                    assertNoKbFit(r, ts, listOf("reader-ask-cancel", "reader-ask-submit"), true, "4轮中间档360x640fs=$fs")
                 } finally { r.close(true) }
             }
         } finally { sh.setHeight(dmH) }
