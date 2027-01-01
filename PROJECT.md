@@ -1,6 +1,6 @@
 # LilCount · 项目进度与关键信息
 
-> 最后更新：2026-12-20 · 版本 0.41.1（已发版：agent 化 + 原生 View + 黑白单色双主题）
+> 最后更新：2027-01-01 · 版本 0.41.3（已发版：聊天 Markdown 文档式渲染 + 阅读选中问 AI）
 > 新会话接手：先读这份，再动代码。
 
 ---
@@ -995,6 +995,15 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - **最终口径**：长按选中正文（选区限当前页 / 当前已加载 segment，图片不可选）→ 唯一「问 AI」按钮 → 阅读页内圆角浮动框（可输入 / 取消 / 提交，回答走 M1 `AgentMarkdown`）→ 批注 / 高亮不落库 → 每次打开浮动框为该书工作区新会话草稿（首次发送才落库，同次打开多轮同会话）→ 旧会话只能从顶栏「历史」进入（加载期间提交禁用、忽略改选、失败回滚并提示）→ 主页面「历史」可见 `默认工作区` 与 `<书名> 工作区` 文件夹、默认停在上次选择 → 阅读问答走独立 `readerLoop` 与主聊天真正并行、事件 / 取消 / 确认卡隔离。
 - **验证**：主分支全量 `testDebugUnitTest --rerun-tasks` → **54 个 XML / 420 tests / 0 failures / 0 errors / 0 skipped**；生产累计新增 989 行（上限 1315）、`ReaderScreen.kt` 530 行（上限 555）、测试累计 1028 行（上限 1090）。
 - **未做 / 留待用户验收**：真机 / 模拟器冒烟（真实 IME 高度与 adjust、长按与手柄手势、真实 `ConfirmCenter` 遮挡、四主题 × 360dp 可读性）待执行；**未 push，未改版本号 / 包名**。
-- **本地验收包（2026-12-29）**：`build.ps1 -Version 0.41.2-m1m2` 构建成功，产物 `out/LilCount-0.41.2-m1m2.apk`（1560 KB；`versionCode 45` / `versionName 0.41.2` 未改，包名与显示名已核）；仅本地产物，**未发版、未上传**。
+- **本地验收包（2026-12-29）**：`build.ps1 -Version 0.41.2-m1m2` 构建成功，产物 `out/LilCount-0.41.2-m1m2.apk`（1560 KB；`versionCode 45` / `versionName 0.41.2` 未改，包名与显示名已核）；仅本地产物，**未发版、未上传**（已被 0.41.3 正式包取代）。
+
+#### 发版记录（2027-01-01，0.41.3）
+
+- 用户同意发版并升版本号（0.41.2 已于 2026-12-22 发过版，同版本号重发无法触达已装设备，故升版）：`versionCode 46` / `versionName 0.41.3`（`chore(release): 0.41.3`，`3a5a0ca`）。
+- 验证：`node --check app/assets/app.js` exit 0；全量 `testDebugUnitTest --rerun-tasks` → **54 个 XML / 420 tests / 0 failures / 0 errors / 0 skipped**；`AGENTS.md §10.6` 三条复核：G1 全仓 2375 行全部位于 `design/**` 历史评审与 `AGENTS.md`（排除后 **0 行**）；G2 排除 `design/`、`AGENTS.md` 后仅 7 行，全部在既有测试夹具 `S4AgentConfigTest.kt`（假值，非真实凭据）；G3 **0 命中**。
+- 构建：`build.ps1 -Version 0.41.3` → `out/LilCount-0.41.3.apk`（1,596,939 字节，SHA-256 `df7f10c0f10ae8ff4ec22fde9760b80cb295eae306883ff58e323fca248ee4b1`；签名证书 SHA-256 `255f63d8c75e579c6c23258b86f475b636aae192449ad1abff8363f328033d28` 同基线；包名 `com.orangefish.lilcount`、显示名 `LilCount`、versionCode 46 / versionName 0.41.3 已核）。
+- 源码：main 推送至 GitHub（`e18a631..3a5a0ca`，含 M1 + M2 全部 41 个提交），tag `v0.41.3` 指向 `3a5a0ca`。
+- 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.3.apk`，提交 `930d0fe`）与 GitHub Release `v0.41.3`（标题 `LilCount 0.41.3 - 聊天 Markdown 文档式渲染 + 阅读选中问 AI`）；两边回下载校验 size 1,596,939、SHA-256 `df7f10c0…8ee4b1`，与 `update.json` 完全一致。
+- 用户验收：模拟器验收清单通过，AI 回答链路由用户实测确认无问题。
 
 
