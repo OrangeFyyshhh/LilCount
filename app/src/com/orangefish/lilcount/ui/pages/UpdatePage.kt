@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.widget.LinearLayout
+import com.orangefish.lilcount.ColdStartUpdate
 import com.orangefish.lilcount.ui.T
 import com.orangefish.lilcount.ui.color
 import com.orangefish.lilcount.ui.dp
@@ -27,6 +28,33 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
     override fun load() {
         render()
         syncNativeState()
+        if (phase == "ready" && !canInstallNow()) { phase = "need_permission"; render() }
+        if (phase != "downloading" && phase != "verifying" && phase != "ready") {
+            val h = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_HINT)
+            if (h != null) { seedAvailable(h.optString("json", "")); writePrefs(JSONObject().put("updateHint", JSONObject.NULL)) }
+        }
+    }
+    fun seedAvailable(raw: String): Boolean {
+        if (phase == "downloading" || phase == "verifying" || phase == "ready") return false
+        val o = ColdStartUpdate.parse(raw) ?: return false
+        val code = o.optInt("versionCode", 0)
+        if (code <= deps.versionCode) return false
+        val ig = snapshot()?.optJSONObject("prefs")?.optJSONObject("updateIgnored")
+        if (ig != null && ig.optInt("code", 0) == code && code > 0) return false
+        info = o; error = ""; ignoredHit = false; phase = "available"; render()
+        return true
+    }
+    fun onPageResume() {
+        if (!isAttachedToWindow) return
+        applyInstallPermission(canInstallNow(), try { deps.updateState() } catch (_: Throwable) { "" })
+    }
+    private fun canInstallNow(): Boolean = try { android.os.Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls() } catch (_: Throwable) { false }
+    fun applyInstallPermission(canInstall: Boolean, nativeStateRaw: String) {
+        val st = try { JSONObject(nativeStateRaw).optString("state", "idle") } catch (_: Throwable) { "idle" }
+        if (st == "downloading" || st == "verifying") { syncNativeState(); return }
+        if (st != "ready") return
+        val target = if (canInstall) "ready" else "need_permission"
+        if (phase != target) { phase = target; error = ""; render() }
     }
     private fun render() {
         content.removeAllViews()

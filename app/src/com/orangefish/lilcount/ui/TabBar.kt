@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
 object TabBarOverlay {
     private var sheets = 0
     private var listener: ((Boolean) -> Unit)? = null
+    @JvmStatic fun isAnyOpen(): Boolean = sheets > 0
 
     @JvmStatic
     fun setListener(l: ((Boolean) -> Unit)?) {

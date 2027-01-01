@@ -108,7 +108,9 @@ public class MainActivity extends Activity {
     private boolean sheetOpen = false;
     private int tabBarHeight = -1;
     private Function1<? super String, Unit> pendingDataCallback;
-    private static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
+    static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
+    private int coldStartGen;
+    private boolean coldStartRestore;
     private FrameLayout rootView;
     private boolean pendingLedger = false;
     private UpdateManager updater;
@@ -167,6 +169,7 @@ public class MainActivity extends Activity {
             String savedTab = state != null ? state.getString("s3.tab") : reloadTab;
             ArrayList<String> savedStack = state != null
                     ? state.getStringArrayList("s3.sidebar") : reloadStack;
+            coldStartRestore = (state != null || reloadTab != null || reloadStack != null || savedStack != null);
             reloadTab = null;
             reloadStack = null;
             restoreUiState(savedTab, savedStack);
@@ -233,6 +236,7 @@ public class MainActivity extends Activity {
         /* 兑底：ACTION_VIEW 安装器在很多 ROM 上不回 RESULT_OK，甚至不回调；
            回到前台时用已装 versionCode 对比待装记录，装完就地清（不阻塞、无网络） */
         if (updater != null) updater.syncInstalled();
+        if (sidebar != null) sidebar.onTopPageResume();
         if (ledgerScreen != null) ledgerScreen.onResumeRefresh();
         if (web != null) {
             web.postDelayed(new Runnable() {
@@ -577,6 +581,51 @@ public class MainActivity extends Activity {
         if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
+        maybeStartColdStartUpdate();
+    }
+
+    private void maybeStartColdStartUpdate() {
+        if (coldStartRestore || !ColdStartUpdate.tryAcquireProcess()) return;
+        final int myGen = ++coldStartGen;
+        rootView.post(() -> {
+            Thread t = new Thread(() -> {
+                try {
+                    final DataStore ds = dataStore;
+                    if (ds != null && !ds.isReady()) for (int i = 0; i < 15 && !ds.isReady(); i++) Thread.sleep(100);
+                    final String raw = UpdateManager.fetchJson(UPDATE_JSON_URL);
+                    org.json.JSONObject p = ColdStartUpdate.readPrefObject(ds, ColdStartUpdate.PREF_PROMPT);
+                    org.json.JSONObject ig = ColdStartUpdate.readPrefObject(ds, ColdStartUpdate.PREF_IGNORED);
+                    final boolean eligible = ColdStartUpdate.shouldPrompt(raw, versionCode(),
+                        ig != null ? ig.optInt("code", 0) : 0, p != null ? p.optInt("code", 0) : 0,
+                        p != null ? p.optLong("at", 0L) : 0L, System.currentTimeMillis());
+                    mainHandler.post(() -> {
+                        if (myGen != coldStartGen || active != MainActivity.this || isDestroyed() || isFinishing() || !eligible) return;
+                        if (isColdStartBusy(false)) {
+                            org.json.JSONObject info = ColdStartUpdate.parse(raw);
+                            if (info != null) try {
+                                ColdStartUpdate.writePref(ds, ColdStartUpdate.PREF_HINT, new org.json.JSONObject()
+                                    .put("code", info.optInt("versionCode", 0)).put("name", info.optString("versionName", ""))
+                                    .put("json", raw).put("at", System.currentTimeMillis()));
+                            } catch (Throwable ignored) {}
+                        } else if (sidebar != null) sidebar.openUpdateFromColdStart(raw);
+                    });
+                } catch (Throwable ignored) {}
+            }, "lilcount-coldstart-update");
+            t.setDaemon(true); t.start();
+        });
+    }
+
+    private boolean isColdStartBusy(boolean forceIme) {
+        android.graphics.Rect r = new android.graphics.Rect();
+        if (rootView != null) rootView.getWindowVisibleDisplayFrame(r);
+        int dp120 = (int) (120 * getResources().getDisplayMetrics().density + 0.5f);
+        boolean imeOpen = forceIme || (rootView != null && rootView.getHeight() > 0 && rootView.getHeight() - r.bottom > dp120);
+        View f = getCurrentFocus() != null ? getCurrentFocus() : getWindow().getDecorView().findFocus();
+        return ColdStartUpdate.isBusy(sheetOpen || TabBarOverlay.isAnyOpen(),
+            (menuPopover != null && menuPopover.isOpen()) || (confirmCenter != null && confirmCenter.isOpen()) || (sidebar != null && sidebar.isOverlayBusy()),
+            overlayOpen || nativeOverlayOpen || (sidebar != null && sidebar.isPageOpen()) || (readerScreen != null && readerScreen.isReaderOpen()) || (shareScreen != null && shareScreen.isShareOpen()),
+            f instanceof android.widget.EditText, imeOpen,
+            pendingLedger || (getIntent() != null && getIntent().getStringExtra("page") != null) || sidebar == null);
     }
 
     /** tab 回调：LEDGER / AGENT 切页；MENU 开合浮层（不切页）。 */
@@ -1347,6 +1396,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (active == this) active = null;
+        coldStartGen++;
         boolean keepRuntime = keepRuntimeOnDestroy;
         keepRuntimeOnDestroy = false;
         if (keepRuntime) {
