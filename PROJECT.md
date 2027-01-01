@@ -1041,4 +1041,17 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 
 **流程**：pi 需求（本节）→ Codex 设计（`design/update-coldstart/spec.md`）→ Codex 派 pi worker 实现 → 协调者合并 → Codex 新会话只读评审（含 §10.6 G 项）→ 用户验收。**本批次不发版**。
 
+#### 完成记录（2027-01-01，R2 复审 approve）
+
+- **S1 设计（Codex）**：`design/update-coldstart/spec.md`；R1 评审打回后按用户拍板出 **R2 修订版**（文首「R2 修订记录」+ 删除清单 + 净减测算 + §8 实现契约），合并 `2bae1b2`。
+- **S2 实现（pi worker）**：R1 合并 `8d4ebb2`；R2 合并 `ad66628`（`1e4c556`）。
+- **S3 评审**：
+  - R1 `review-20270101.md` **changes-required**（B1 旧 WebView 双检 / 双存储；M1 压栈顺序与 `need_permission` 被覆盖；M2 未测真实接缝；N1 hint 无 TTL）。
+  - R2 `review-20270101-r2.md` **approve**（B1 / M1 / M2 / N1 与 A1–A8 全部通过；G 项脱敏通过；仅两条非阻断 nit：N2 `coldStartRestore` 赋值时机由进程闸门兜底、N3 测试精简后少量旧断言未单列）。
+- **用户拍板**：允许修改 `app/assets/app.js`；优先**删除**旧界面（WebView）更新逻辑而非打补丁；**总代码必须净减**。
+- **最终口径**：旧 WebView 冷启动自动检查 / 自动弹层 / `#sheetUpdate` / `#rowUpdate` / 7 个更新桥接方法全部删除；`updateIgnored` 单一存储（`pref` 表），旧 `localStorage` 记录启动时幂等搬迁（pref 已有值不覆盖、写成功才清 localStorage、失败留键重试）；`updateHint` 7 天 TTL；`seedAvailable` 保护 `need_permission`；`openUpdateFromColdStart` 先预检、失败 `popPage()` 回退；`decide()` 统一判定（busy / 开页失败 → 只写 hint）。
+- **验证（主分支，协调者复核）**：全量 `testDebugUnitTest --rerun-tasks` → **55 XML / 432 tests / 0 failures / 0 errors / 0 skipped**；`node --check app/assets/app.js` exit 0；`app/**` 相对基线 `5a475ed` **净减 −251 行**（ADDED 354 / DELETED 605）；本批 10 个改动文件 §10.6 三条均 0 命中；`UpdateManager.java`、`AndroidManifest.xml`（versionCode 46 / versionName 0.41.3 未改）、Gradle、`build.ps1` 零 diff。
+- **已知口径**：关闭原生页开关（`UiFlags`，当前无界面入口）退回旧界面后，旧界面不再提供应用内更新 —— 用户已接受。
+- **未做**：本批次**未发版**、未改版本号；待用户验收后决定是否升版发布。
+
 
