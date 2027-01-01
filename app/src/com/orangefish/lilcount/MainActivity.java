@@ -111,6 +111,7 @@ public class MainActivity extends Activity {
     static final String UPDATE_JSON_URL = "https://gitee.com/checkGitee/lil-count/raw/master/update.json";
     private int coldStartGen;
     private boolean coldStartRestore;
+    private volatile String legacyIgnored = null;
     private FrameLayout rootView;
     private boolean pendingLedger = false;
     private UpdateManager updater;
@@ -581,33 +582,30 @@ public class MainActivity extends Activity {
         if (agentScreen != null && tabBar == null) agentScreen.onShown();
         /* 快捷方式「记一笔」启动带上 open=ledger：网页据此不自动弹更新层（spec §1） */
         web.loadUrl(ORIGIN + "index.html" + (pendingLedger ? "?open=ledger" : ""));
+        web.evaluateJavascript("(function(){try{return localStorage.getItem('lilcount.updateIgnored')||''}catch(e){return ''}})()", v -> {
+            try { Object o = v == null ? "" : new org.json.JSONTokener(v).nextValue(); legacyIgnored = o instanceof String ? (String) o : ""; }
+            catch (Throwable t) { legacyIgnored = ""; }
+        });
         maybeStartColdStartUpdate();
     }
 
     private void maybeStartColdStartUpdate() {
         if (coldStartRestore || !ColdStartUpdate.tryAcquireProcess()) return;
         final int myGen = ++coldStartGen;
+        final DataStore ds = dataStore;
         rootView.post(() -> {
             Thread t = new Thread(() -> {
                 try {
-                    final DataStore ds = dataStore;
-                    if (ds != null && !ds.isReady()) for (int i = 0; i < 15 && !ds.isReady(); i++) Thread.sleep(100);
+                    for (int i = 0; i < 15 && ((ds != null && !ds.isReady()) || legacyIgnored == null); i++) Thread.sleep(100);
+                    if (ds != null && ds.isReady() && legacyIgnored != null
+                            && ColdStartUpdate.migrateLegacyIgnored(ds, legacyIgnored) && !legacyIgnored.isEmpty()) {
+                        web.post(() -> { if (web != null) web.evaluateJavascript("try{localStorage.removeItem('lilcount.updateIgnored')}catch(e){}", null); });
+                    }
                     final String raw = UpdateManager.fetchJson(UPDATE_JSON_URL);
-                    org.json.JSONObject p = ColdStartUpdate.readPrefObject(ds, ColdStartUpdate.PREF_PROMPT);
-                    org.json.JSONObject ig = ColdStartUpdate.readPrefObject(ds, ColdStartUpdate.PREF_IGNORED);
-                    final boolean eligible = ColdStartUpdate.shouldPrompt(raw, versionCode(),
-                        ig != null ? ig.optInt("code", 0) : 0, p != null ? p.optInt("code", 0) : 0,
-                        p != null ? p.optLong("at", 0L) : 0L, System.currentTimeMillis());
                     mainHandler.post(() -> {
-                        if (myGen != coldStartGen || active != MainActivity.this || isDestroyed() || isFinishing() || !eligible) return;
-                        if (isColdStartBusy(false)) {
-                            org.json.JSONObject info = ColdStartUpdate.parse(raw);
-                            if (info != null) try {
-                                ColdStartUpdate.writePref(ds, ColdStartUpdate.PREF_HINT, new org.json.JSONObject()
-                                    .put("code", info.optInt("versionCode", 0)).put("name", info.optString("versionName", ""))
-                                    .put("json", raw).put("at", System.currentTimeMillis()));
-                            } catch (Throwable ignored) {}
-                        } else if (sidebar != null) sidebar.openUpdateFromColdStart(raw);
+                        if (myGen != coldStartGen || active != MainActivity.this || isDestroyed() || isFinishing()) return;
+                        ColdStartUpdate.decide(raw, versionCode(), ds, isColdStartBusy(false), System.currentTimeMillis(),
+                            r -> sidebar != null && sidebar.openUpdateFromColdStart(r));
                     });
                 } catch (Throwable ignored) {}
             }, "lilcount-coldstart-update");
@@ -729,10 +727,6 @@ public class MainActivity extends Activity {
                         nativeOverlayOpen = shareScreen.isShareOpen();
                         updateTabVisibility();
                     }
-                    return Unit.INSTANCE;
-                },
-                raw -> {
-                    postJs("__updateIgnored", raw == null ? "" : raw);
                     return Unit.INSTANCE;
                 }
         );
@@ -1079,31 +1073,6 @@ public class MainActivity extends Activity {
         /* ---------------- 应用内更新（spec §8.3，签名固定） ---------------- */
 
         @JavascriptInterface
-        public String checkUpdate(final String url) {
-            /* 异步：HTTP 在原生线程跑，结果经 __updateCheck 回推，
-               JS 主线程不被 DNS / 连接 / 读取阻塞（spec §3.1 / 评审第 3 条）。
-               保留同步返回值作兼容：本轮仍为 __ASYNC__。 */
-            Thread t = new Thread(new Runnable() {
-                public void run() {
-                    final String result = UpdateManager.fetchJson(url);
-                    mainHandler.post(new Runnable() {
-                        public void run() {
-                            try {
-                                web.evaluateJavascript(
-                                        "window.__updateCheck && window.__updateCheck(" +
-                                                org.json.JSONObject.quote(result) + ")", null);
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    });
-                }
-            }, "lilcount-updatecheck");
-            t.setDaemon(true);
-            t.start();
-            return "__ASYNC__";
-        }
-
-        @JavascriptInterface
         public String appVersion() {
             try {
                 PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -1111,44 +1080,6 @@ public class MainActivity extends Activity {
             } catch (Throwable t) {
                 return "";
             }
-        }
-
-        @JavascriptInterface
-        public int appVersionCode() {
-            try {
-                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-                if (Build.VERSION.SDK_INT >= 28) return (int) pi.getLongVersionCode();
-                return pi.versionCode;
-            } catch (Throwable t) {
-                return 0;
-            }
-        }
-
-        @JavascriptInterface
-        public String startDownload(String json) {
-            return updater == null ? "__ERR__noupdater" : updater.startDownload(json);
-        }
-
-        @JavascriptInterface
-        public String downloadState() {
-            return updater == null
-                    ? "{\"state\":\"idle\",\"done\":0,\"total\":0,\"err\":\"\",\"versionCode\":0,\"versionName\":\"\"}"
-                    : updater.downloadState();
-        }
-
-        @JavascriptInterface
-        public String cancelDownload() {
-            return updater == null ? "ok" : updater.cancel();
-        }
-
-        @JavascriptInterface
-        public String installApk() {
-            return updater == null ? "__ERR__noupdater" : updater.install();
-        }
-
-        @JavascriptInterface
-        public String openInstallPermission() {
-            return updater == null ? "__ERR__noupdater" : updater.openPermission();
         }
 
         @JavascriptInterface public String pickBook() {
