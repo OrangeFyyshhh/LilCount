@@ -1005,5 +1005,7 @@ AGP 8 硬禁 `AndroidManifest.xml` 的 `package` 属性，而旧 aapt 链路必�
 - 源码：main 推送至 GitHub（`e18a631..3a5a0ca`，含 M1 + M2 全部 41 个提交），tag `v0.41.3` 指向 `3a5a0ca`。
 - 双发：Gitee `master`（`update.json` + `dl/LilCount-0.41.3.apk`，提交 `930d0fe`）与 GitHub Release `v0.41.3`（标题 `LilCount 0.41.3 - 聊天 Markdown 文档式渲染 + 阅读选中问 AI`）；两边回下载校验 size 1,596,939、SHA-256 `df7f10c0…8ee4b1`，与 `update.json` 完全一致。
 - 用户验收：模拟器验收清单通过，AI 回答链路由用户实测确认无问题。
+- 更新链路实测（模拟器，已装 45）：设置 → 更新 → 检查更新 → 显示「有新版本 v0.41.3」（包大小 1.5 MB · SHA `df7f10c0`）→ 下载完成并通过 SHA-256 校验（按钮转「安装」）；随后 `adb install -r` 覆盖安装 0.41.3 成功（versionCode 46 / versionName 0.41.3），冷启动无崩溃。
+- **发版后发现的两条既有问题（不阻塞发版，记待办）**：① 原生壳**没有冷启动自动检查更新**（0.38.1 的自动检查只在旧 WebView 链路），现在只能手动「检查更新」；② 应用内安装需要系统「允许安装未知应用」，授权后更新页仍停在「去设置」，需重进更新页才刷新为「安装」。
 
 
