@@ -23,6 +23,7 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.orangefish.lilcount.ColdStartUpdate
 import com.orangefish.lilcount.DataStore
 import com.orangefish.lilcount.agent.AgentModels
 import com.orangefish.lilcount.agent.AgentPrefs
@@ -240,6 +241,7 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
         sectionLabel("更新")
         addCard {
             val row = keyValueRow("更新", updateSummary())
+            row.getChildAt(1).tag = "settings-update-value"
             row.isClickable = true
             row.contentDescription = "打开更新"
             row.setOnClickListener { open(SidebarPageId.UPDATE) }
@@ -300,7 +302,12 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
             "verifying" -> "校验中"
             "ready" -> "待安装"
             "failed" -> "上次失败"
-            else -> "检查更新"
+            else -> {
+                val h = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_HINT)
+                val ig = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_IGNORED)
+                val code = h?.optInt("code", 0) ?: 0
+                if (h != null && code > deps.versionCode && h.optString("name").isNotBlank() && (ig == null || ig.optInt("code", 0) != code)) "有新版本 v" + h.optString("name") else "检查更新"
+            }
         }
     } catch (_: Throwable) {
         "检查更新"

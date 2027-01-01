@@ -12,6 +12,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.orangefish.lilcount.ColdStartUpdate
 import com.orangefish.lilcount.R
 import com.orangefish.lilcount.ui.pages.SidebarDeps
 import com.orangefish.lilcount.ui.pages.SidebarNav
@@ -59,6 +60,16 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
         onOverlayChanged?.invoke(pageHost.childCount > 0 && pageHost.visibility == View.VISIBLE)
     }
     fun isPageOpen(): Boolean = pageHost.visibility == View.VISIBLE
+    fun openUpdateFromColdStart(raw: String): Boolean {
+        if (nav.current() != SidebarPageId.UPDATE || pageHost.childCount == 0) openPage(SidebarPageId.UPDATE)
+        val page = pageHost.getChildAt(pageHost.childCount - 1) as? UpdatePage ?: return false
+        val ok = page.seedAvailable(raw)
+        val code = ColdStartUpdate.parse(raw)?.optInt("versionCode", 0) ?: 0
+        if (ok && code > 0) ColdStartUpdate.writePref(deps.store, ColdStartUpdate.PREF_PROMPT, JSONObject().put("code", code).put("at", System.currentTimeMillis()))
+        return ok
+    }
+    fun onTopPageResume() { (pageHost.getChildAt(pageHost.childCount - 1) as? UpdatePage)?.let { if (it.isAttachedToWindow) it.onPageResume() } }
+    fun isOverlayBusy(): Boolean = confirmSheet?.isOpen == true
     /* ---------------- 页面栈（nav §1.4 第 2 层） ---------------- */
     fun openPage(id: SidebarPageId) {
         val page = createPage(context, deps, id)
