@@ -61,12 +61,21 @@ class Sidebar(context: Context, private val deps: SidebarDeps) : FrameLayout(con
     }
     fun isPageOpen(): Boolean = pageHost.visibility == View.VISIBLE
     fun openUpdateFromColdStart(raw: String): Boolean {
-        if (nav.current() != SidebarPageId.UPDATE || pageHost.childCount == 0) openPage(SidebarPageId.UPDATE)
-        val page = pageHost.getChildAt(pageHost.childCount - 1) as? UpdatePage ?: return false
-        val ok = page.seedAvailable(raw)
-        val code = ColdStartUpdate.parse(raw)?.optInt("versionCode", 0) ?: 0
-        if (ok && code > 0) ColdStartUpdate.writePref(deps.store, ColdStartUpdate.PREF_PROMPT, JSONObject().put("code", code).put("at", System.currentTimeMillis()))
-        return ok
+        val o = ColdStartUpdate.parse(raw) ?: return false
+        val code = o.optInt("versionCode", 0)
+        if (code <= deps.versionCode) return false
+        val ig = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_IGNORED)
+        if (ig != null && ig.optInt("code", 0) == code) return false
+        val top = pageHost.getChildAt(pageHost.childCount - 1) as? UpdatePage
+        if (top != null) {
+            if (!top.seedAvailable(raw)) return false
+        } else {
+            openPage(SidebarPageId.UPDATE)
+            val page = pageHost.getChildAt(pageHost.childCount - 1) as? UpdatePage
+            if (page == null || !page.seedAvailable(raw)) { popPage(); return false }
+        }
+        ColdStartUpdate.writePref(deps.store, ColdStartUpdate.PREF_PROMPT, JSONObject().put("code", code).put("at", System.currentTimeMillis()))
+        return true
     }
     fun onTopPageResume() { (pageHost.getChildAt(pageHost.childCount - 1) as? UpdatePage)?.let { if (it.isAttachedToWindow) it.onPageResume() } }
     fun isOverlayBusy(): Boolean = confirmSheet?.isOpen == true

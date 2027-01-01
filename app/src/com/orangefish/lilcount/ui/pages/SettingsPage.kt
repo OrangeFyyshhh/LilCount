@@ -303,10 +303,8 @@ class SettingsPage(context: Context, deps: SidebarDeps) : SidebarPage(context, d
             "ready" -> "待安装"
             "failed" -> "上次失败"
             else -> {
-                val h = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_HINT)
-                val ig = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_IGNORED)
-                val code = h?.optInt("code", 0) ?: 0
-                if (h != null && code > deps.versionCode && h.optString("name").isNotBlank() && (ig == null || ig.optInt("code", 0) != code)) "有新版本 v" + h.optString("name") else "检查更新"
+                val h = ColdStartUpdate.readHint(deps.store, deps.versionCode, System.currentTimeMillis())
+                if (h != null) "有新版本 v" + h.optString("name") else "检查更新"
             }
         }
     } catch (_: Throwable) {

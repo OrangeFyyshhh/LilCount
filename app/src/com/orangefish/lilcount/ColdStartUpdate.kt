@@ -6,11 +6,11 @@ object ColdStartUpdate {
     const val PREF_HINT = "updateHint"
     const val PREF_IGNORED = "updateIgnored"
     const val INTERVAL_MS: Long = 24L * 60 * 60 * 1000
+    const val HINT_TTL_MS: Long = 7L * 24 * 60 * 60 * 1000
     private val lock = Any()
     private var started = false
     @JvmStatic fun tryAcquireProcess(): Boolean = synchronized(lock) { if (started) false else { started = true; true } }
     @JvmStatic fun resetForTest() { synchronized(lock) { started = false } }
-    /** 严格校验通过返回已补 "url" 字段的 JSONObject；任何字段不合格或异常返回 null。 */
     @JvmStatic fun parse(raw: String?): JSONObject? = try {
         if (raw == null || raw.startsWith("__ERR__")) null else {
             val o = JSONObject(raw)
@@ -47,4 +47,34 @@ object ColdStartUpdate {
     @JvmStatic fun writePref(store: DataStore?, key: String, value: Any?): Boolean = try {
         store?.dataApply(JSONObject().put("op", "prefs.set").put("prefs", JSONObject().put(key, value)).toString()) in setOf("ok", "queued")
     } catch (_: Throwable) { false }
+    @JvmStatic fun readHint(store: DataStore?, installedCode: Int, now: Long): JSONObject? {
+        val h = readPrefObject(store, PREF_HINT) ?: return null
+        val at = h.optLong("at", 0L)
+        if (at <= 0L || now - at >= HINT_TTL_MS) return null
+        val code = h.optInt("code", 0)
+        if (code <= installedCode || h.optString("name").isBlank()) return null
+        val ig = readPrefObject(store, PREF_IGNORED)
+        return if (ig != null && ig.optInt("code", 0) == code) null else h
+    }
+    @JvmStatic fun migrateLegacyIgnored(store: DataStore?, legacyJson: String?): Boolean {
+        if (store == null || !store.isReady || legacyJson.isNullOrBlank()) return false
+        return try {
+            val r = store.sqlQuery("SELECT value FROM pref WHERE key='" + PREF_IGNORED + "'")
+            val exists = if (!r.startsWith("ERROR")) (JSONObject(r).optJSONArray("rows")?.length() ?: 0) > 0
+                         else JSONObject(store.snapshot()).optJSONObject("prefs")?.has(PREF_IGNORED) == true
+            if (exists) return true
+            val o = JSONObject(legacyJson)
+            val code = o.optInt("code", 0)
+            if (code <= 0) false else writePref(store, PREF_IGNORED, JSONObject().put("code", code).put("name", o.optString("name", "")))
+        } catch (_: Throwable) { false }
+    }
+    @JvmStatic fun decide(raw: String?, installedCode: Int, store: DataStore?, busy: Boolean, now: Long, openPage: (String) -> Boolean): Boolean {
+        val p = readPrefObject(store, PREF_PROMPT)
+        val ig = readPrefObject(store, PREF_IGNORED)
+        if (!shouldPrompt(raw, installedCode, ig?.optInt("code", 0) ?: 0, p?.optInt("code", 0) ?: 0, p?.optLong("at", 0L) ?: 0L, now)) return false
+        if (!busy && raw != null && openPage(raw)) return true
+        val o = parse(raw) ?: return false
+        return writePref(store, PREF_HINT, JSONObject().put("code", o.optInt("versionCode", 0))
+            .put("name", o.optString("versionName", "")).put("json", raw).put("at", now))
+    }
 }

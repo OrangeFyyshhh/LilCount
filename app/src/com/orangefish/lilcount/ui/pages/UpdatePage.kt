@@ -29,17 +29,17 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
         render()
         syncNativeState()
         if (phase == "ready" && !canInstallNow()) { phase = "need_permission"; render() }
-        if (phase != "downloading" && phase != "verifying" && phase != "ready") {
-            val h = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_HINT)
+        if (phase != "downloading" && phase != "verifying" && phase != "ready" && phase != "need_permission") {
+            val h = ColdStartUpdate.readHint(deps.store, deps.versionCode, System.currentTimeMillis())
             if (h != null) { seedAvailable(h.optString("json", "")); writePrefs(JSONObject().put("updateHint", JSONObject.NULL)) }
         }
     }
     fun seedAvailable(raw: String): Boolean {
-        if (phase == "downloading" || phase == "verifying" || phase == "ready") return false
+        if (phase in setOf("downloading", "verifying", "ready", "need_permission")) return false
         val o = ColdStartUpdate.parse(raw) ?: return false
         val code = o.optInt("versionCode", 0)
         if (code <= deps.versionCode) return false
-        val ig = snapshot()?.optJSONObject("prefs")?.optJSONObject("updateIgnored")
+        val ig = ColdStartUpdate.readPrefObject(deps.store, ColdStartUpdate.PREF_IGNORED)
         if (ig != null && ig.optInt("code", 0) == code && code > 0) return false
         info = o; error = ""; ignoredHit = false; phase = "available"; render()
         return true
@@ -88,7 +88,6 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
                         setOnClickListener {
                             if (ignoredHit) {
                                 if (writePrefs(JSONObject().put("updateIgnored", JSONObject.NULL))) {
-                                    deps.onUpdateIgnored(null)
                                     toast("已恢复提醒")
                                     ignoredHit = false
                                     render()
@@ -97,7 +96,6 @@ class UpdatePage(context: Context, deps: SidebarDeps) : SidebarPage(context, dep
                                 val rec = JSONObject().put("code", inf.optInt("versionCode", 0))
                                     .put("name", inf.optString("versionName", ""))
                                 if (writePrefs(JSONObject().put("updateIgnored", rec))) {
-                                    deps.onUpdateIgnored(rec.toString())
                                     toast("已忽略")
                                     phase = "latest"
                                     render()
